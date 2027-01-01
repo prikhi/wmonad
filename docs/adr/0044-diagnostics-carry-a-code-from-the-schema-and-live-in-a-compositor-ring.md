@@ -83,18 +83,20 @@ same kind for a choice.
   choice, the throw blames and counts that code, and the step runs again
   with that code replaced too. Each code is replaced once at most, so a
   step runs at most once more for each code that throws in it.
-- **After the first time the step runs past the budget** in config code,
-  it runs once more with the stock config: stock code in the place of each
-  layout, on each tag, and of each choice. Only the code that ran past
-  the budget counts the failure. Code replaced without a failure of its
-  own counts nothing.
+- **After the first time the step runs past the budget**, wherever it
+  runs past it, the step runs once more with the stock config: stock code
+  in the place of each layout, on each tag, and of each choice. Only
+  config code that ran past the budget counts the failure. Code replaced
+  without a failure of its own counts nothing, and neither does a run
+  past the budget outside config code.
 
 A choice that a command takes, such as a `RatioEdge`, has no stock code
 yet (#51). So the WM runs it as it is, in the attempt with the stock
-config too. Any other step that throws or passes its budget is dropped
-whole, with an error diagnostic naming the step. So is a step whose
-attempt fails in stock code: that failure blames no config code. The
-budget is a config value, 50 ms by default.
+config too, and its failures count nothing. The WM drops a step whole,
+with an error diagnostic, in two cases. One is a throw outside config
+code, in stock code or in a choice with no stock code. The other is any
+failure of the attempt with the stock config. A failure in stock code
+blames no config code. The budget is a config value, 50 ms by default.
 
 A fault budget, also a config value, counts the failures of config code
 by where the code runs, throws and runs past the budget apart. For a

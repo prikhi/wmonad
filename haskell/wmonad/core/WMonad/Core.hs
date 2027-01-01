@@ -184,10 +184,10 @@ data Config = Config
     , configWarp :: !Warp
     -- ^ Where the pointer goes when the focus moves without it.
     , configStepBudget :: !StepBudget
-    {- ^ The longest one step of the WM may run before the WM stops it. When
-    the WM stopped the step in the code of a layout or choice, it runs the
-    step once more with the stock config in the place of all config code.
-    Otherwise it drops the step whole.
+    {- ^ The longest one step of the WM may run before the WM stops it. The
+    WM then runs the step once more with the stock config in the place of
+    all config code. When that attempt runs longer too, the WM drops the
+    step whole.
     -}
     , configFaultBudget :: !FaultBudget
     {- ^ How many throws of the code of one layout at its place on a tag,

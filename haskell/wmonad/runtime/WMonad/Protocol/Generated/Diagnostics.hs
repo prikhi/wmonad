@@ -72,12 +72,15 @@ data Code
       config code of a layout or choice, that code is its subject, as for a
       throw of that code, above, and the place the config made it its
       location. The run past the budget counts for that code alone, apart
-      from throws, and the WM ran the step once more with the stock config:
-      the stock tall layout in the place of each layout, and the default
-      config\'s choice of each kind in the place of each choice. Otherwise
-      the WM dropped the step whole, with its effects and its records, and
-      went on from the model before it, and the step is its subject. So is
-      a step whose attempt with the stock config ran past the budget too.
+      from throws, when the code has stock code. Otherwise nothing counts,
+      and the step is its subject when no config code ran. After the step\'s
+      first run past the budget, the WM ran the step once more with the
+      stock config: the stock tall layout in the place of each layout, and
+      the default config\'s choice of each kind in the place of each choice.
+      When that attempt ran past the budget too, the WM dropped the step
+      whole, with its effects and its records, and went on from the model
+      before it. That drop has a diagnostic of its own, with the step as its
+      subject.
       -}
       CodeStepOverBudget
     | {- | The config code of one slot, a layout at its place on a tag or the

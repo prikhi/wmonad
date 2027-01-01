@@ -111,14 +111,19 @@ within budget (Time now) Spell{spellStart = Time start} =
 -- | What a failed run of a step blames, and so what the guard does with it.
 type Verdict :: Type
 data Verdict
-    = -- | No config code: the step is dropped, and nothing counts.
+    = {- | No config code, or the stock code that replaced config code:
+      nothing counts. A throw drops the step. The step's first run past the
+      budget tries the step once more with the stock config.
+      -}
       Unblamed
-    | {- | Config code with no stand-in, such as a choice a command takes:
-      the step is dropped, naming the code, and nothing counts.
+    | {- | Config code with no stock code, such as a choice a command takes:
+      nothing counts, and the guard does as for 'Unblamed', but names the
+      code.
       -}
       Uncounted !Blame
-    | {- | The config code of a slot that has a stand-in: the failure counts
-      for the slot, and the step may run again with the stand-in.
+    | {- | The config code of a slot that has stock code: the failure counts
+      for the slot, and the step may run again with the stock code in the
+      place of that code.
       -}
       Slotted !Blame !Slot !StandIn
     deriving stock (Show)

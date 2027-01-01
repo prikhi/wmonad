@@ -1093,12 +1093,13 @@ Around the core sits a small IO shell. It works like this:
      that code, and the step runs again with that code replaced too. Each
      code is replaced once, so a step runs at most once more for each code
      that throws in it.
-   - After the first time the step runs past its budget in config code,
-     the step runs once more with the stock config: stock code in the
-     place of each layout, on each tag, and of each choice. Only the code
-     that ran past the budget counts the failure. Code replaced without a
-     failure of its own counts nothing. That attempt runs only the
-     library's code, so the step stays near one budget, under the
+   - After the first time the step runs past its budget, wherever it
+     runs past it, the step runs once more with the stock config: stock
+     code in the place of each layout, on each tag, and of each choice.
+     Only config code that ran past the budget counts the failure. Code
+     replaced without a failure of its own counts nothing, and neither
+     does a run past the budget outside config code. That attempt runs
+     only the library's code, so the step stays near one budget, under the
      compositor's soft deadline of 100 ms (section 2.4).
 
    So a window whose opening failed still opens and tiles. The error
@@ -1109,14 +1110,14 @@ Around the core sits a small IO shell. It works like this:
    a step budget of its own. So does the forcing of the text of the error
    that an attempt throws. So an attempt that throws can take twice the
    budget, and a step can take its number of attempts times twice the
-   budget. Any other step that throws or passes its budget is discarded
-   instead of half-applied, with an error diagnostic that names the step
-   in the cycle's answer. So is a step whose attempt fails in stock code,
-   which blames no config code. A choice that a command takes, such as a
-   `RatioEdge`, has no stock code yet, since no step runs a command
-   before the bindings (#51). The WM runs it as it is, in the attempt
-   with the stock config too, and its failure drops the step and counts
-   nothing.
+   budget. A step that throws outside config code, or in stock code, is
+   discarded instead of half-applied, with an error diagnostic that names
+   the step in the cycle's answer. So is a step whose attempt with the
+   stock config fails. Neither failure blames config code. A choice that
+   a command takes, such as a `RatioEdge`, has no stock code yet, since
+   no step runs a command before the bindings (#51). The WM runs it as it
+   is, in the attempt with the stock config too. Its throw drops the
+   step, and none of its failures counts.
 
    The config's fault budget, `configFaultBudget`, counts the failures of
    config code by where the code runs, 10 in 60 s by default, throws and
@@ -1135,8 +1136,9 @@ Around the core sits a small IO shell. It works like this:
    `layoutPicked` ends it, and the layout bindings (#51) are to call it. A
    quarantine for runs past the budget, which load can cause, also ends
    when the window ends, 60 s after the first of them. A throw that blames
-   no config code, and a step that the budget stopped outside config
-   code, are dropped alone and never counted. Both budgets are config
+   no config code drops its step alone. A run past the budget outside
+   config code tries the step once more with the stock config. Neither is
+   ever counted. Both budgets are config
    values: ADR 0044 picked the defaults, unmeasured. The step budget
    stops a step only where it allocates or yields, so the front door
    builds configs with `-fno-omit-yields` (section 6.1). A loop built
@@ -1195,7 +1197,7 @@ behavior, which a spike showed and no test repeats.
 The log guard forces each text of a log record under the step budget
 too, when the record's turn to be sent comes. A text that throws becomes
 `<log message threw>`, as logging.md says. A record whose text runs past
-the budget is dropped whole and counted, as a step with no stock code is.
+the budget is dropped whole and counted with the other dropped records.
 A warning record and a warning diagnostic, `WMONAD-0014`, come in the
 next answer. Each
 text gets a budget of its own.

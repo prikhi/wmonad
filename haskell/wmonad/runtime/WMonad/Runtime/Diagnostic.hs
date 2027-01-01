@@ -30,6 +30,7 @@ module WMonad.Runtime.Diagnostic (
     commandsOverBudget,
     stoodInThrew,
     stoodInOverBudget,
+    stockAttemptOverBudget,
     faultBudgetSpent,
     logRecordThrew,
     logRecordOverBudget,
@@ -173,7 +174,21 @@ where it runs are the diagnostic's subject, as 'stoodInThrew' gives it,
 with the place the config made it.
 -}
 stoodInOverBudget :: Text -> Blame -> Slot -> StepBudget -> Diagnostic
-stoodInOverBudget step by slot budget = overBudgetIn step (Just by) (slotText slot) budget "so the WM stopped it and tried the step once more with the stock config in the place of all config code: the stock tall layout for each layout, and the default choice of its kind for each choice."
+stoodInOverBudget step by slot budget = overBudgetIn step (Just by) (slotText slot) budget triedWithStock
+
+{- | The error diagnostic for a step that ran past its time budget before
+it ran with the stock config, when no fault budget counts the failure:
+outside config code, in stock code, or in config code that has no stock
+version. The WM stopped the step and tried it once more with the stock
+config in the place of all config code. Its subject is as
+'stepOverBudget' gives it.
+-}
+stockAttemptOverBudget :: Text -> Maybe Blame -> StepBudget -> Diagnostic
+stockAttemptOverBudget step by budget = overBudgetIn step by "" budget triedWithStock
+
+-- | What followed a step past its budget that the WM tried once more with the stock config.
+triedWithStock :: Text
+triedWithStock = "so the WM stopped it and tried the step once more with the stock config in the place of all config code: the stock tall layout for each layout, and the default choice of its kind for each choice."
 
 {- | Where a slot's code runs, as a user reads it after the code's
 subject: a layout's place in the config's list and its tag. A choice's
