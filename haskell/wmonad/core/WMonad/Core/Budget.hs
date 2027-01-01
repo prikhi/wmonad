@@ -1,7 +1,8 @@
 {- | The step guard's budgets (@docs\/adr\/0044@): how long one step may
-run, and how many steps one subject's config code may drop by throwing
-or running past the time budget in a window of time before the WM drops
-such steps without a diagnostic until the window ends.
+run, and how many times config code may throw, or run past the time
+budget, in a window of time. The count is for each layout on each tag,
+and for each choice. Once the code spends it, the WM quarantines the
+code: it runs stock code in its place.
 -}
 module WMonad.Core.Budget (
     -- * The time budget
@@ -15,7 +16,7 @@ module WMonad.Core.Budget (
     FaultBudget,
     FaultBudgetError (..),
     faultBudget,
-    faultBudgetDrops,
+    faultBudgetFailures,
     faultBudgetWindow,
     defaultFaultBudget,
 ) where
@@ -25,7 +26,9 @@ import Data.Word (Word32)
 import GHC.Generics (Generic)
 
 {- | The longest one step may run, in milliseconds. A step that runs
-longer is stopped and dropped whole.
+longer is stopped, and runs once more with the stock config in the place
+of all config code. When the attempt with the stock config runs longer
+too, the WM drops the step whole.
 -}
 type StepBudget :: Type
 newtype StepBudget = StepBudget Word32
@@ -52,17 +55,18 @@ stepBudgetMillis (StepBudget millis) = millis
 defaultStepBudget :: StepBudget
 defaultStepBudget = StepBudget 50
 
-{- | How many steps one subject's config code may drop by throwing, or by
-running past the time budget, within a window of time. The window
-starts at the first drop. From the last drop the budget allows until the
-window ends, the WM drops each step the subject throws in or runs past
-the budget in without a diagnostic. Every other step runs. The WM skips
-no step before it runs, because it knows a step's subject only when the
-step throws or the budget stops it. The first drop after the window starts a new one.
+{- | How many times the config code of one layout at its place on a tag,
+or of the choice of one kind, may throw, or run past the time budget,
+within a window of time: throws and runs past the budget count apart.
+The window starts at the first failure, and the first failure after it
+ends starts a new one. The failure the budget allows last quarantines
+that code: the WM runs stock code in its place. A quarantine for throws
+lasts until the WM restarts, and one for runs past the budget until the
+window ends too.
 -}
 type FaultBudget :: Type
 data FaultBudget = FaultBudget
-    { budgetDrops :: !Word32
+    { budgetFailures :: !Word32
     , budgetWindow :: !Word32
     }
     deriving stock (Eq, Show, Generic)
@@ -70,29 +74,30 @@ data FaultBudget = FaultBudget
 -- | Why two numbers are no fault budget.
 type FaultBudgetError :: Type
 data FaultBudgetError
-    = -- | A budget of no drops would drop a subject's first throw without a diagnostic.
-      FaultBudgetNoDrops
-    | -- | A window of no time never counts two drops together.
+    = -- | A budget of no failures would quarantine config code before it first fails.
+      FaultBudgetNoFailures
+    | -- | A window of no time never counts two failures together.
       FaultBudgetNoWindow
     deriving stock (Eq, Show)
 
-{- | The fault budget of this many drops of one subject within a window of
-this many milliseconds. Both must be one or more.
+{- | The fault budget of this many failures of the config code of one
+layout on a tag, or of one choice, within a window of this many
+milliseconds. Both must be one or more.
 -}
 faultBudget :: Word32 -> Word32 -> Either FaultBudgetError FaultBudget
-faultBudget drops window
-    | drops == 0 = Left FaultBudgetNoDrops
+faultBudget failures window
+    | failures == 0 = Left FaultBudgetNoFailures
     | window == 0 = Left FaultBudgetNoWindow
-    | otherwise = Right (FaultBudget drops window)
+    | otherwise = Right (FaultBudget failures window)
 
--- | How many drops of one subject the window allows.
-faultBudgetDrops :: FaultBudget -> Word32
-faultBudgetDrops = budgetDrops
+-- | How many failures of one kind the window allows the config code of one layout on a tag, or of one choice.
+faultBudgetFailures :: FaultBudget -> Word32
+faultBudgetFailures = budgetFailures
 
 -- | How long the window lasts, in milliseconds.
 faultBudgetWindow :: FaultBudget -> Word32
 faultBudgetWindow = budgetWindow
 
--- | The fault budget a config gets unless it sets one: 10 drops in 60 s.
+-- | The fault budget a config gets unless it sets one: 10 failures in 60 s.
 defaultFaultBudget :: FaultBudget
 defaultFaultBudget = FaultBudget 10 60000

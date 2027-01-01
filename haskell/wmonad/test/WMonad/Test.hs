@@ -8,6 +8,7 @@ module WMonad.Test (
     valid,
     tagNamed,
     outputNamed,
+    firstTagOf,
     left,
     right,
     window,
@@ -97,6 +98,10 @@ tagNamed = valid . mkTagName
 -- | The output key with this text, which must be a valid key.
 outputNamed :: (HasCallStack) => Text -> OutputId
 outputNamed = valid . mkOutputId
+
+-- | Tag @1@ of the output with this name: the tag that the output shows first.
+firstTagOf :: (HasCallStack) => Text -> TagId
+firstTagOf output = TagId{tagOutput = outputNamed output, tagName = tagNamed "1"}
 
 -- | Two outputs that tests place side by side.
 left, right :: OutputId

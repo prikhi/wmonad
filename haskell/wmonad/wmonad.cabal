@@ -263,6 +263,7 @@ test-suite wmonad-test
     CoreTest
     CycleTimes
     FakeCompositorTest
+    FaultsTest
     FocusTest
     FrameTest
     FrontDoorTest
