@@ -38,6 +38,21 @@
       url = "path:./nix/stress-tests";
       flake = false;
     };
+    # Runs `just nested` with the host's NVIDIA driver (nix/nixgl.nix). A
+    # dev tool only: nothing of it ships. Its own flake would bring a second
+    # nixpkgs, so the flake reads its Nix files instead.
+    nixgl = {
+      url = "github:nix-community/nixGL";
+      flake = false;
+    };
+    # The NVIDIA driver that nix/nixgl.nix builds for. It is a file in this
+    # repository that names none, since a flake takes no arguments. `just
+    # nested` overrides it with the host driver's version and installer
+    # hash (--override-input nvidia-driver).
+    nvidia-driver = {
+      url = "path:./nix/nvidia-driver.json";
+      flake = false;
+    };
   };
 
   outputs =
@@ -55,6 +70,7 @@
         ./nix/format.nix
         ./nix/hooks.nix
         ./nix/shells.nix
+        ./nix/nixgl.nix
       ];
 
       perSystem =
