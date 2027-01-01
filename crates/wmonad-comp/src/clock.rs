@@ -7,14 +7,10 @@
 //!
 //! A wait that only real time can end takes a [`RealDeadline`] made
 //! here instead: a fake clock never ends such a wait, so the deadline
-//! is not a `Clock` method. This file is the only production code
-//! that reads the system's time directly, apart from xtask's one
-//! budget timer (`crates/xtask/src/checks/budget.rs`), which does
-//! not depend on this crate, and, until #56, Smithay's
-//! `InputTime::now` in `headless.rs`, `nested.rs` and
-//! `protocols/seat.rs` and Smithay's `Clock::now` in
-//! `protocols/presentation.rs`, which read `CLOCK_MONOTONIC`.
-//! [`RealDeadline`] is its one real-time deadline type.
+//! is not a `Clock` method. This file is the home of reading the
+//! system's time; `checks/banned-call-locations.toml` lists the few
+//! other files that still read it, each with why. [`RealDeadline`] is
+//! its one real-time deadline type.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

@@ -7,15 +7,9 @@ allow-expect-in-tests = true
 # Banned calls: each entry below is one ban. Writing to stdout or
 # stderr is output for a person, not a diagnostic, and happens only in
 # a program's `console` module or in the log hub's stderr sink. Real
-# time is read only through the `Clock` a piece of code is handed,
-# except for the real-time waits that take a deadline made in
-# `crates/wmonad-comp/src/clock.rs`, xtask's one budget timer in
-# `crates/xtask/src/checks/budget.rs` (which does not depend on
-# `wmonad-comp`), and, until #56, Smithay's `InputTime::now` in
-# `crates/wmonad-comp/src/headless.rs`, `nested.rs` and
-# `protocols/seat.rs`, Smithay's `Clock::now` in
-# `crates/wmonad-comp/src/protocols/presentation.rs`, and the
-# `CLOCK_MONOTONIC` read in `crates/wmonad-compositor/tests/frames.rs`.
+# time is read only through the `Clock` a piece of code is handed;
+# `checks/banned-call-locations.toml` lists the files that read it
+# directly, `crates/wmonad-comp/src/clock.rs` first, each with why.
 # `std::thread::sleep` is banned everywhere. A file that must make an exception carries an
 # `expect` of the disallowed-methods lint whose reason starts with
 # its ban's name; `xtask check banned-call-locations` refuses the
