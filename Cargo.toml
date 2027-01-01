@@ -111,3 +111,4 @@ verbose_file_reads = "warn"
 # unrelated code, and the codec ran up to half as fast.
 [profile.release]
 codegen-units = 1
+lto = "thin"
