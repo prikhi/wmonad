@@ -8,7 +8,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::panic;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -30,10 +30,12 @@ use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish, 
 use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::binary::Binary;
+use wmonad_test_support::client::Client;
 use wmonad_test_support::clock::{Budget, EXIT_RESERVE, FakeClock, WAITS_BUDGET};
 use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
 use wmonad_test_support::fs::{held_fifo, make_dir, make_fifo, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
+use wmonad_test_support::panic::{Caught, assert_place_inside, catching_place};
 use wmonad_test_support::process::{
     Running, SignalRead, TEST_TZ, blocked_in, cleared_command, polling, signal_read, status_mask,
     this_thread, timespec,
@@ -147,7 +149,7 @@ fn socket_path_too_long_counts_bytes_not_characters() {
 fn waits_listen_at_and_connect_at_exchange_bytes_under_a_short_folder() {
     // The accept and the read block, so the exchange runs under the
     // test's own deadline, and says which step it reached.
-    let step: Arc<std::sync::Mutex<&'static str>> = Arc::new(std::sync::Mutex::new("started"));
+    let step: Arc<Mutex<&'static str>> = Arc::new(Mutex::new("started"));
     let reached = Arc::clone(&step);
     let read = finished(
         "a byte exchange over a socket under a short folder",
@@ -668,24 +670,175 @@ fn waits_binary_connect_waiting_returns_a_client_of_a_compositor_that_answers() 
     assert!(version > 0, "the wl_compositor global's version: {version}");
 }
 
+/// A headless compositor with a socket pair taken in, and the
+/// client's end of the pair.
+#[track_caller]
+fn socket_client() -> (Headless, UnixStream) {
+    let mut headless = assert_ok!("a headless compositor", Headless::new(1));
+    let (server, client_end) = assert_ok!("a socket pair", UnixStream::pair());
+    assert_ok!("the client taken", headless.insert_client(server));
+    (headless, client_end)
+}
+
+#[test]
+fn waits_a_client_from_a_socket_has_seen_no_frames() {
+    let (mut headless, client_end) = socket_client();
+    let client = Client::from_socket(client_end, || {
+        headless
+            .dispatch()
+            .map_err(|err| std::io::Error::other(err.to_string()))
+    });
+    // The sync round trip brought the globals, but no frame was drawn.
+    assert!(
+        !client.seen().globals.is_empty(),
+        "the globals the sync round trip brought: {:?}",
+        client.seen().globals
+    );
+    assert_eq!(client.seen().frames, 0, "frames seen after from_socket");
+    assert!(
+        client.seen().frame_times.is_empty(),
+        "frame times seen after from_socket: {:?}",
+        client.seen().frame_times
+    );
+}
+
+#[test]
+fn waits_a_client_from_a_socket_names_its_pump_failure_at_the_test_s_line() {
+    let (_headless, client_end) = socket_client();
+    let here = line!();
+    let Caught { outcome, place } = catching_place(|| {
+        Client::from_socket(client_end, || {
+            Err::<(), _>(std::io::Error::other("pump failed"))
+        })
+    });
+    let end = line!();
+    let message = panic_text(outcome);
+    assert_contains!(
+        "the pump failure's message",
+        "the compositor's dispatch",
+        &message
+    );
+    assert_place_inside(place, file!(), here..end);
+}
+
+#[test]
+fn waits_a_client_from_a_socket_names_a_flush_failure() {
+    let (server, client_end) = UnixStream::pair().expect("a socket pair");
+    drop(server);
+    let outcome = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        Client::from_socket(client_end, || Ok::<(), std::io::Error>(()))
+    }));
+    let message = panic_text(outcome);
+    assert_contains!("the flush failure's message", "the flush", &message);
+}
+
+/// What a nested `catching_place` call recorded, with the lines
+/// around its body.
+struct InnerCall {
+    /// The place of the panic the nested call caught.
+    place: Option<(String, u32)>,
+    /// The line before the nested call.
+    here: u32,
+    /// The line after the nested call.
+    end: u32,
+}
+
+#[test]
+fn catching_place_restores_the_outer_hook_for_a_nested_panic() {
+    let recorded: Arc<Mutex<Option<InnerCall>>> = Arc::default();
+    let heard = Arc::clone(&recorded);
+    let here = line!();
+    let Caught { outcome, place } = catching_place(move || {
+        let inner_here = line!();
+        let inner = catching_place(|| panic!("inner"));
+        let inner_end = line!();
+        *heard.lock().expect("the inner place") = Some(InnerCall {
+            place: inner.place,
+            here: inner_here,
+            end: inner_end,
+        });
+        panic!("outer");
+    });
+    let end = line!();
+    assert_err!("the nested outer panic", outcome);
+    let InnerCall {
+        place: inner_place,
+        here: inner_here,
+        end: inner_end,
+    } = assert_some!(
+        "the inner place the nested call recorded",
+        recorded.lock().expect("the inner place").take()
+    );
+    assert_place_inside(inner_place, file!(), inner_here..inner_end);
+    assert_place_inside(place, file!(), here..end);
+}
+
+#[test]
+fn assert_place_inside_fails_for_a_none_place_and_names_the_calling_test() {
+    let here = line!();
+    let Caught { outcome, place } = catching_place(|| {
+        assert_place_inside(None, file!(), 0..1);
+    });
+    let end = line!();
+    assert_err!("assert_place_inside with a None place", outcome);
+    assert_place_inside(place, file!(), here..end);
+    // Positive control: the same range with a place passes.
+    assert_place_inside(Some((file!().to_owned(), 0)), file!(), 0..1);
+}
+
+#[test]
+fn assert_place_inside_fails_for_a_place_in_another_file_and_names_the_calling_test() {
+    let here = line!();
+    let Caught { outcome, place } = catching_place(|| {
+        assert_place_inside(Some(("another.rs".to_owned(), 1)), file!(), 0..2);
+    });
+    let end = line!();
+    assert_err!("assert_place_inside with a place in another file", outcome);
+    assert_place_inside(place, file!(), here..end);
+    // Positive control: the same line and range in this file passes.
+    assert_place_inside(Some((file!().to_owned(), 1)), file!(), 0..2);
+}
+
+#[test]
+fn assert_place_inside_fails_for_a_line_outside_the_range_and_names_the_calling_test() {
+    let below_here = line!();
+    let Caught {
+        outcome: below_outcome,
+        place: below_place,
+    } = catching_place(|| {
+        assert_place_inside(Some((file!().to_owned(), 1)), file!(), 2..3);
+    });
+    let below_end = line!();
+    assert_err!(
+        "assert_place_inside with a line below the range",
+        below_outcome
+    );
+    assert_place_inside(below_place, file!(), below_here..below_end);
+    let at_end_here = line!();
+    let Caught {
+        outcome: at_end_outcome,
+        place: at_end_place,
+    } = catching_place(|| {
+        assert_place_inside(Some((file!().to_owned(), 3)), file!(), 2..3);
+    });
+    let at_end_end = line!();
+    assert_err!(
+        "assert_place_inside with a line at the range's end",
+        at_end_outcome
+    );
+    assert_place_inside(at_end_place, file!(), at_end_here..at_end_end);
+    assert_place_inside(Some((file!().to_owned(), 2)), file!(), 2..3);
+}
+
 #[test]
 fn waits_binary_ask_waiting_fails_at_the_test_s_line() {
-    // nextest runs each test in a process of its own, so the hook is this
-    // test's alone.
-    let places: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
-    let heard = Arc::clone(&places);
-    panic::set_hook(Box::new(move |info| {
-        if let Some(at) = info.location() {
-            heard.lock().expect("the places").push(at.file().to_owned());
-        }
-    }));
     let mut binary = Binary::spawn("/bin/sh", |command| {
         command.args(["-c", "exec sleep 60"]);
     });
     let socket = Listening::start();
     let mut control = Control::connect(&socket.path);
     let _held = socket.listener.accept().expect("accept");
-    let outcome = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+    let Caught { outcome, place } = catching_place(|| {
         binary.ask_waiting(
             &mut control,
             r#"{"request":"version"}"#,
@@ -693,17 +846,12 @@ fn waits_binary_ask_waiting_fails_at_the_test_s_line() {
             Duration::from_millis(50),
             String::new,
         )
-    }));
-    let _hook = panic::take_hook();
+    });
     let _failed = assert_err!("the ask that timed out", outcome);
-    // The wait's own panic, caught, names the helper; the report's names
-    // this file.
-    let places = places.lock().expect("the places").clone();
-    assert_eq!(
-        places.last().map(String::as_str),
-        Some(file!()),
-        "where each panic was, last the report's: {places:?}"
-    );
+    // The wait's own panic, caught, names the helper; the report's, the
+    // last one, names this file.
+    let (file, _line) = assert_some!("the ask failure's place", place);
+    assert_eq!(file, file!(), "where the ask failure was");
 }
 
 #[test]

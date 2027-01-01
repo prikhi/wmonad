@@ -132,9 +132,12 @@ supported protocols is drawn from the rows once the docs site exists
 
 ### Versions
 
-wmonad advertises the version that Smithay creates. Smithay fixes most
-versions in its code, so wmonad can lower one only where a constructor
-takes a version. It can never offer more than Smithay implements.
+wmonad advertises the newest version Smithay implements. Where that
+version needs something a backend cannot give, the backend offers the
+newest version it can give and logs why. For linux-dmabuf that version
+is 3. Smithay fixes most versions in its code, so wmonad can lower one
+only where a constructor takes a version. It can never offer more than
+Smithay implements.
 
 Removing a global, or lowering its version, breaks the clients that bound
 it. So each such change is an issue of its own.
@@ -173,6 +176,10 @@ side of each protocol grows in `wmonad-test-support`. Nothing mocks
 Smithay. The code behind the adapters is tested with wmonad's own types
 and needs no Wayland at all. The fake WM stays the stand-in at the WM's
 boundary.
+
+Some rows need a device for their newest version. The adapter's test
+gives it a device path and checks that version. The nested backend in
+CI, on Mesa's software renderer, checks the fallback to version 3.
 
 ## Evidence
 
@@ -282,3 +289,7 @@ test it against.
   their values, in place of lists. A row is tested on at least one backend
   it names, since linux-dmabuf is tested on the nested backend (#684,
   #688).
+- 2027-01-01: On the owner's ruling, wmonad advertises the newest
+  version Smithay implements. A backend that cannot give what a
+  version needs offers the newest version it can give and logs why.
+  For linux-dmabuf that version is 3 (default feedback, #54).

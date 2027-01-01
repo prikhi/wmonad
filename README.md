@@ -109,8 +109,7 @@ downloads NVIDIA's installer and builds nixGL's wrapper, which stays
 until the driver, nixGL or the flake's nixpkgs changes.
 `WMONAD_NESTED_GL=mesa just nested` draws with Mesa's software renderer
 instead. Other GPUs draw with Mesa, their own driver. Programs in the
-session that draw with OpenGL still use Mesa's software renderer on
-NVIDIA: #54 tracks it.
+session that draw with OpenGL use the GPU on NVIDIA.
 
 ## Inspiration
 
