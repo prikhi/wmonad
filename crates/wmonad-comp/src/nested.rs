@@ -6,6 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::fmt::{Debug, Display};
 use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -28,7 +29,7 @@ use crate::chords::{ReservedChords, parse_mod};
 use crate::error::{BackendError, NestedError, NestedModError};
 use crate::log::{FailureWake, StreakEnded, StreakLog};
 use crate::outputs::REFRESH_MHZ;
-use crate::protocols::linux_dmabuf::RenderNodeLookup;
+use crate::protocols::linux_dmabuf::FallbackReason;
 use crate::protocols::output::output_period;
 use crate::protocols::presentation::Frame;
 use crate::serve::{self, Wiring, serve};
@@ -182,14 +183,14 @@ pub fn run(
 }
 
 /// The render node's path the renderer's EGL device names, at path
-/// level: which EGL step gave none, when it gave none, with the EGL
-/// error's own text when that step produced one.
-fn render_node_lookup(renderer: &GlesRenderer) -> RenderNodeLookup {
+/// level, or the reason no path came, with the EGL error's own text
+/// when that step produced one.
+fn render_node_lookup(renderer: &GlesRenderer) -> Result<PathBuf, FallbackReason> {
     match EGLDevice::device_for_display(renderer.egl_context().display()) {
-        Err(err) => RenderNodeLookup::NoDevice(Some(err.to_string())),
+        Err(err) => Err(FallbackReason::NoDevice(Some(err.to_string()))),
         Ok(device) => match device.render_device_path() {
-            Err(err) => RenderNodeLookup::NoRenderNodePath(Some(err.to_string())),
-            Ok(path) => RenderNodeLookup::Found(path),
+            Err(err) => Err(FallbackReason::NoRenderNodePath(Some(err.to_string()))),
+            Ok(path) => Ok(path),
         },
     }
 }

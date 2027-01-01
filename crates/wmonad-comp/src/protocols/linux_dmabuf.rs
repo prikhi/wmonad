@@ -30,49 +30,36 @@ pub(crate) const ROW: Row = Row::smithay_for_every_client(
 )
 .offered_by(Backends::Rendering);
 
-/// What a backend's lookup found about the renderer's EGL device, at
-/// path level: `EGLDevice` has no public constructor, so the backend
-/// hands over the path it found, or which EGL step gave none. The
-/// `Option` on a no-handoff variant holds the EGL error's own text,
-/// when the step that gave none produced one.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum RenderNodeLookup {
-    /// The render node's path, from `EGLDevice::render_device_path`.
-    Found(PathBuf),
-    /// EGL named no device for the display.
-    NoDevice(Option<String>),
-    /// The device gave no render node path.
-    NoRenderNodePath(Option<String>),
-}
-
 /// Why a global is offered at version 3, with no default feedback.
-/// The EGL variants carry the EGL error's own text, when EGL gave one,
-/// so a warning says what failed on another driver.
+/// A backend's render node lookup hands this over when an EGL step
+/// gives no path, and the adapter adds a reason of its own when the
+/// path it was given names no usable device. A variant that carries
+/// error text holds the error's own text, so a warning says what
+/// failed on another driver.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FallbackReason {
     /// EGL named no device for the display.
     NoDevice(Option<String>),
     /// The device gave no render node path.
     NoRenderNodePath(Option<String>),
-    /// `stat` of the render node path failed.
-    StatFailed,
+    /// `stat` of the render node path failed, with the error's text.
+    StatFailed(String),
     /// The render node path is not a character device.
     NotCharacterDevice,
     /// The renderer has no dmabuf formats.
     NoFormats,
-    /// The default feedback could not be built.
-    BuildFailed,
+    /// The default feedback could not be built, with the error's text.
+    BuildFailed(String),
 }
 
 impl FallbackReason {
-    /// The EGL error's own text, when the reason came from an EGL step
-    /// that produced one.
+    /// The error's own text, when the reason came from a step that
+    /// produced one.
     fn detail(&self) -> Option<&str> {
         match self {
             Self::NoDevice(detail) | Self::NoRenderNodePath(detail) => detail.as_deref(),
-            Self::StatFailed | Self::NotCharacterDevice | Self::NoFormats | Self::BuildFailed => {
-                None
-            }
+            Self::StatFailed(detail) | Self::BuildFailed(detail) => Some(detail),
+            Self::NotCharacterDevice | Self::NoFormats => None,
         }
     }
 }
@@ -82,33 +69,33 @@ impl Display for FallbackReason {
         let text = match self {
             Self::NoDevice(_) => "no EGL device for the display",
             Self::NoRenderNodePath(_) => "the EGL device gave no render node path",
-            Self::StatFailed => "stat of the render node path failed",
+            Self::StatFailed(_) => "stat of the render node path failed",
             Self::NotCharacterDevice => "the render node path is not a character device",
             Self::NoFormats => "the renderer has no dmabuf formats",
-            Self::BuildFailed => "the default feedback could not be built",
+            Self::BuildFailed(_) => "the default feedback could not be built",
         };
         f.write_str(text)
     }
 }
 
 /// The default feedback for `formats` on the render node `lookup`
-/// names, or the formats back with the reason no feedback can be made:
-/// the global is then offered at version 3, with the formats.
+/// names, with the path it used, or the formats back with the reason
+/// no feedback can be made: the global is then offered at version 3,
+/// with the formats. A `lookup` of `Err` is a backend's reason that
+/// no path came.
 fn default_feedback(
-    lookup: RenderNodeLookup,
+    lookup: Result<PathBuf, FallbackReason>,
     formats: Vec<Format>,
-) -> Result<DmabufFeedback, (Vec<Format>, FallbackReason)> {
+) -> Result<(DmabufFeedback, PathBuf), (Vec<Format>, FallbackReason)> {
     let path = match lookup {
-        RenderNodeLookup::Found(path) => path,
-        RenderNodeLookup::NoDevice(detail) => {
-            return Err((formats, FallbackReason::NoDevice(detail)));
-        }
-        RenderNodeLookup::NoRenderNodePath(detail) => {
-            return Err((formats, FallbackReason::NoRenderNodePath(detail)));
-        }
+        Ok(path) => path,
+        Err(reason) => return Err((formats, reason)),
     };
-    let Ok(stat) = stat(&path) else {
-        return Err((formats, FallbackReason::StatFailed));
+    let stat = match stat(&path) {
+        Ok(stat) => stat,
+        Err(err) => {
+            return Err((formats, FallbackReason::StatFailed(err.to_string())));
+        }
     };
     if !FileType::from_raw_mode(stat.st_mode).is_char_device() {
         return Err((formats, FallbackReason::NotCharacterDevice));
@@ -117,8 +104,8 @@ fn default_feedback(
         return Err((formats, FallbackReason::NoFormats));
     }
     match DmabufFeedbackBuilder::new(stat.st_rdev, formats.iter().copied()).build() {
-        Ok(feedback) => Ok(feedback),
-        Err(_err) => Err((formats, FallbackReason::BuildFailed)),
+        Ok(feedback) => Ok((feedback, path)),
+        Err(err) => Err((formats, FallbackReason::BuildFailed(err.to_string()))),
     }
 }
 
@@ -144,18 +131,24 @@ impl Comp {
     /// through `import`: a backend that draws gives its renderer's.
     /// With a default feedback for `lookup`'s render node, Smithay
     /// advertises version 6; else the global is offered at version 3
-    /// with the formats, and the reason is logged.
+    /// with the formats, and the reason is logged. `lookup` is the
+    /// backend's render node path, or its reason that none came.
     pub(crate) fn offer_dmabuf(
         &mut self,
         formats: impl IntoIterator<Item = Format>,
-        lookup: RenderNodeLookup,
+        lookup: Result<PathBuf, FallbackReason>,
         import: Import,
     ) {
         let formats: Vec<Format> = formats.into_iter().collect();
         let global = match default_feedback(lookup, formats) {
-            Ok(feedback) => self
-                .dmabuf_state
-                .create_global_with_default_feedback::<Self>(&self.display_handle, &feedback),
+            Ok((feedback, path)) => {
+                debug!(
+                    path = %path.display(),
+                    "offering dmabuf at version 6, with default feedback"
+                );
+                self.dmabuf_state
+                    .create_global_with_default_feedback::<Self>(&self.display_handle, &feedback)
+            }
             Err((formats, reason)) => {
                 warn!(
                     reason = %reason,
@@ -207,12 +200,14 @@ mod tests {
     use rustix::fs::{FileType, makedev, stat};
     use smithay::backend::allocator::{Fourcc, Modifier};
     use smithay::reexports::calloop::EventLoop;
-    use test_assert::{assert_ok, assert_one};
+    use test_assert::{
+        assert_contains, assert_err, assert_matches, assert_ok, assert_one, assert_some,
+    };
     use wayland_client::backend::WaylandError;
     use wayland_client::protocol::{wl_callback, wl_registry};
     use wayland_client::{Connection, Dispatch, QueueHandle};
 
-    use super::{FallbackReason, ROW, RenderNodeLookup, default_feedback};
+    use super::{FallbackReason, ROW, default_feedback};
     use crate::chords::ReservedChords;
     use crate::clock::Clock;
     use crate::clock::fake::FakeClock;
@@ -326,10 +321,11 @@ mod tests {
             FileType::from_raw_mode(stat.st_mode).is_char_device(),
             "/dev/null is a character device"
         );
-        let feedback = assert_ok!(
+        let (feedback, path) = assert_ok!(
             "feedback for a character device path",
-            default_feedback(RenderNodeLookup::Found(PathBuf::from("/dev/null")), formats)
+            default_feedback(Ok(PathBuf::from("/dev/null")), formats)
         );
+        assert_eq!(path, PathBuf::from("/dev/null"), "the path it used");
         let expected = assert_ok!(
             "feedback built independently",
             smithay::wayland::dmabuf::DmabufFeedbackBuilder::new(
@@ -340,10 +336,10 @@ mod tests {
         );
         assert_eq!(feedback, expected);
         // Positive control: another format gives another feedback.
-        let other = assert_ok!(
+        let (other, _path) = assert_ok!(
             "feedback for a different format",
             default_feedback(
-                RenderNodeLookup::Found(PathBuf::from("/dev/null")),
+                Ok(PathBuf::from("/dev/null")),
                 vec![a_format(Modifier::Invalid)],
             )
         );
@@ -355,7 +351,7 @@ mod tests {
         // Duplicates included: the fallback keeps the list as given.
         let formats = vec![a_format(Modifier::Linear), a_format(Modifier::Linear)];
         assert_eq!(
-            default_feedback(RenderNodeLookup::NoDevice(None), formats.clone()),
+            default_feedback(Err(FallbackReason::NoDevice(None)), formats.clone()),
             Err((formats, FallbackReason::NoDevice(None)))
         );
     }
@@ -367,7 +363,7 @@ mod tests {
         let detail = "the EGL device gave no render node path, as EGL said".to_owned();
         assert_eq!(
             default_feedback(
-                RenderNodeLookup::NoRenderNodePath(Some(detail.clone())),
+                Err(FallbackReason::NoRenderNodePath(Some(detail.clone()))),
                 formats.clone()
             ),
             Err((formats, FallbackReason::NoRenderNodePath(Some(detail))))
@@ -377,18 +373,39 @@ mod tests {
     #[test]
     fn a_missing_path_falls_back_with_a_stat_reason_and_keeps_the_formats() {
         let formats = vec![a_format(Modifier::Linear)];
-        assert_eq!(
+        let (kept, reason) = assert_err!(
+            "a missing path falls back",
             default_feedback(
-                RenderNodeLookup::Found(PathBuf::from("/dev/definitely-no-such-render-node")),
+                Ok(PathBuf::from("/dev/definitely-no-such-render-node")),
                 formats.clone()
-            ),
-            Err((formats.clone(), FallbackReason::StatFailed))
+            )
+        );
+        assert_eq!(kept, formats, "the fallback keeps the formats");
+        let detail = assert_matches!(
+            "the stat reason carries the error's text",
+            reason,
+            FallbackReason::StatFailed(detail) => detail
+        );
+        assert_contains!(
+            "the stat error's text",
+            "No such file or directory",
+            detail.as_str()
         );
         // A path that is not UTF-8 text also fails its stat, as a path.
         let non_text = PathBuf::from(std::ffi::OsStr::from_bytes(b"/dev/\xff"));
-        assert_eq!(
-            default_feedback(RenderNodeLookup::Found(non_text), formats.clone()),
-            Err((formats, FallbackReason::StatFailed))
+        let (kept, reason) = assert_err!(
+            "a non-text path falls back",
+            default_feedback(Ok(non_text), formats.clone())
+        );
+        assert_eq!(kept, formats, "the fallback keeps the formats");
+        let detail = assert_matches!(
+            "the non-text stat reason carries the error's text",
+            reason,
+            FallbackReason::StatFailed(detail) => detail
+        );
+        assert!(
+            !detail.is_empty(),
+            "the stat error's text is not empty: {detail}"
         );
     }
 
@@ -399,7 +416,7 @@ mod tests {
         assert_ok!("make a regular file", std::fs::File::create(&path));
         let formats = vec![a_format(Modifier::Linear)];
         assert_eq!(
-            default_feedback(RenderNodeLookup::Found(path), formats.clone()),
+            default_feedback(Ok(path), formats.clone()),
             Err((formats, FallbackReason::NotCharacterDevice))
         );
     }
@@ -407,17 +424,14 @@ mod tests {
     #[test]
     fn no_formats_falls_back_and_keeps_the_empty_list() {
         assert_eq!(
-            default_feedback(
-                RenderNodeLookup::Found(PathBuf::from("/dev/null")),
-                Vec::new()
-            ),
+            default_feedback(Ok(PathBuf::from("/dev/null")), Vec::new()),
             Err((Vec::new(), FallbackReason::NoFormats))
         );
     }
 
     /// The one warning `offer_dmabuf` logs for `lookup` on a fresh
     /// session, with one format.
-    fn warning_for(lookup: RenderNodeLookup) -> Draft {
+    fn warning_for(lookup: Result<PathBuf, FallbackReason>) -> Draft {
         capturing("warn", FakeClock::default(), |hub| {
             let (_event_loop, mut session) = session();
             session
@@ -436,7 +450,7 @@ mod tests {
 
     #[test]
     fn offering_with_no_device_warns_once_with_the_reason() {
-        let warning = warning_for(RenderNodeLookup::NoDevice(None));
+        let warning = warning_for(Err(FallbackReason::NoDevice(None)));
         assert_eq!(warning.target.as_str(), "comp.protocols.linux_dmabuf");
         assert_eq!(
             field(&warning, "reason"),
@@ -448,9 +462,9 @@ mod tests {
 
     #[test]
     fn offering_with_an_egl_detail_warns_with_the_detail() {
-        let warning = warning_for(RenderNodeLookup::NoRenderNodePath(Some(
+        let warning = warning_for(Err(FallbackReason::NoRenderNodePath(Some(
             "None of the following EGL extensions is supported".to_owned(),
-        )));
+        ))));
         assert_eq!(
             field(&warning, "reason"),
             Some(&Value::Text(
@@ -467,7 +481,7 @@ mod tests {
 
     /// The version a client sees for the dmabuf global when a fresh
     /// session offers it for `lookup`, with one format.
-    fn dmabuf_version(lookup: RenderNodeLookup) -> u32 {
+    fn dmabuf_version(lookup: Result<PathBuf, FallbackReason>) -> u32 {
         let (_event_loop, mut session) = session();
         session
             .comp
@@ -484,7 +498,7 @@ mod tests {
     #[test]
     fn offering_with_a_render_node_advertises_the_row_version() {
         assert_eq!(
-            dmabuf_version(RenderNodeLookup::Found(PathBuf::from("/dev/null"))),
+            dmabuf_version(Ok(PathBuf::from("/dev/null"))),
             6,
             "Smithay advertises 6 with default feedback"
         );
@@ -492,9 +506,47 @@ mod tests {
     }
 
     #[test]
+    fn offering_with_a_render_node_logs_debug_with_the_render_node_path() {
+        let record = capturing("debug", FakeClock::default(), |hub| {
+            let (_event_loop, mut session) = session();
+            session.comp.offer_dmabuf(
+                vec![a_format(Modifier::Linear)],
+                Ok(PathBuf::from("/dev/null")),
+                Box::new(|_| true),
+            );
+            assert_one!(
+                "one debug record for the default feedback",
+                at_level_with(
+                    hub,
+                    Level::Debug,
+                    "offering dmabuf at version 6, with default feedback"
+                )
+            )
+        });
+        assert_eq!(
+            field(&record, "path"),
+            Some(&Value::Text("/dev/null".to_owned()))
+        );
+    }
+
+    #[test]
+    fn offering_with_a_missing_path_warns_with_the_stat_detail() {
+        let warning = warning_for(Ok(PathBuf::from("/dev/definitely-no-such-render-node")));
+        assert_eq!(
+            field(&warning, "reason"),
+            Some(&Value::Text(
+                "stat of the render node path failed".to_owned()
+            ))
+        );
+        let detail = assert_some!("the warning's detail", field(&warning, "detail"));
+        let text = assert_matches!("the warning's detail is text", detail, &Value::Text(ref text) => text.as_str());
+        assert_contains!("the stat error's text", "No such file or directory", text);
+    }
+
+    #[test]
     fn offering_without_a_render_node_advertises_version_3() {
         assert_eq!(
-            dmabuf_version(RenderNodeLookup::NoDevice(None)),
+            dmabuf_version(Err(FallbackReason::NoDevice(None))),
             3,
             "no default feedback is version 3"
         );
