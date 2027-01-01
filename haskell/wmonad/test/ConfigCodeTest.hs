@@ -4,11 +4,12 @@
 section 5.1): a throw deep in a layout's or a choice's output blames it,
 nested code keeps the innermost blame, the step budget's exception is
 blamed as a throw, any other asynchronous exception passes unblamed, and
-a config that holds a raw function does not compile.
+a config that holds a raw function does not compile, nor does one that
+renames a borders choice.
 -}
 module ConfigCodeTest (tests) where
 
-import BadConfigs (rawField, rawInside, rawPositional)
+import BadConfigs (rawField, rawInside, rawPositional, smartName, smartNameField)
 import Control.Exception (AsyncException (ThreadKilled), ErrorCall (ErrorCall), SomeException, TypeError (TypeError), evaluate, fromException, throw, toException, try)
 import Data.Foldable (for_)
 import Data.Text qualified as Text
@@ -34,6 +35,7 @@ tests =
         , testCase "the step budget's exception blames the innermost config code, as a throw" stepTimeoutBlamed
         , testCase "a subject reads as the layout or the kind of choice, and its name" subjects
         , testCase "the config holds no raw function, and a record that holds one does not compile" rawFunctions
+        , testCase "a config cannot rename a borders choice by record update" bordersNameIsNoField
         ]
 
 -- | What forcing the value whole throws, as config code's blame.
@@ -126,6 +128,16 @@ subjects = do
     subjectText (ChoiceSubject WarpChoice (valid (mkChoiceName "none"))) @?= "the pointer warp choice \"none\""
     -- Two kinds of choice with one name are two subjects.
     ChoiceSubject RatioEdgeChoice (valid (mkChoiceName "stay put")) == ChoiceSubject CountEdgeChoice (valid (mkChoiceName "stay put")) @?= False
+
+-- | The name a blame gives a choice is the one it was made with, so no config may change it.
+bordersNameIsNoField :: Assertion
+bordersNameIsNoField = do
+    -- Positive control: the public function reads the name.
+    smartName @?= valid (mkChoiceName "smart")
+    result <- try (evaluate smartNameField)
+    TypeError said <- assertLeft "the choice's name read as a record field" result
+    for_ ["No instance for", "\"bordersName\" WMonad.Core.Layout.Borders"] $ \fragment ->
+        assertContains "the compile error of a record field" fragment said
 
 rawFunctions :: Assertion
 rawFunctions = do

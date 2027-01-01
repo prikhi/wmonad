@@ -445,8 +445,11 @@ whatever the choice.
 -}
 type Borders :: Type
 data Borders = Borders
-    { bordersName :: !ChoiceName
-    -- ^ What a config check and the docs call the choice.
+    { bordersChoiceName :: !ChoiceName
+    {- ^ The name 'bordersName' reads. No public module exports a field
+    of this record, so no config can change the name apart from the
+    blame in 'bordersCode'.
+    -}
     , bordersCode :: !(ConfigCode (Framing -> Bool))
     }
     deriving stock (Generic)
@@ -455,11 +458,15 @@ data Borders = Borders
 instance Show Borders where
     showsPrec d choice = showParen (d > 10) (showString "Borders " . showsPrec 11 (bordersName choice))
 
+-- | What a config check and the docs call the choice.
+bordersName :: Borders -> ChoiceName
+bordersName = bordersChoiceName
+
 {- | The border choice of this name, whose function says whether a window
 has a border.
 -}
 borders :: (HasCallStack) => ChoiceName -> (Framing -> Bool) -> Borders
-borders name pick = Borders{bordersName = name, bordersCode = configCode callStack (ChoiceSubject BordersChoice name) pick}
+borders name pick = Borders{bordersChoiceName = name, bordersCode = configCode callStack (ChoiceSubject BordersChoice name) pick}
 
 -- | Whether the window has a border, as the choice says.
 bordersPick :: Borders -> Framing -> Bool
