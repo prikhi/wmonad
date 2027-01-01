@@ -231,9 +231,9 @@ fn untracked_rust(dir: &Path) -> Result<Vec<String>, GitError> {
 ///
 /// # Errors
 ///
-/// Fails on an `SF:`, `DA:` or `end_of_record` that does not parse,
-/// on a `DA:` outside a file record, or on a file record that the
-/// report ends without closing with `end_of_record`. The error
+/// Fails on an `SF:`, `DA:` or `end_of_record` that does not parse.
+/// It also fails on a `DA:` outside a file record. It also fails
+/// on a file record the report ends without closing. The error
 /// names its line. An unclosed record's error names its `SF:` line.
 pub(crate) fn parse_lcov(text: &str, root: &str) -> Result<Coverage, LcovError> {
     let error = |line: usize, detail: String| LcovError { line, detail };
@@ -697,6 +697,14 @@ mod tests {
         );
         assert_eq!(err.line, 4);
         assert_contains!("the error", "SF: /base/crates/b.rs", &err.to_string());
+        // A record outside the root is still a record: one the
+        // report ends without closing is an error too.
+        let err = assert_err!(
+            "the report with an unclosed outside-root record",
+            parse_lcov("SF:/other/crates/x.rs\nDA:1,1\n", "/base")
+        );
+        assert_eq!(err.line, 1);
+        assert_contains!("the error", "SF: /other/crates/x.rs", &err.to_string());
         // Positive control: an empty report has no records, and
         // no record left unclosed.
         assert_eq!(

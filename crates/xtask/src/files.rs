@@ -81,12 +81,12 @@ pub(crate) fn untracked(dir: &Path) -> Result<Vec<String>, GitError> {
 
 /// Whether `base` is an ancestor of `HEAD` in `dir`. Git's
 /// `merge-base --is-ancestor` exits 0 when it is and 1 when it
-/// is not; any other exit is a failure.
+/// is not. Any other exit is a failure.
 ///
 /// # Errors
 ///
-/// Fails when git cannot start or exits for a reason other than
-/// the base not being an ancestor.
+/// Fails when git cannot start. It also fails on an exit other
+/// than 0 or 1.
 pub(crate) fn is_ancestor(dir: &Path, base: &str) -> Result<bool, GitError> {
     let args = ["merge-base", "--is-ancestor", base, "HEAD"];
     let out = git(dir).args(args).output().map_err(|err| GitError {

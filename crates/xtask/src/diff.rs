@@ -89,11 +89,11 @@ pub(crate) struct QuotedPathError {
     pub(crate) mark: HeaderMark,
 }
 
-/// The arguments every `git diff` that feeds [`parse_diff`] pins,
-/// in the order `git` reads them: no quoted paths, the `a/` and
-/// `b/` prefixes, no text conversion, no external diff, no color,
-/// zero context and no inter-hunk context. A user's diff settings
-/// then cannot change the headers or hunks the walker reads.
+/// The arguments every `git diff` that feeds [`parse_diff`] pins.
+/// They pin no quoted paths, the `a/` and `b/` prefixes, no text
+/// conversion, no external diff, no color, zero context and no
+/// inter-hunk context. A user's diff settings then cannot change
+/// the headers or hunks the walker reads.
 pub(crate) const PINNED_DIFF_ARGS: &[&str] = &[
     "-c",
     "core.quotePath=false",
@@ -247,6 +247,21 @@ mod tests {
 
     #[test]
     fn diff_args_puts_the_pinned_flags_before_the_tasks_own() {
+        assert_eq!(
+            diff_args(&[]),
+            vec![
+                "-c",
+                "core.quotePath=false",
+                "diff",
+                "-U0",
+                "--inter-hunk-context=0",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+            ]
+        );
         assert_eq!(
             diff_args(&["--no-renames", "--diff-filter=d", "HEAD", "--", "*.rs"]),
             vec![
