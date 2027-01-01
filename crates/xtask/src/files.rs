@@ -351,7 +351,7 @@ fn split_lines<'a>(text: &'a str, breaks: &[char]) -> Vec<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_err, assert_len, assert_that, hint};
+    use test_assert::{assert_err, assert_len, assert_ok, assert_that, hint};
 
     use super::*;
 
@@ -359,10 +359,19 @@ mod tests {
     fn read_if_any_gives_a_file_or_none_when_it_is_not_there() {
         let dir = crate::support::tree(&[("here/a.md", "text\n")]);
         assert_eq!(
-            read_if_any(&dir.path().join("here/a.md")).unwrap(),
+            assert_ok!(
+                "the text of a file that is there",
+                read_if_any(&dir.path().join("here/a.md"))
+            ),
             Some("text\n".to_owned())
         );
-        assert_eq!(read_if_any(&dir.path().join("gone.md")).unwrap(), None);
+        assert_eq!(
+            assert_ok!(
+                "the text of a file that is not there",
+                read_if_any(&dir.path().join("gone.md"))
+            ),
+            None
+        );
         assert_err!(
             "the text of a folder in the file's place",
             read_if_any(&dir.path().join("here"))
@@ -384,7 +393,10 @@ mod tests {
         crate::support::write_file(&repo.path().join("sub/b.rs"), "");
         crate::support::write_file(&repo.path().join("sub/c.txt"), "");
         assert_eq!(
-            untracked(&repo.path().join("sub")).unwrap(),
+            assert_ok!(
+                "the untracked files from a subfolder",
+                untracked(&repo.path().join("sub"))
+            ),
             ["sub/b.rs", "sub/c.txt"]
         );
     }
