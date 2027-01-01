@@ -179,6 +179,7 @@ impl DmabufHandler for Comp {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -282,7 +283,7 @@ mod tests {
     fn a_character_device_path_builds_feedback_for_its_device_and_formats() {
         // /dev/null is a character device in the check's sandbox, with
         // major 1 and minor 3.
-        let formats = vec![a_format(Modifier::Linear)];
+        let formats = vec![a_format(Modifier::Linear), a_format(Modifier::Invalid)];
         let stat = assert_ok!("stat /dev/null", stat("/dev/null"));
         assert!(
             FileType::from_raw_mode(stat.st_mode).is_char_device(),
@@ -296,7 +297,7 @@ mod tests {
             "feedback built independently",
             smithay::wayland::dmabuf::DmabufFeedbackBuilder::new(
                 makedev(1, 3),
-                [a_format(Modifier::Linear)],
+                [a_format(Modifier::Linear), a_format(Modifier::Invalid)],
             )
             .build()
         );
@@ -314,7 +315,8 @@ mod tests {
 
     #[test]
     fn no_device_for_the_display_falls_back_and_keeps_the_formats() {
-        let formats = vec![a_format(Modifier::Linear)];
+        // Duplicates included: the fallback keeps the list as given.
+        let formats = vec![a_format(Modifier::Linear), a_format(Modifier::Linear)];
         assert_eq!(
             default_feedback(RenderNodeLookup::NoDevice, formats.clone()),
             Err((formats, FallbackReason::NoDevice))
@@ -338,6 +340,12 @@ mod tests {
                 RenderNodeLookup::Found(PathBuf::from("/dev/definitely-no-such-render-node")),
                 formats.clone()
             ),
+            Err((formats.clone(), FallbackReason::StatFailed))
+        );
+        // A path that is not UTF-8 text also fails its stat, as a path.
+        let non_text = PathBuf::from(std::ffi::OsStr::from_bytes(b"/dev/\xff"));
+        assert_eq!(
+            default_feedback(RenderNodeLookup::Found(non_text), formats.clone()),
             Err((formats, FallbackReason::StatFailed))
         );
     }
