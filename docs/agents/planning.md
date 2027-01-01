@@ -128,7 +128,7 @@ Agents file and tidy the issues they find, so the owner never has to.
     Size
 - An issue you add to a milestone also blocks the milestone's close issue.
   GitHub allows an issue 100 blocked-by links. When the close issue has
-  100, unlink its closed blockers and say on it to link one again if it
+  100, unlink its closed blockers. Say on it to link one again if it
   reopens.
 - An issue that joins the active milestone after work on it began names
   its gate in one line of its body. An issue with no gate goes to a later
