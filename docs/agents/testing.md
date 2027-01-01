@@ -56,8 +56,11 @@ the owner's manual checklist on their machine (`milestones.md`, "Dogfooding").
   the loop, run it once and see that exactly one test ran. libtest's
   `--exact` takes the whole path of a test, its modules included
   (`hub::waits_x`): a name that matches no test runs nothing and exits 0.
-- No sleeps and no wall clock in tests: use the fake clock and the seeded
-  generator.
+- A test never sleeps or reads the clock to wait for something: use the
+  fake clock. Test timed production code, such as the step timer, through
+  the real clock only where nothing can race it. A step that never ends
+  is such a case, bounded by the test's own deadline.
+- Randomness in a test comes from the seeded generator.
 - Assert an order only where the code guarantees one. A hash map's or
   hash set's iteration, readiness order and concurrent arrivals have
   none: compare their elements (`assertSameElements`,
