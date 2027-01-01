@@ -47,6 +47,7 @@ module WMonad.Core.Model.Outputs (
     byLastViewed,
     viewedIn,
     visibleIn,
+    windowsThrough,
 
     -- * The order of the outputs
     OutputPlace (..),
@@ -473,7 +474,14 @@ viewedIn order output model = call (ChoiceSubject ViewOrderChoice (viewOrderName
 
 -- | The windows an output shows, its viewed tags taken in a 'ViewOrder'.
 visibleIn :: ViewOrder -> OutputId -> Model -> [WindowId]
-visibleIn order output model = nub (concatMap (`tagWindows` model) (viewedIn order output model))
+visibleIn = windowsThrough tagWindows
+
+{- | The windows of an output's viewed tags, taken in a 'ViewOrder', that a
+read of one tag's windows gives. A window on two viewed tags appears
+once, at its place on the first.
+-}
+windowsThrough :: (TagId -> Model -> [WindowId]) -> ViewOrder -> OutputId -> Model -> [WindowId]
+windowsThrough readTag order output model = nub (concatMap (`readTag` model) (viewedIn order output model))
 
 {- | The output with the focus: the connected output that got it last.
 There is none only while no output is connected.

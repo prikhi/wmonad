@@ -30,14 +30,13 @@ module WMonad.Core.Model.Floats (
 
 import Data.Either (fromRight)
 import Data.Kind (Type)
-import Data.List (nub)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, mapMaybe)
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect)
 import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue, WindowValue), logWith, target)
 import WMonad.Core.Model.Base (Model, aboveAll, modelWindows, putWindow, tiledOn)
-import WMonad.Core.Model.Outputs (ViewOrder, focusShown, outputFocus, viewedIn, visibleIn)
+import WMonad.Core.Model.Outputs (ViewOrder, focusShown, outputFocus, visibleIn, windowsThrough)
 import WMonad.Core.Model.Step (Direction (Backward, Forward), Stepping, steppingPick, stepsFrom)
 import WMonad.Core.Model.Stored (
     FloatPlace (FloatPlace, floatRaisedAt, floatRect),
@@ -76,7 +75,7 @@ taken in a 'ViewOrder', without the floating windows. A window on two
 viewed tags appears once, at its place on the first.
 -}
 tiledIn :: ViewOrder -> OutputId -> Model -> [WindowId]
-tiledIn order output model = nub (concatMap (`tiledOn` model) (viewedIn order output model))
+tiledIn = windowsThrough tiledOn
 
 {- | The floating windows an output shows, in the order it shows them, each
 with where it floats.

@@ -20,8 +20,9 @@ module WMonad.Core.Stacking (
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (sortOn)
+import Data.Ord (clamp)
 import GHC.Generics (Generic)
-import WMonad.Core.Layout (Rect (Rect, rectHeight, rectWidth, rectX, rectY))
+import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY), rectMiddle)
 
 -- | The windows one output shows, by layer.
 type Layers :: Type -> Type
@@ -81,14 +82,15 @@ the output. On an axis along which it is longer, it goes where the
 fitFloat :: FloatOversize -> Rect -> Rect -> Rect
 fitFloat oversize output place =
     Rect
-        { rectX = rectX output + along (rectWidth output) (rectX place) (rectWidth place)
-        , rectY = rectY output + along (rectHeight output) (rectY place) (rectHeight place)
+        { rectX = along (rectX output) middleX (rectWidth output) (rectX place) (rectWidth place)
+        , rectY = along (rectY output) middleY (rectHeight output) (rectY place) (rectHeight place)
         , rectWidth = rectWidth place
         , rectHeight = rectHeight place
         }
   where
-    along room start size
-        | size <= room = max 0 (min (room - size) start)
+    Point{pointX = middleX, pointY = middleY} = rectMiddle output
+    along edge middle room start size
+        | size <= room = edge + clamp (0, room - size) start
         | otherwise = case oversize of
-            OversizeFromMiddle -> div room 2
-            OversizeFromEdge -> 0
+            OversizeFromMiddle -> middle
+            OversizeFromEdge -> edge
