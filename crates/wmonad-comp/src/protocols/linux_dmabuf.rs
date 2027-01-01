@@ -382,21 +382,23 @@ mod tests {
             detail.as_str()
         );
         // A path that is not UTF-8 text also fails its stat, as a path.
-        let non_text = PathBuf::from(std::ffi::OsStr::from_bytes(b"/dev/\xff"));
-        let (kept, reason) = assert_err!(
-            "a non-text path falls back",
-            default_feedback(Ok(non_text), formats.clone())
-        );
-        assert_eq!(kept, formats, "the fallback keeps the formats");
-        let detail = assert_matches!(
-            "the non-text stat reason carries the error's text",
-            reason,
-            FallbackReason::StatFailed(detail) => detail
-        );
-        assert!(
-            !detail.is_empty(),
-            "the stat error's text is not empty: {detail}"
-        );
+        {
+            let non_text = PathBuf::from(std::ffi::OsStr::from_bytes(b"/dev/\xff"));
+            let (kept, reason) = assert_err!(
+                "a non-text path falls back",
+                default_feedback(Ok(non_text), formats.clone())
+            );
+            assert_eq!(kept, formats, "the fallback keeps the formats");
+            let detail = assert_matches!(
+                "the non-text stat reason carries the error's text",
+                reason,
+                FallbackReason::StatFailed(detail) => detail
+            );
+            assert!(
+                !detail.is_empty(),
+                "the stat error's text is not empty: {detail}"
+            );
+        }
     }
 
     #[test]
@@ -529,7 +531,7 @@ mod tests {
             ))
         );
         let detail = assert_some!("the warning's detail", field(&warning, "detail"));
-        let text = assert_matches!("the warning's detail is text", detail, &Value::Text(ref text) => text.as_str());
+        let text = assert_matches!("the warning's detail is text", detail, Value::Text(text) => text.as_str());
         assert_contains!("the stat error's text", "No such file or directory", text);
     }
 
