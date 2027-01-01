@@ -28,11 +28,12 @@ can write itself (ADR 0015), the owner answered "yep".
 Three separate things decide a window's border.
 
 **A policy in the config**, the named choice `Borders` in the field
-`configBorders` (ADR 0015). It answers whether a window that a layout
-places has a border. It is given whether the window is alone on its
-output, how many outputs are connected and whether the window is
-fullscreen. A window is alone when its layout placed no
-other window, or when the layout stacks its windows, because only the
+`configBorders` (ADR 0015). It answers whether a window has a border, a
+floating one too: as the owner ruled on #48, floating windows "are
+subject to the config same border rules". It is given whether the
+window is alone on its output, how many outputs are connected and
+whether the window is fullscreen. A window is alone when its layout
+placed no other window, or when the layout stacks its windows, because only the
 top one shows. The library offers three choices. `smartBorders` is the
 default: the window has no border when it is alone and its output is
 the only one connected. `noBorderWhenAlone` drops the border of a window
@@ -49,9 +50,11 @@ any number of outputs, under every library choice but `alwaysBorders`.
 The rule lives in the choices, because the policy is also how a config
 keeps borders on fullscreen windows.
 
-The switch wins over the policy. The layout step decides the borders as
-it places the windows, and `update` returns one border command, on or
-off, after each window's geometry. All connected outputs count, with or
+The switch wins over the policy for the windows of its layout. The
+layout step decides the borders of the windows it places as it places
+them, and the step that shows the floating windows decides theirs.
+`update` returns one border command, on or off, after each window's
+geometry. All connected outputs count, with or
 without windows. Focus decides a border's color (issue #58), never
 whether a window has one.
 
@@ -98,9 +101,9 @@ a rule the three do not offer, such as borders only on two or more
 outputs, then needs a patch (ADR 0015).
 
 **xmonad-contrib's whole `Ambiguity` type**, with its float cases and
-its `Combine`. Its users know it. It loses for now because floats do not
-exist yet (issue #48), and a case can join the sum type when one is
-needed.
+its `Combine`. Its users know it. It loses because its float cases give
+floating windows rules of their own. A floating window follows the same
+policy as any other window, as the owner ruled on #48.
 
 ## Consequences
 
@@ -116,7 +119,7 @@ needed.
 - 2026-12-22: the policy is a named choice that a config can write
   itself, and the fullscreen rule is part of the library's choices
   (#360).
-- 2027-01-01: a floating window's border follows the policy like any
-  window's, as the owner ruled on #48 (comment 8291003647). It is never
-  alone, since its layout did not place it, so it takes "alone" from no
-  tiled window. `noBorders` leaves its border alone (#48).
+- 2027-01-01: the policy decides a floating window's border too, as the
+  owner ruled on #48 (comment 8291003647), and the switch covers only its
+  layout's windows. The `Ambiguity` alternative loses for that ruling,
+  now that floats exist (#PR-NUMBER).

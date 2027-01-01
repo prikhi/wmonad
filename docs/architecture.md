@@ -1195,6 +1195,11 @@ data Placement
 data Home = Home
     { homeOutput :: !OutputId -- the home output of all its tags
     , homeSpots :: !Spots -- a Spot per TagName, never empty
+    , homeFloat :: !(Maybe FloatPlace) -- Nothing while its layout places it
+    }
+data FloatPlace = FloatPlace
+    { floatRect :: !Rect -- its corner measured from the home output's
+    , floatRaisedAt :: !Integer -- the highest of all floats lies on top
     }
 data Spot = Spot
     { spotRank :: !Integer -- lower comes first on the tag
@@ -1356,9 +1361,14 @@ tags, for scratchpads and sticky windows (#112).
   or the floats. Directional focus reaches a float by the rectangle it
   shows in.
 - Floating a window gives it the focus and puts it above every other
-  float, so a dialog never opens behind the float it belongs to. The
-  rectangle it takes is its tiled one. The size its program asks for is
-  to be the other choice, with #596.
+  float, as the owner ruled on #48: "yes, new floats appearing behind
+  existing floats can be problematic UX, esp stuff like dialogs for a
+  floating window".
+- The rectangle that a tiled window takes when it floats is a named
+  choice (ADR 0015), as #48 states. Its default is the size the window's
+  program last asked for, and its other choice keeps the window's tiled
+  place and size. Only the tiled rectangle is built until #596 keeps the
+  requested size.
 - Where a float shows is worked out from its stored place and its
   output's rectangle. So a move to another output, or an output that
   changes its size, never leaves it off the screen. On each axis along
@@ -1590,13 +1600,20 @@ window, so a stacked output always has one on top. While a float has
 the focus, the tiled window on top is the one that had the focus last.
 
 A layout places only the tiled windows. The floats always lie above
-them, the one raised last on top (#48 comment 8291003647). One pure
-function, `stacking`, gives each output's order from the bottom up.
-After an output's geometries, `update` returns the raises that give
-that order: the tiled window on top in a layout that stacks, then each
-float, the one raised longest ago first. Every answer holds them,
-because commands are absolute. So a window that the compositor maps on
-top as it opens goes back under the floats in the same answer.
+them, as the owner ruled on #48: "yes floats always display above the
+tiling layer". They stack by when each was last raised, as #48 states,
+the one raised last on top.
+
+The compositor keeps one stack for all outputs, and a raise puts a
+window above the windows of every output. So after every output's
+geometries, `update` returns the raises of all outputs in one order,
+from the pure function `stackRaises`. Each output's tiled window on top
+in a layout that stacks comes first. Then come the floats of every
+output, the one raised longest ago first. A float that reaches onto
+another output so lies above that output's tiled windows too. Every
+answer holds the raises, because commands are absolute. So a window that
+the compositor maps on top as it opens goes back under the floats in the
+same answer.
 
 What the shipped layouts and their functions do is fixed, because it is
 the meaning of their names. Another shape is another layout, and a
@@ -1653,9 +1670,10 @@ number of outputs and the fullscreen state beside it, and `noBorders`
 turns borders off for a layout.
 
 A float's border follows the config's choice too, as the owner ruled
-on #48. A float is never alone, and it takes "alone" from no tiled
-window, because the layout did not place it. `noBorders` on a layout turns off
-its own windows' borders, not a float's.
+on #48: "yes they are subject to the config same border rules". As
+built, a float is never alone, and it takes "alone" from no tiled
+window, because the layout did not place it. `noBorders` on a layout
+turns off its own windows' borders, not a float's.
 
 `update` returns a border command, on or off, after each placed
 window's geometry. The compositor draws no border until issue #58,

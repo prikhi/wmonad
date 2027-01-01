@@ -104,8 +104,7 @@ index.
 
 **Keep only the orders, and read a window's tags from them**, as xmonad
 does. It stores each fact once too, and it is as fast as ADR 0026's
-shape. It loses because a floating window has tags and is in no order,
-and because a window's tags could again be on two outputs.
+shape. It loses because a window's tags could again be on two outputs.
 
 **`ixset-typed`, or types that prove the references.** The library does
 not keep a primary key unique, has no order of its own per group, and
@@ -141,8 +140,7 @@ these facts, but it pins the build to one GHC release and adds a solver.
   leaves a tag is the config's choice, as ADR 0015 decided (#348).
 - 2026-12-22: a stored window is placed or waiting, and only a placed one
   stores a home output and spots (ADR 0033, #365).
-- 2027-01-01: a floating window keeps its place in each tag's order, as the
-  owner ruled on #48 (comment 8291003647): "we need to track this
-  anyways for the status bars windowlist". It gives no rank to a third
-  group of the index, a tag's tiled windows, so its layout leaves it
-  out (#48).
+- 2027-01-01: a floating window keeps its rank in each tag's order, as
+  the owner ruled on #48 (comment 8291003647). The index gains a group
+  of each tag's tiled windows, and the alternative that keeps only the
+  orders loses for one reason now (#PR-NUMBER).
