@@ -782,6 +782,7 @@ fn assert_place_inside_fails_for_a_none_place_and_names_the_calling_test() {
     let end = line!();
     assert_err!("assert_place_inside with a None place", outcome);
     assert_place_inside(place, file!(), here..end);
+    assert_place_inside(Some((file!().to_owned(), 2)), file!(), 2..3);
 }
 
 #[test]
@@ -793,17 +794,38 @@ fn assert_place_inside_fails_for_a_place_in_another_file_and_names_the_calling_t
     let end = line!();
     assert_err!("assert_place_inside with a place in another file", outcome);
     assert_place_inside(place, file!(), here..end);
+    assert_place_inside(Some((file!().to_owned(), 2)), file!(), 2..3);
 }
 
 #[test]
 fn assert_place_inside_fails_for_a_line_outside_the_range_and_names_the_calling_test() {
-    let here = line!();
-    let Caught { outcome, place } = catching_place(|| {
+    let below_here = line!();
+    let Caught {
+        outcome: below_outcome,
+        place: below_place,
+    } = catching_place(|| {
         assert_place_inside(Some((file!().to_owned(), 1)), file!(), 2..3);
     });
-    let end = line!();
-    assert_err!("assert_place_inside with a line outside the range", outcome);
-    assert_place_inside(place, file!(), here..end);
+    let below_end = line!();
+    assert_err!(
+        "assert_place_inside with a line below the range",
+        below_outcome
+    );
+    assert_place_inside(below_place, file!(), below_here..below_end);
+    let at_end_here = line!();
+    let Caught {
+        outcome: at_end_outcome,
+        place: at_end_place,
+    } = catching_place(|| {
+        assert_place_inside(Some((file!().to_owned(), 3)), file!(), 2..3);
+    });
+    let at_end_end = line!();
+    assert_err!(
+        "assert_place_inside with a line at the range's end",
+        at_end_outcome
+    );
+    assert_place_inside(at_end_place, file!(), at_end_here..at_end_end);
+    assert_place_inside(Some((file!().to_owned(), 2)), file!(), 2..3);
 }
 
 #[test]
