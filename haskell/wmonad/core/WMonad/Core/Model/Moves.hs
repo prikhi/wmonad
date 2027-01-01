@@ -76,11 +76,11 @@ instance Show Move where
 
 -- | The move of this name, whose pick gives where the focused window goes.
 move :: (HasCallStack) => ChoiceName -> (forall w. Steps w -> MoveTo w) -> Move
-move name pick = Move{moveName = name, moveCode = configCode callStack (ChoiceSubject MoveChoice name) (MovePick pick)}
+move name pick = Move{moveName = name, moveCode = configCode callStack (MovePick pick)}
 
 -- | Where the focused window goes, as the move picks.
 movePick :: Move -> Steps w -> MoveTo w
-movePick choice steps = call (moveCode choice) (\(MovePick pick) -> forcedTo (pick steps))
+movePick choice steps = call (ChoiceSubject MoveChoice (moveName choice)) (moveCode choice) (\(MovePick pick) -> forcedTo (pick steps))
   where
     forcedTo :: MoveTo w -> MoveTo w
     forcedTo to = case to of
