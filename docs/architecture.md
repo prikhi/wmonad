@@ -1099,11 +1099,12 @@ Around the core sits a small IO shell. It works like this:
      Only config code that ran past the budget counts the failure. Code
      replaced without a failure of its own counts nothing, and neither
      does a run past the budget outside config code. When the slow code
-     was a layout or a choice, that attempt runs only the library's code.
-     Then the step stays near one budget, under the compositor's soft
-     deadline of 100 ms (section 2.4). When the slow code was outside
-     config code, the attempt can run past its budget again, and the step
-     then takes two budgets before it is dropped.
+     was a layout, or a choice that has stock code, that attempt runs only
+     the library's code. Then the step stays near one budget, under the
+     compositor's soft deadline of 100 ms (section 2.4). When the slow
+     code was outside config code, or a choice with no stock code, the
+     attempt can run past its budget again. Then the step takes two
+     budgets before it is dropped.
 
    So a window whose opening failed still opens and tiles. The error
    diagnostic names the code, where the config made it, and what ran in

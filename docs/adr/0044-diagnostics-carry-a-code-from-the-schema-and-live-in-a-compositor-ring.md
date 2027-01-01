@@ -132,12 +132,15 @@ can interrupt a loop that does not allocate.
   11.4 ms at one capability. That is under the 50 ms step budget, and its
   soft deadline of 100 ms stays above both. Each attempt at a step has a
   budget of its own, though. A step runs again once for each code that
-  throws in it. So it can take its number of attempts times the budget,
-  and three attempts take it past that deadline. A step whose layout or
-  choice runs past the budget takes that one budget, then one attempt
-  with the stock config, which runs only the library's code. So it stays
-  near one budget, under the deadline. A step that runs past the budget
-  outside config code can run past it again in that attempt, and then
+  throws in it. The forcing of a thrown error's text gets a
+  budget of its own too, so an attempt that throws can take twice the
+  budget. A step can take its number of attempts times twice the budget,
+  and two attempts that throw take it past that deadline. Take a step whose
+  layout, or choice that has stock code, runs past the budget. It takes
+  that one budget, then one attempt with the stock config, which runs
+  only the library's code. So it stays near one budget, under the
+  deadline. Slow code outside config code, or in a choice with no stock
+  code, can run past the budget again in that attempt. Then the step
   takes two budgets.
 - Not measured: no real config has run under the guard yet, and both
   budgets are config values. Tripwire: an event of a real config that
