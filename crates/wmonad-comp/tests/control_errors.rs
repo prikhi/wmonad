@@ -17,11 +17,12 @@ use wmonad_test_support::turns::until_filled;
 /// The control socket's backlog, past which a client is dropped:
 /// `docs/architecture.md` section 13's 1 MiB.
 const MAX_BACKLOG: usize = 1024 * 1024;
+use wmonad_comp::chords::{BusyPolicy, ReservedAction};
 use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_test_support::build::FakeBuild;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture, ROUNDS};
-use wmonad_test_support::keys::{LEFT_META, Q};
+use wmonad_test_support::keys::{LEFT_META, Q, chord};
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, missing_wm, version};
@@ -667,4 +668,87 @@ fn a_full_ring_of_hostile_texts_at_their_caps_fits_one_reply() {
     let what = listed[0]["what"].as_str().unwrap_or_default();
     assert!(what.ends_with(CUT_MARKER), "a cut text ends in the marker");
     assert!(what.starts_with("0 \u{1}"), "a cut text keeps its start");
+}
+
+/// A synthetic GHC build log: the step's command, GHC's progress, then an
+/// error with quotes and text that is not ASCII, and more errors past the
+/// ring's cut.
+fn ghc_build_log() -> String {
+    format!(
+        "$ ghc --make wmonad.hs -threaded -fno-omit-yields
+[1 of 2] Compiling Main             ( wmonad.hs, build/Main.o )
+
+{GHC_FIRST_ERROR}
+
+{}",
+        "wmonad.hs:9:17: error: [GHC-83865]
+    \u{2022} Couldn't match expected type \u{2018}Text\u{2019} with \"grille\"
+"
+        .repeat(10)
+    )
+}
+
+/// The first error of [`ghc_build_log`].
+const GHC_FIRST_ERROR: &str = "wmonad.hs:5:9: error: [GHC-88464]
+    Variable not in scope: tal :: Layout
+    Suggested fix: Perhaps use \u{2018}tall\u{2019} (imported from WMonad)";
+
+#[test]
+fn waits_a_failed_build_on_mod_q_is_listed_with_its_first_ghc_error_and_its_logs_path() {
+    let wm = FakeWmProgram::hello(vec![version(MAJOR, 0)]).command();
+    let log = ghc_build_log();
+    let build = FakeBuild::failed_with_output(
+        "ghc --make wmonad.hs: failed with exit code 1 after 1s200ms.",
+        &log,
+    );
+    let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
+    fixture
+        .headless
+        .supervise_wm_rebuilt_by(wm, build.program());
+    let mut control = fixture.connect();
+    control.wait_joined(&mut fixture.headless);
+    assert_eq!(
+        chord(&mut fixture.headless, &[LEFT_META], Q),
+        Some(ReservedAction::RestartWm(BusyPolicy::Queue)),
+        "mod+q restarts the WM"
+    );
+    let listed = until_filled("the failed build's diagnostic", &mut None, |got| {
+        let reply = control.ask(&mut fixture.headless, ERRORS);
+        *got = reply["diagnostics"]
+            .as_array()
+            .filter(|listed| !listed.is_empty())
+            .cloned();
+    });
+    let [entry] = assert_exactly!("the diagnostics listed after the failed build", listed);
+    assert_eq!(entry["code"], "WMONAD-0008");
+    assert_eq!(entry["severity"], "error");
+    assert_eq!(
+        (&entry["file"], &entry["line"]),
+        (&json!("wmonad.hs"), &json!(5))
+    );
+    let text = |key: &str| entry[key].as_str().unwrap_or_default().to_owned();
+    assert_contains!(
+        "what the diagnostic says",
+        "ghc --make wmonad.hs: failed with exit code 1 after 1s200ms.",
+        &text("what")
+    );
+    let path = build.log().expect("the fake's build log");
+    assert_contains!(
+        "the diagnostic's next step",
+        &format!("The build's whole output is in {}.", path.display()),
+        &text("next")
+    );
+    let output = text("output");
+    assert!(
+        output.starts_with(GHC_FIRST_ERROR),
+        "the excerpt starts with the first error whole: {output:?}"
+    );
+    assert!(
+        output.ends_with(&format!("\n{CUT_MARKER}")),
+        "the excerpt is cut at a line: {output:?}"
+    );
+    assert!(
+        log.contains(output.trim_end_matches(CUT_MARKER)),
+        "the excerpt is the log's own words"
+    );
 }

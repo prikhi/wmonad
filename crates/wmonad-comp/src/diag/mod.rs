@@ -30,7 +30,10 @@ use std::time::Duration;
 use tracing::{error, warn};
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 
-pub use own::{hello_refused, restart_next, wm_did_not_start, wm_ended, wm_exited};
+pub use own::{
+    build_did_not_start, build_excerpt, build_failed, build_no_result, hello_refused, restart_next,
+    shown_path, wm_did_not_start, wm_ended, wm_exited,
+};
 
 use crate::clock::Clock;
 
@@ -174,7 +177,7 @@ fn cap_texts(diagnostic: &mut Diagnostic) {
 /// The bytes `c` takes in a JSON string: two for a quote, a backslash or
 /// a control character with a short escape, six for any other control
 /// character, and its UTF-8 bytes for the rest.
-const fn escaped_len(c: char) -> usize {
+pub(crate) const fn escaped_len(c: char) -> usize {
     match c {
         '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
         '\0'..='\u{1f}' => 6,

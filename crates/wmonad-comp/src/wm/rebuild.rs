@@ -7,9 +7,13 @@
 //! event of the build, which is logged, then the result. A result of
 //! `built` restarts the WM with the program it names. One of `no-config`
 //! restarts the stock WM it names, with a notice that says how to start a
-//! config. One of `failed` keeps the old WM and logs why. A line that is
-//! no JSON is logged as it is. The build ends once its child is reaped and
-//! its pipe is closed, whichever comes last.
+//! config. One of `failed` keeps the old WM, logs why with the build log's
+//! whole output, and raises a diagnostic of the failure's kind with an
+//! excerpt of that output. The reader thread reads the build log, so the
+//! event loop never waits on the file. A line that is no JSON is logged as
+//! it is. A build that ends without a result, or that cannot start, raises
+//! a diagnostic too. The build ends once its child is reaped and its pipe
+//! is closed, whichever comes last.
 //!
 //! A restart asked for while a build runs follows the action's
 //! [`BusyPolicy`]: it queues one more build after the running one, aborts
@@ -23,6 +27,8 @@
 //! that starts processes (`docs/agents/rust.md`).
 
 use std::cell::RefCell;
+use std::ffi::OsString;
+use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -38,10 +44,12 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Error as LoopError, LoopHandle};
 use thiserror::Error;
 use tracing::{debug, error, info, warn};
+use wmonad_proto::generated::diagnostics::Diagnostic;
 
 use super::start::{kill_and_reap, pidfd_of, when_exited};
 use super::supervisor::WmCommand;
 use crate::chords::BusyPolicy;
+use crate::diag;
 use crate::log::MESSAGE_MAX;
 
 /// The longest line of the build's output that is kept, the log hub's cap
@@ -51,6 +59,11 @@ const LINE_MAX: usize = MESSAGE_MAX;
 
 /// How many lines may wait for the event loop before the reader waits.
 const LINES_IN_FLIGHT: usize = 64;
+
+/// The most bytes of a failed build's log that the reader reads: past
+/// the log record's cap on a field, with room for an excerpt from a first
+/// error that comes late.
+const LOG_READ_MAX: u64 = 1024 * 1024;
 
 /// One line of `wmonad build --json`.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -86,12 +99,70 @@ enum Outcome {
     /// There is no config to build, so the stock WM runs: its program,
     /// then its arguments.
     NoConfig { message: String, wm: Vec<String> },
-    /// The build failed, and the log of the tool that ran, if one did.
+    /// The build failed: its kind, why, and the log of the tool that ran,
+    /// if one did.
     Failed {
+        failure: BuildFailure,
         message: String,
         #[serde(default)]
         log: Option<String>,
     },
+}
+
+/// The kind of a failed build, as the `failure` of its result names it.
+/// Each kind has a code of its own.
+#[derive(Debug, Deserialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "kebab-case")]
+pub enum BuildFailure {
+    /// A step of the build exited with a failure, such as GHC on an error.
+    StepFailed,
+    /// Every step succeeded, but no WM binary is where it should be.
+    LeftNoWm,
+    /// The route's tool is not on `PATH`.
+    ToolMissing,
+    /// The build could not write a folder it builds in.
+    CannotWrite,
+}
+
+impl BuildFailure {
+    /// The word the result names the kind by, such as `step-failed`.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::StepFailed => "step-failed",
+            Self::LeftNoWm => "left-no-wm",
+            Self::ToolMissing => "tool-missing",
+            Self::CannotWrite => "cannot-write",
+        }
+    }
+}
+
+/// What the reader thread gives the event loop.
+#[derive(Debug)]
+enum Heard {
+    /// A line of the build's output, without its newline.
+    Line(String),
+    /// The build log that a `failed` line named, as read, or why it could
+    /// not be.
+    Output(io::Result<String>),
+}
+
+/// The log path of a line that says the build failed after a tool ran.
+fn failed_log(line: &str) -> Option<String> {
+    match read_said(line) {
+        Some(Said::Result(Outcome::Failed { log, .. })) => log,
+        _ => None,
+    }
+}
+
+/// The first [`LOG_READ_MAX`] bytes of the build log at `path`, with a
+/// byte that is not UTF-8 as U+FFFD.
+fn read_log(path: &str) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(LOG_READ_MAX)
+        .read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Read one line of the build's output, or none when it is no JSON line
@@ -130,8 +201,18 @@ fn command_of(words: Vec<String>) -> Option<WmCommand> {
     })
 }
 
-/// Where a build's restart goes: the WM to start.
-type Restart<D> = Box<dyn FnMut(WmCommand, &mut D)>;
+/// How a build that counted ended: the WM to restart, or the diagnostic
+/// of a failure, while the old WM keeps running.
+#[derive(Debug)]
+pub enum BuildEnd {
+    /// The WM to start in place of the old one.
+    Restart(WmCommand),
+    /// Why no WM is to start, for the diagnostic ring.
+    Failed(Diagnostic),
+}
+
+/// Where a build's end goes.
+type Restart<D> = Box<dyn FnMut(BuildEnd, &mut D)>;
 
 /// Builds the config on request and restarts the WM with what built.
 pub struct Rebuild<D: 'static>(Rc<Shared<D>>);
@@ -163,6 +244,8 @@ struct State<D: 'static> {
     again: bool,
     /// How many builds started, to tell a build's callbacks apart.
     builds: u64,
+    /// The home folder, which a diagnostic shows as `~`.
+    home: Option<OsString>,
 }
 
 /// Whether a build's child is reaped.
@@ -186,6 +269,9 @@ struct Running {
     aborted: bool,
     /// The last result it wrote.
     outcome: Option<Outcome>,
+    /// The build log that its `failed` result named, once the reader read
+    /// it.
+    output: Option<io::Result<String>>,
     /// Whether it is reaped, and how it exited.
     reap: Reap,
     /// Whether its pipe is closed and every line read.
@@ -194,13 +280,16 @@ struct Running {
 
 impl<D: 'static> Rebuild<D> {
     /// A rebuild that runs `program build --json` on the event loop, and
-    /// calls `restart` with the WM to start after a build. An aborted
-    /// build gets `grace` to exit after SIGTERM.
+    /// calls `ended` with how each build that counts ended: the WM to
+    /// start, or the diagnostic of its failure. An aborted build gets
+    /// `grace` to exit after SIGTERM. A diagnostic shows a path under
+    /// `home` with `~`.
     pub fn new(
         handle: &LoopHandle<'static, D>,
         program: PathBuf,
         grace: Duration,
-        restart: impl FnMut(WmCommand, &mut D) + 'static,
+        home: Option<OsString>,
+        ended: impl FnMut(BuildEnd, &mut D) + 'static,
     ) -> Self {
         Self(Rc::new(Shared {
             state: RefCell::new(State {
@@ -210,8 +299,9 @@ impl<D: 'static> Rebuild<D> {
                 running: None,
                 again: false,
                 builds: 0,
+                home,
             }),
-            restart: RefCell::new(Box::new(restart)),
+            restart: RefCell::new(Box::new(ended)),
         }))
     }
 
@@ -222,15 +312,16 @@ impl<D: 'static> Rebuild<D> {
     }
 
     /// Build the config, then restart the WM with what built. While a
-    /// build runs, `busy` says what this request does.
-    pub fn request(&self, busy: BusyPolicy) {
+    /// build runs, `busy` says what this request does. A build that
+    /// cannot start gives its diagnostic, for the caller to raise.
+    #[must_use]
+    pub fn request(&self, busy: BusyPolicy) -> Option<Diagnostic> {
         let mut state = self.0.state.borrow_mut();
         let State { running, again, .. } = &mut *state;
         let Some(running) = running else {
             drop(state);
             info!("building the config to restart the WM");
-            start(&self.0);
-            return;
+            return start(&self.0);
         };
         match busy {
             BusyPolicy::Queue => {
@@ -250,6 +341,7 @@ impl<D: 'static> Rebuild<D> {
                 info!("a build of the config runs; this restart is ignored");
             }
         }
+        None
     }
 
     /// Kill the aborted build `id` with its group once the grace period
@@ -307,12 +399,12 @@ fn signal_build<D: 'static>(shared: &Rc<Shared<D>>, id: u64, signal: Signal) {
     }
 }
 
-/// Start a build. One that cannot start is logged and leaves the WM as it
-/// is.
-fn start<D: 'static>(shared: &Rc<Shared<D>>) {
-    if let Err(err) = try_start(shared) {
-        warn!(%err, "the config's build could not start; the WM keeps running");
-    }
+/// Start a build. One that cannot start is logged, leaves the WM as it is,
+/// and gives its diagnostic.
+fn start<D: 'static>(shared: &Rc<Shared<D>>) -> Option<Diagnostic> {
+    let err = try_start(shared).err()?;
+    warn!(%err, "the config's build could not start; the WM keeps running");
+    Some(diag::build_did_not_start(&err.to_string()))
 }
 
 /// Start a build, and watch its output and its exit.
@@ -330,7 +422,13 @@ fn try_start<D: 'static>(shared: &Rc<Shared<D>>) -> Result<(), StartError> {
     let (sender, lines) = channel::sync_channel(LINES_IN_FLIGHT);
     thread::Builder::new()
         .name("wm-build-output".to_owned())
-        .spawn(move || read_lines(pipe, |line| sender.send(line).is_ok()))
+        .spawn(move || {
+            read_lines(pipe, |line| {
+                let log = failed_log(&line);
+                sender.send(Heard::Line(line)).is_ok()
+                    && log.is_none_or(|path| sender.send(Heard::Output(read_log(&path))).is_ok())
+            });
+        })
         .map_err(StartError::Reader)?;
     let mut command = Command::new(&program);
     command
@@ -356,12 +454,16 @@ fn try_start<D: 'static>(shared: &Rc<Shared<D>>) -> Result<(), StartError> {
         pid,
         aborted: false,
         outcome: None,
+        output: None,
         reap: Reap::Waiting,
         closed: false,
     });
     let read = Rc::clone(shared);
     let inserted = handle.insert_source(lines, move |line, (), data| match line {
-        Line::Msg(line) => heard(&read, id, &line),
+        Line::Msg(Heard::Line(line)) => heard(&read, id, &line),
+        Line::Msg(Heard::Output(output)) => {
+            with_running(&read, id, |running| running.output = Some(output));
+        }
         Line::Closed => {
             with_running(&read, id, |running| running.closed = true);
             finish_if_done(&read, id, data);
@@ -459,23 +561,28 @@ fn finish_if_done<D: 'static>(shared: &Rc<Shared<D>>, id: u64, data: &mut D) {
         }
         (state.running.take(), std::mem::take(&mut state.again))
     };
+    let home = shared.state.borrow().home.clone();
     if let Some(ended) = ended {
         if ended.aborted {
             info!("the aborted build of the config ended");
-        } else if let Some(command) = restart_for(ended) {
+        } else if let Some(end) = end_of(ended, home.as_deref()) {
             let mut restart = shared.restart.borrow_mut();
-            restart(command, data);
+            restart(end, data);
         }
     }
     if again {
         info!("building the config again, as a restart asked during the last build");
-        start(shared);
+        if let Some(diagnostic) = start(shared) {
+            let mut restart = shared.restart.borrow_mut();
+            restart(BuildEnd::Failed(diagnostic), data);
+        }
     }
 }
 
-/// The WM a build that ended restarts, if it restarts one, with its log
-/// lines.
-fn restart_for(ended: Running) -> Option<WmCommand> {
+/// How a build that ended ends, with its log lines: the WM it restarts, the
+/// diagnostic of its failure, or nothing when it named no WM. A path under
+/// `home` shows with `~`.
+fn end_of(ended: Running, home: Option<&std::ffi::OsStr>) -> Option<BuildEnd> {
     let status = match ended.reap {
         Reap::Exited(status) => Some(status),
         Reap::Waiting | Reap::Lost => None,
@@ -488,7 +595,7 @@ fn restart_for(ended: Running) -> Option<WmCommand> {
             } else {
                 warn!("the config's build named no WM; the WM keeps running");
             }
-            command
+            command.map(BuildEnd::Restart)
         }
         Some(Outcome::NoConfig { message, wm }) => {
             let command = command_of(wm);
@@ -497,15 +604,37 @@ fn restart_for(ended: Running) -> Option<WmCommand> {
             } else {
                 warn!(said = %message, "there is no config to build, and the build named no stock WM; the WM keeps running");
             }
-            command
+            command.map(BuildEnd::Restart)
         }
-        Some(Outcome::Failed { message, log }) => {
-            warn!(said = %message, log, "the config's build failed; the WM keeps running");
-            None
+        Some(Outcome::Failed {
+            failure,
+            message,
+            log,
+        }) => {
+            let (output, unread) = match ended.output {
+                Some(Ok(output)) => (Some(output), None),
+                Some(Err(err)) => (None, Some(err.to_string())),
+                None => (None, None),
+            };
+            warn!(
+                failure = failure.word(),
+                said = %message,
+                log,
+                output,
+                unread,
+                "the config's build failed; the WM keeps running"
+            );
+            let shown = log.as_deref().map(|log| diag::shown_path(log, home));
+            Some(BuildEnd::Failed(diag::build_failed(
+                failure,
+                &message,
+                shown.as_deref(),
+                output.as_deref(),
+            )))
         }
         None => {
             warn!(status = ?status, "the config's build ended without a result; the WM keeps running");
-            None
+            Some(BuildEnd::Failed(diag::build_no_result(status)))
         }
     }
 }
@@ -570,15 +699,19 @@ mod tests {
             }))
         );
         assert_eq!(
-            read_said(r#"{"result":"failed","message":"broke"}"#),
+            read_said(r#"{"result":"failed","failure":"tool-missing","message":"broke"}"#),
             Some(Said::Result(Outcome::Failed {
+                failure: BuildFailure::ToolMissing,
                 message: "broke".to_owned(),
                 log: None
             }))
         );
         assert_eq!(
-            read_said(r#"{"result":"failed","message":"broke","log":"/l"}"#),
+            read_said(
+                r#"{"result":"failed","failure":"step-failed","message":"broke","log":"/l"}"#
+            ),
             Some(Said::Result(Outcome::Failed {
+                failure: BuildFailure::StepFailed,
                 message: "broke".to_owned(),
                 log: Some("/l".to_owned())
             }))

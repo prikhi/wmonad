@@ -1,10 +1,15 @@
 //! The diagnostics the compositor raises itself, each with its code from
 //! the schema.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt as _;
 use std::process::ExitStatus;
 
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
+use wmonad_proto::generated::log::LogLocation;
 
+use super::{CUT_MARKER, TEXT_CAP, cut_escaped, escaped_len};
+use crate::wm::rebuild::BuildFailure;
 use crate::wm::supervisor::{NotStarted, RestartPolicy};
 
 /// The error diagnostic for a joined WM that exited when neither a
@@ -83,4 +88,217 @@ pub fn restart_next(policy: RestartPolicy) -> String {
         policy.failures,
         policy.within.as_secs()
     )
+}
+
+/// The error diagnostic for a build on mod+q that failed, of the code of
+/// its `failure`, with the front door's `message`.
+///
+/// When a tool ran, `log` is the kept build log's path as the user reads
+/// it, and `output` what the log holds: the diagnostic names the path and
+/// carries an excerpt of the output from its first GHC error, at that
+/// error's place.
+#[must_use]
+pub fn build_failed(
+    failure: BuildFailure,
+    message: &str,
+    log: Option<&str>,
+    output: Option<&str>,
+) -> Diagnostic {
+    let (code, what, next) = match failure {
+        BuildFailure::StepFailed => (
+            Code::BuildStepFailed,
+            "The config's build failed, so the WM that runs keeps running",
+            "Fix the first error in the build's output, then press mod+q to build again.",
+        ),
+        BuildFailure::LeftNoWm => (
+            Code::BuildLeftNoWm,
+            "The config's build made no WM, so the WM that runs keeps running",
+            "Make the build leave the WM where the message says, then press mod+q to build again.",
+        ),
+        BuildFailure::ToolMissing => (
+            Code::BuildToolMissing,
+            "The config could not build, so the WM that runs keeps running",
+            "Install the tool the message names, or change how the config folder builds as it says, then press mod+q to build again.",
+        ),
+        BuildFailure::CannotWrite => (
+            Code::BuildCannotWrite,
+            "The config could not build, so the WM that runs keeps running",
+            "Make room on the disk, or let wmonad write the folder the message names, then press mod+q to build again.",
+        ),
+    };
+    let next = log.map_or_else(
+        || next.to_owned(),
+        |log| format!("{next} The build's whole output is in {log}."),
+    );
+    let (excerpt, location) = output.map_or((None, None), |output| {
+        let (excerpt, location) = build_excerpt(output);
+        (
+            Some(excerpt).filter(|excerpt| !excerpt.is_empty()),
+            location,
+        )
+    });
+    Diagnostic {
+        code,
+        severity: Severity::Error,
+        what: format!("{what}: {message}"),
+        next,
+        location,
+        subject: None,
+        output: excerpt,
+    }
+}
+
+/// The error diagnostic for a build on mod+q that ended without saying how
+/// it went, with how it exited, if it was reaped.
+#[must_use]
+pub fn build_no_result(status: Option<ExitStatus>) -> Diagnostic {
+    let ended = status.map_or_else(
+        || "and it could not be reaped".to_owned(),
+        |status| format!("and it ended with {status}"),
+    );
+    Diagnostic {
+        code: Code::BuildNoResult,
+        severity: Severity::Error,
+        what: format!("The config's build said nothing of how it went, {ended}, so the WM that runs keeps running."),
+        next: "Run wmonad build in a terminal to see what it says, then press mod+q to build again. Run wmonad log --last 300 to see what it printed here.".to_owned(),
+        location: None,
+        subject: None,
+        output: None,
+    }
+}
+
+/// The error diagnostic for a build on mod+q that could not start, for
+/// the reason `why`.
+#[must_use]
+pub fn build_did_not_start(why: &str) -> Diagnostic {
+    Diagnostic {
+        code: Code::BuildDidNotStart,
+        severity: Severity::Error,
+        what: format!("The config's build could not start, so the WM that runs keeps running: {why}."),
+        next: "Check that the wmonad program that started this session is still installed, then press mod+q to build again.".to_owned(),
+        location: None,
+        subject: None,
+        output: None,
+    }
+}
+
+/// `path` as a user reads it: under the `home` folder, with `~` for it
+/// (`docs/agents/ui.md`, `paths.home`).
+#[must_use]
+pub fn shown_path(path: &str, home: Option<&OsStr>) -> String {
+    let home = home
+        .map(OsStr::as_bytes)
+        .filter(|home| !home.is_empty())
+        .and_then(|home| std::str::from_utf8(home).ok())
+        .map(|home| home.trim_end_matches('/'));
+    match home {
+        Some(home) if path == home => "~".to_owned(),
+        Some(home) => path
+            .strip_prefix(home)
+            .filter(|rest| rest.starts_with('/'))
+            .map_or_else(|| path.to_owned(), |rest| format!("~{rest}")),
+        None => path.to_owned(),
+    }
+}
+
+/// What marks a line where GHC begins an error: `FILE:LINE:COL: error:`.
+const GHC_ERROR: &str = ": error:";
+
+/// The excerpt of a build's `output` that a diagnostic carries, and the
+/// place of its first GHC error, if GHC named one.
+///
+/// The excerpt takes at most [`TEXT_CAP`] bytes once JSON escapes it. It
+/// starts at the first error, and
+/// keeps whole lines: the first error stays whole where it fits. Output
+/// with no GHC error keeps its last lines, since a tool says why it failed
+/// last. A cut excerpt shows [`CUT_MARKER`] on a line of its own where its
+/// lines were cut.
+#[must_use]
+pub fn build_excerpt(output: &str) -> (String, Option<LogLocation>) {
+    let lines: Vec<&str> = output.lines().collect();
+    lines
+        .iter()
+        .position(|line| is_ghc_error(line))
+        .map_or_else(
+            || (lines_that_fit(&lines, End::Head), None),
+            |first| {
+                (
+                    lines_that_fit(&lines[first..], End::Tail),
+                    error_place(lines[first]),
+                )
+            },
+        )
+}
+
+/// Which end of the lines an excerpt cuts.
+#[derive(Clone, Copy)]
+enum End {
+    /// The first lines go.
+    Head,
+    /// The last lines go.
+    Tail,
+}
+
+/// Whether `line` starts a GHC error: not indented, with its mark.
+fn is_ghc_error(line: &str) -> bool {
+    !line.starts_with(char::is_whitespace) && line.contains(GHC_ERROR)
+}
+
+/// The file and line that GHC's error line names, as in
+/// `wmonad.hs:3:17: error:` or `wmonad.hs:(3,17)-(4,2): error:`.
+fn error_place(error: &str) -> Option<LogLocation> {
+    let (head, _) = error.split_once(GHC_ERROR)?;
+    let (file, rest) = head.split_once(':')?;
+    let digits: String = rest
+        .trim_start_matches('(')
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    let line = digits.parse().ok()?;
+    (!file.is_empty()).then(|| LogLocation {
+        file: file.to_owned(),
+        line,
+    })
+}
+
+/// The bytes `text` takes once JSON escapes it.
+fn escaped(text: &str) -> usize {
+    text.chars().map(escaped_len).sum()
+}
+
+/// `lines` joined by newlines when they fit [`TEXT_CAP`] escaped bytes.
+/// Else the whole lines from the end that is kept that fit with
+/// [`CUT_MARKER`] on a line of its own at `cut`, or, when not even one
+/// line fits, the text cut at a character, its start kept.
+fn lines_that_fit(lines: &[&str], cut: End) -> String {
+    let whole = lines.join("\n");
+    if escaped(&whole) <= TEXT_CAP {
+        return whole;
+    }
+    // Each kept line takes the two escaped bytes of one newline: the
+    // newlines between the lines, and the one beside the marker.
+    let room = TEXT_CAP - escaped(CUT_MARKER);
+    let mut taken = 0;
+    let mut kept = 0;
+    let ordered: Box<dyn Iterator<Item = &&str>> = match cut {
+        End::Tail => Box::new(lines.iter()),
+        End::Head => Box::new(lines.iter().rev()),
+    };
+    for line in ordered {
+        let len = escaped(line) + 2;
+        if taken + len > room {
+            break;
+        }
+        taken += len;
+        kept += 1;
+    }
+    if kept == 0 {
+        let mut text = whole;
+        cut_escaped(&mut text);
+        return text;
+    }
+    match cut {
+        End::Tail => format!("{}\n{CUT_MARKER}", lines[..kept].join("\n")),
+        End::Head => format!("{CUT_MARKER}\n{}", lines[lines.len() - kept..].join("\n")),
+    }
 }
