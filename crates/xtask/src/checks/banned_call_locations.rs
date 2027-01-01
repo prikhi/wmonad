@@ -511,7 +511,11 @@ fn exceptions(text: &str) -> Vec<Exception> {
 
 /// What the attribute holding line `at`, which names `named`, is.
 fn classify(lines: &[&str], at: usize, named: &str) -> Exception {
-    let ends = |i: &usize| lines.get(*i).is_some_and(|l| CLOSES.is_match(l));
+    let ends = |i: &usize| {
+        lines
+            .get(*i)
+            .is_some_and(|l| !l.trim_start().starts_with("//") && CLOSES.is_match(l))
+    };
     let open = (0..=at)
         .rev()
         .take_while(|i| *i == at || !ends(i))
@@ -1054,6 +1058,9 @@ mod tests {
             format!("#[expect({LINT_TEXT}, reason = \"real time: one \\\n    reason\")]\n"),
             format!("#[expect({LINT_TEXT}, reason = \"real time: x\")] // why\n"),
             format!("#[expect(\n    // why\n    {LINT_TEXT},\n    reason = \"real time: x\"\n)]\n"),
+            format!(
+                "#[expect(\n    // see [docs]\n    {LINT_TEXT},\n    // and [more]\n    reason = \"real time: x\"\n)]\n"
+            ),
         ] {
             assert_eq!(in_clock(&text), [], "{text}");
         }
