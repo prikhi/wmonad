@@ -241,9 +241,8 @@ from the numbers in use.
   holds an output's views.
 - `docs/architecture.md` sections 5.1, 5.2 and 11 change with the code,
   in the code's pull request.
-- `docs/agents/haskell.md` and `docs/agents/testing.md` still name the
-  invariant check. Their fix is a pull request of its own.
-- ADR 0026's status becomes Rejected in a pull request of its own.
+- `docs/agents/haskell.md` and `docs/agents/testing.md` name no
+  invariant check, and ADR 0026's status is Rejected.
 
 ## Amendments
 
@@ -258,3 +257,5 @@ from the numbers in use.
 - 2026-12-31: an output points at one of the tags it shows, which holds
   its focus, by the rules the owner gave on #47. The tag that stands for
   a window is each asker's choice, as #295 ruled (#742).
+- 2026-12-31: the Consequences say the rule files' fix and ADR 0026's
+  rejection are done, each in a pull request of its own (#763).

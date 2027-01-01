@@ -49,15 +49,17 @@ import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, delet
 import WMonad.Core.Model.Choice (
     Arrival (arrivalFocus, arrivalPlace),
     Arriving (Arriving, arrivingAfter, arrivingBefore, arrivingFocus, arrivingProps, arrivingWindow),
-    Departure (departurePick),
-    Landing (landingPick),
+    Departure,
+    Landing,
     Leaving (Leaving, leavingAfter, leavingBefore, leavingProps, leavingRecent),
     NewWindow (NewWindow, newWindowPointed, newWindowProps, newWindowViewed),
-    Place (placePick),
+    departurePick,
+    landingPick,
+    placePick,
  )
 import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusSource, focusedOutput, holdFocus, keepFocus, outputFocus, outputIds, visibleIn)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
-import WMonad.Core.Model.Step (Direction, Stepping (steppingPick), stepsFrom)
+import WMonad.Core.Model.Step (Direction, Stepping, steppingPick, stepsFrom)
 import WMonad.Core.Model.Stored (
     Home (Home, homeOutput, homeSpots),
     Placement (Placed, Waiting),

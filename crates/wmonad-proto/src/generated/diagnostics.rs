@@ -15,7 +15,9 @@ use crate::wire::{self, DecodeError, EncodeError, Reader, Wire, Writer};
 pub enum Code {
     /// A step of the WM threw, so the WM dropped it whole, with its effects
     /// and its records, and went on from the model before it. The step guard
-    /// raises it, with the step as its subject.
+    /// raises it. When config code threw, its layout or choice is the
+    /// subject, with the place the config made it as the location. Otherwise
+    /// the step is the subject.
     StepThrew,
     /// The WM exited by itself while it was joined: no restart asked it to,
     /// and no stop of the compositor's ended it. The compositor raises it, and
@@ -37,6 +39,27 @@ pub enum Code {
     /// still ran. The compositor raises it, and the supervisor counts the
     /// WM's end as a failure.
     WmEnded,
+    /// A step of the WM ran past the config's step budget, so the WM stopped
+    /// it and dropped it whole, with its effects and its records, and went on
+    /// from the model before it. The step guard raises it. When the budget
+    /// stopped the step in the config code of a layout or choice, that is its
+    /// subject and the place the config made it its location, and the drop
+    /// counts toward the code's fault budget. Otherwise the step is its
+    /// subject.
+    StepOverBudget,
+    /// The config code of one layout or choice threw or ran past the step
+    /// budget in as many steps as the config's fault budget allows within its
+    /// window. Until the window ends, the WM drops each step that code throws
+    /// in or runs past the budget in without a diagnostic, and runs every
+    /// other step. The step guard raises it once for each window,
+    /// with the layout or choice as its subject and the place the config made
+    /// it as its location.
+    FaultBudgetSpent,
+    /// A log record's message or field threw when the WM forced it, so the
+    /// record went out with a stand-in text in its place, and the step it
+    /// belongs to kept its effects. The log guard raises it, with the
+    /// record's place in the source as its location, if it has one.
+    LogRecordThrew,
 }
 
 impl Code {
@@ -49,6 +72,24 @@ impl Code {
             Self::HelloRefused => 2,
             Self::WmDidNotStart => 3,
             Self::WmEnded => 4,
+            Self::StepOverBudget => 5,
+            Self::FaultBudgetSpent => 6,
+            Self::LogRecordThrew => 7,
+        }
+    }
+
+    /// The minor version this value arrived in. Send it only to a peer
+    /// whose agreed version has it, since a reader refuses a value its
+    /// schema lacks.
+    #[must_use]
+    pub const fn since(self) -> u32 {
+        match self {
+            Self::StepThrew
+            | Self::WmExited
+            | Self::HelloRefused
+            | Self::WmDidNotStart
+            | Self::WmEnded => 5,
+            Self::StepOverBudget | Self::FaultBudgetSpent | Self::LogRecordThrew => 6,
         }
     }
 }
@@ -65,6 +106,9 @@ impl Wire for Code {
             2 => Ok(Self::HelloRefused),
             3 => Ok(Self::WmDidNotStart),
             4 => Ok(Self::WmEnded),
+            5 => Ok(Self::StepOverBudget),
+            6 => Ok(Self::FaultBudgetSpent),
+            7 => Ok(Self::LogRecordThrew),
             value => Err(DecodeError::UnknownValue {
                 enumeration: "Code",
                 value,
@@ -89,6 +133,16 @@ impl Severity {
         match self {
             Self::Error => 0,
             Self::Warning => 1,
+        }
+    }
+
+    /// The minor version this value arrived in. Send it only to a peer
+    /// whose agreed version has it, since a reader refuses a value its
+    /// schema lacks.
+    #[must_use]
+    pub const fn since(self) -> u32 {
+        match self {
+            Self::Error | Self::Warning => 5,
         }
     }
 }

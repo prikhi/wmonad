@@ -25,7 +25,7 @@ import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core
 import WMonad.Core.Layout
 import WMonad.Core.Layout.Commands
-import WMonad.Core.Model
+import WMonad.Core.Model hiding (stepping)
 import WMonad.Core.Model.Base (Model (modelLayouts))
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId)

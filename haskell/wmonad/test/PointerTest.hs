@@ -14,12 +14,13 @@ import Data.Int (Int32)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (isNothing, mapMaybe)
 import Data.Ratio ((%))
+import Data.Text qualified as Text
 import Data.Word (Word32)
 import Hedgehog (Property, assert, forAll, property, (===))
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Test.Assert (assertLength, assertNothing, assertRight)
+import Test.Assert (assertContains, assertLength, assertNothing, assertRight)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -29,7 +30,8 @@ import WMonad.Core.Layout (Point (Point), Rect (Rect, rectHeight, rectWidth, rec
 import WMonad.Core.Model (Connection (connectionFocus), Model, defaultConnection, emptyModel, focusedOutput, outputFocus, outputIds, stampPointer, visibleIn)
 import WMonad.Core.Model.Tag (OutputId)
 import WMonad.Core.Model.Window (WindowId, WindowProps (WindowProps, propsAppId))
-import WMonad.Core.Pointer
+import WMonad.Core.Pointer hiding (warp)
+import WMonad.Core.Pointer qualified as Pointer
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Protocol.Generated.Diagnostics qualified as D
 import WMonad.Protocol.Generated.Input qualified as I
@@ -142,7 +144,7 @@ clickFocusesProperty = property $ do
 
 ownStyle :: Assertion
 ownStyle = do
-    let skipping = FocusStyle{focusStyleName = focusStyleName focusOnEnter, focusStyleFocuses = skipsApp . pointingUnder}
+    let skipping = focusStyle (focusStyleName focusOnEnter) (skipsApp . pointingUnder)
         skipsApp = \case
             UnderWindow props -> propsAppId props /= "skip"
             UnderOutput _ -> True
@@ -492,7 +494,7 @@ firstCycleNeverWarps = for_ [middle, followOutputFocus] $ \warp -> do
 
 throwingWarpDropped :: Assertion
 throwingWarpDropped = do
-    let throwing = Warp{warpName = warpName middle, warpPick = \_ -> error "the warp throws"}
+    let throwing = Pointer.warp (warpName middle) (\_ -> error "the warp throws")
         answers warp = withFakeCompositor defaultConfig{configWarp = warp} $ \fake -> do
             setLogFilter fake (L.LogFilterSet 1 L.ThresholdError [])
             _ <- assertRight "the first answer" =<< manageCyclePointer fake farOnWire [connected, opened 1]
@@ -503,8 +505,9 @@ throwingWarpDropped = do
     -- The rest of the answer goes out: the keyboard goes to window 2.
     [focus | S.CommandFocus focus <- second] @?= [I.Focus (Just 2) False]
     logRecords fake >>= (@?= 1)
-    -- An error diagnostic names the warp as what threw.
-    [(D.diagnosticCode d, D.diagnosticSubject d) | S.CommandDiagnostic d <- second] @?= [(D.CodeStepThrew, Just "the pointer move that follows the focus")]
+    -- An error diagnostic names the warp's step, and blames the warp choice.
+    [(D.diagnosticCode d, D.diagnosticSubject d) | S.CommandDiagnostic d <- second] @?= [(D.CodeStepThrew, Just "the pointer warp choice \"into (0.5, 0.5) within (0.0, 0.0)\"")]
+    assertContains "the warp's diagnostic" "The WM's step for the pointer move that follows the focus threw" (concat [Text.unpack (D.diagnosticWhat d) | S.CommandDiagnostic d <- second])
     -- Positive control: a warp that does not throw goes out with the same
     -- answer, and no diagnostic.
     (_, warped) <- servedResult <$> answers middle

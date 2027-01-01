@@ -31,6 +31,16 @@ impl Level {
             Self::Trace => 4,
         }
     }
+
+    /// The minor version this value arrived in. Send it only to a peer
+    /// whose agreed version has it, since a reader refuses a value its
+    /// schema lacks.
+    #[must_use]
+    pub const fn since(self) -> u32 {
+        match self {
+            Self::Error | Self::Warn | Self::Info | Self::Debug | Self::Trace => 0,
+        }
+    }
 }
 
 impl Wire for Level {
@@ -81,6 +91,16 @@ impl Threshold {
             Self::Info => 3,
             Self::Debug => 4,
             Self::Trace => 5,
+        }
+    }
+
+    /// The minor version this value arrived in. Send it only to a peer
+    /// whose agreed version has it, since a reader refuses a value its
+    /// schema lacks.
+    #[must_use]
+    pub const fn since(self) -> u32 {
+        match self {
+            Self::Off | Self::Error | Self::Warn | Self::Info | Self::Debug | Self::Trace => 0,
         }
     }
 }

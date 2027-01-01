@@ -24,6 +24,7 @@ import Data.Maybe (catMaybes)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
+import WMonad.Core.ConfigCode (timedOut)
 import WMonad.Core.Log (
     Field (Field, fieldName, fieldValue),
     Level (Warn),
@@ -39,8 +40,10 @@ messageThrew :: Text
 messageThrew = "<log message threw>"
 
 {- | The record with its message and fields forced, and a warning record if
-any of them threw. An asynchronous exception, such as a timeout, is thrown
-on, since it is not the record's fault; a stack overflow while forcing is.
+any of them threw. An asynchronous exception, such as a thread's kill, is
+thrown on, since it is not the record's fault. A stack overflow or the
+step budget's exception while forcing is the record's fault, as 'forced'
+says.
 -}
 guardRecord :: LogRecord -> IO (LogRecord, Maybe LogRecord)
 guardRecord record = do
@@ -94,7 +97,11 @@ forceValue value = case value of
 {- | The value evaluated to weak head normal form, or the exception that
 evaluating it threw. 'Text' is strict, so its weak head normal form is
 whole. An asynchronous exception is thrown on, except a stack overflow,
-which the evaluation itself caused.
+which the evaluation itself caused, and the step budget's
+'WMonad.Core.ConfigCode.StepTimeout'. A value whose forcing the step
+budget stopped inside config code throws that exception again each time
+it is forced, so it is the value's throw. One that the step budget
+around the call throws stops the forcing all the same.
 -}
 forced :: a -> IO (Either SomeException a)
 forced value = do
@@ -102,6 +109,7 @@ forced value = do
     case result of
         Left err
             | Just StackOverflow <- fromException err -> pure (Left err)
+            | Just _ <- timedOut err -> pure (Left err)
             | Just (_ :: SomeAsyncException) <- fromException err -> throwIO err
         other -> pure other
 

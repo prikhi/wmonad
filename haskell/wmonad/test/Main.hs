@@ -3,6 +3,7 @@ module Main (main) where
 
 import ActTest qualified
 import CliTest qualified
+import ConfigCodeTest qualified
 import ControlTest qualified
 import CoreTest qualified
 import CycleTimes qualified
@@ -51,6 +52,7 @@ main = do
                 ( testGroup
                     "wmonad"
                     [ ActTest.tests
+                    , ConfigCodeTest.tests
                     , CoreTest.tests
                     , LayoutTest.tests
                     , LayoutCommandsTest.tests

@@ -17,9 +17,9 @@ import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import Text.Read (readMaybe)
 import WMonad.Core
-import WMonad.Core.Layout
+import WMonad.Core.Layout hiding (borders)
 import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Trace, Warn), LogRecord (recordFields, recordLevel, recordTarget), Threshold (Off, Through), Value (WindowValue), runLogW, targetText)
-import WMonad.Core.Model
+import WMonad.Core.Model hiding (departure, landing, viewOrder)
 import WMonad.Core.Model.Base (Model (modelGen, modelNow))
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId, WindowProps (WindowProps, propsAppId, propsTitle, propsX11))

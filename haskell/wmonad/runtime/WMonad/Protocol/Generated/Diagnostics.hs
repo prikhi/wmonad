@@ -30,7 +30,9 @@ type Code :: Type
 data Code
     = {- | A step of the WM threw, so the WM dropped it whole, with its effects
       and its records, and went on from the model before it. The step guard
-      raises it, with the step as its subject.
+      raises it. When config code threw, its layout or choice is the
+      subject, with the place the config made it as the location. Otherwise
+      the step is the subject.
       -}
       CodeStepThrew
     | {- | The WM exited by itself while it was joined: no restart asked it to,
@@ -57,6 +59,30 @@ data Code
       WM\'s end as a failure.
       -}
       CodeWmEnded
+    | {- | A step of the WM ran past the config\'s step budget, so the WM stopped
+      it and dropped it whole, with its effects and its records, and went on
+      from the model before it. The step guard raises it. When the budget
+      stopped the step in the config code of a layout or choice, that is its
+      subject and the place the config made it its location, and the drop
+      counts toward the code\'s fault budget. Otherwise the step is its
+      subject.
+      -}
+      CodeStepOverBudget
+    | {- | The config code of one layout or choice threw or ran past the step
+      budget in as many steps as the config\'s fault budget allows within its
+      window. Until the window ends, the WM drops each step that code throws
+      in or runs past the budget in without a diagnostic, and runs every
+      other step. The step guard raises it once for each window,
+      with the layout or choice as its subject and the place the config made
+      it as its location.
+      -}
+      CodeFaultBudgetSpent
+    | {- | A log record\'s message or field threw when the WM forced it, so the
+      record went out with a stand-in text in its place, and the step it
+      belongs to kept its effects. The log guard raises it, with the
+      record\'s place in the source as its location, if it has one.
+      -}
+      CodeLogRecordThrew
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
 instance Wire.Numbered Code where
@@ -65,6 +91,19 @@ instance Wire.Numbered Code where
     number CodeHelloRefused = 2
     number CodeWmDidNotStart = 3
     number CodeWmEnded = 4
+    number CodeStepOverBudget = 5
+    number CodeFaultBudgetSpent = 6
+    number CodeLogRecordThrew = 7
+
+instance Wire.Since Code where
+    since CodeStepThrew = 5
+    since CodeWmExited = 5
+    since CodeHelloRefused = 5
+    since CodeWmDidNotStart = 5
+    since CodeWmEnded = 5
+    since CodeStepOverBudget = 6
+    since CodeFaultBudgetSpent = 6
+    since CodeLogRecordThrew = 6
 
 instance Wire.Wire Code where
     encodeWire = Wire.enumValue . Wire.number
@@ -74,6 +113,9 @@ instance Wire.Wire Code where
         2 -> Just CodeHelloRefused
         3 -> Just CodeWmDidNotStart
         4 -> Just CodeWmEnded
+        5 -> Just CodeStepOverBudget
+        6 -> Just CodeFaultBudgetSpent
+        7 -> Just CodeLogRecordThrew
         _ -> Nothing
 
 -- | How severe a diagnostic is.
@@ -88,6 +130,10 @@ data Severity
 instance Wire.Numbered Severity where
     number SeverityError = 0
     number SeverityWarning = 1
+
+instance Wire.Since Severity where
+    since SeverityError = 5
+    since SeverityWarning = 5
 
 instance Wire.Wire Severity where
     encodeWire = Wire.enumValue . Wire.number

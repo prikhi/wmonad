@@ -10,12 +10,17 @@ The master ratio and the master count are not part of a layout. They are
 a 'Tiling' value that a tag keeps when its layout changes. Which windows
 get a border is a 'Borders' choice for the whole config, and 'noBorders'
 turns borders off for one layout. A config picks 'smartBorders',
-'alwaysBorders' or 'noBorderWhenAlone', or writes its own choice:
+'alwaysBorders' or 'noBorderWhenAlone', or writes its own choice with
+'borders':
 
 > bordersOnTwoOutputs :: Either NameError Borders
 > bordersOnTwoOutputs = do
 >     name <- mkChoiceName "on two outputs"
->     pure Borders{bordersName = name, bordersPick = \framing -> framingOutputs framing > 1}
+>     pure (borders name (\framing -> framingOutputs framing > 1))
+
+'borders' records where the config calls it. When its function throws,
+the WM drops the step it threw in, and its diagnostic names the choice
+and that place.
 -}
 module WMonad.Layout (
     -- * Layouts
@@ -46,7 +51,10 @@ module WMonad.Layout (
     countValue,
 
     -- * Borders
-    Borders (..),
+    Borders,
+    borders,
+    bordersName,
+    bordersPick,
     Framing (..),
     smartBorders,
     alwaysBorders,
@@ -58,7 +66,7 @@ module WMonad.Layout (
 
 import WMonad.Core.ChoiceName (ChoiceName, choiceNameText, mkChoiceName)
 import WMonad.Core.Layout (
-    Borders (Borders, bordersName, bordersPick),
+    Borders,
     Framing (Framing, framingAlone, framingFullscreen, framingOutputs),
     Layout,
     LayoutName,
@@ -66,6 +74,9 @@ import WMonad.Core.Layout (
     MasterRatio,
     Tiling (Tiling, tilingMasters, tilingRatio),
     alwaysBorders,
+    borders,
+    bordersName,
+    bordersPick,
     countValue,
     defaultMasterCount,
     defaultMasterRatio,

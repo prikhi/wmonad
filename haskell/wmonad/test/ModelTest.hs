@@ -362,12 +362,12 @@ leaveFocusesRecent = do
     shared <- assertRight "the model after window 2 joins www" (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 2) three)
     history <- focusedAt 2 99 shared >>= focusedAt 3 50 >>= focusedAt 1 10
     let leaves :: (HasCallStack) => Departure -> IO [(Maybe [WindowId], Maybe WindowId)]
-        leaves departure = do
-            closed <- assertMatch "the close of window 2 on its tag" staysOpen (closeHere departure byShownOrder tag (window 2) history)
-            toggled <- assertRight "the model after window 2 leaves term by a toggle" (toggleTag defaultArrival departure byShownOrder tag (window 2) history)
-            moved <- assertRight "the model after window 2 moves to www" (moveToTag defaultArrival departure byShownOrder wwwTag (window 2) history)
+        leaves leaving = do
+            closed <- assertMatch "the close of window 2 on its tag" staysOpen (closeHere leaving byShownOrder tag (window 2) history)
+            toggled <- assertRight "the model after window 2 leaves term by a toggle" (toggleTag defaultArrival leaving byShownOrder tag (window 2) history)
+            moved <- assertRight "the model after window 2 moves to www" (moveToTag defaultArrival leaving byShownOrder wwwTag (window 2) history)
             pure
-                [ onTag (removeWindow departure byShownOrder (window 2) history)
+                [ onTag (removeWindow leaving byShownOrder (window 2) history)
                 , onTag toggled
                 , onTag moved
                 , onTag closed
@@ -394,12 +394,12 @@ window at all cannot be written.
 ownChoice :: IO ()
 ownChoice = do
     focusedInTurn <- buildFocusedInTurn
-    let after departure = focusOn termTag (removeWindow departure byShownOrder (window 2) focusedInTurn)
+    let after leaving = focusOn termTag (removeWindow leaving byShownOrder (window 2) focusedInTurn)
     after focusMaster @?= Just (window 3)
     after focusRecent @?= Just (window 3)
     after focusNeighbor @?= Just (window 1)
     -- The props a pick reads are the staying window's own.
-    let byTitle = Departure{departureName = valid (mkChoiceName "title"), departurePick = \leaving -> NonEmpty.head (NonEmpty.sortWith (propsTitle . leavingProps leaving) (leavingRecent leaving))}
+    let byTitle = departure (valid (mkChoiceName "title")) (\leaving -> NonEmpty.head (NonEmpty.sortWith (propsTitle . leavingProps leaving) (leavingRecent leaving)))
     titled <- foldM (\model n -> withDetail (show n) (assertRight "the model after a titled window opens on term" (insertWindow defaultArrival (window n) (plainProps (if n == 4 then "a" else "z")) termTag model))) base [4, 5]
     focusOn termTag (removeWindow byTitle byShownOrder (window 5) titled) @?= Just (window 4)
 
@@ -420,8 +420,8 @@ builtInNames = do
 opensWhereLanded :: IO ()
 opensWhereLanded = do
     let shown = baseShowingWww
-    let open landing = openWindow defaultArrival landing byShownOrder (window 2) (plainProps "two") shown
-        twice = Landing{landingName = valid (mkChoiceName "twice"), landingPick = \new -> newWindowViewed new <> newWindowViewed new}
+    let open lands = openWindow defaultArrival lands byShownOrder (window 2) (plainProps "two") shown
+        twice = landing (valid (mkChoiceName "twice")) (\new -> newWindowViewed new <> newWindowViewed new)
     viewedOn left shown @?= [termTag, wwwTag]
     fmap (tagsOf (window 2)) (open landFirstViewed) @?= Right (Just (termTag :| []))
     fmap (tagsOf (window 2)) (open landAllViewed) @?= Right (Just (termTag :| [wwwTag]))
@@ -443,7 +443,7 @@ landingPoints :: IO ()
 landingPoints = do
     let joined = baseShowingWww
     shown <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag joined)
-    let open arrival landing = openWindow arrival landing byShownOrder (window 3) (plainProps "three")
+    let open arrival lands = openWindow arrival lands byShownOrder (window 3) (plainProps "three")
     pointing shown @?= (Just termTag, Just (window 1))
     -- The default lands on the pointed tag.
     onTerm <- assertRight "the model after window 3 opens on the pointed term" (open defaultArrival landPointed shown)
@@ -641,7 +641,7 @@ refocusPicks :: IO ()
 refocusPicks = do
     let from = Rect 0 0 100 100
         pick :: Refocus -> NonEmpty (Char, Rect) -> Char
-        pick refocus shown = refocusPick refocus Refocusing{refocusingFrom = from, refocusingShown = shown}
+        pick choice shown = refocusPick choice Refocusing{refocusingFrom = from, refocusingShown = shown}
         holding = ('b', Rect 0 0 60 60) :| [('a', Rect 200 0 50 50), ('c', Rect 40 40 10 10)]
     -- b and c both hold the middle: under takes the first of them; c's middle is the nearest.
     pick refocusUnder holding @?= 'b'

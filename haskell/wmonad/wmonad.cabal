@@ -73,11 +73,14 @@ library core
   exposed-modules:
     WMonad.Core
     WMonad.Core.Act
+    WMonad.Core.Budget
     WMonad.Core.ChoiceName
+    WMonad.Core.ConfigCode
     WMonad.Core.Focus
     WMonad.Core.IndexedMap
     WMonad.Core.Layout
     WMonad.Core.Layout.Commands
+    WMonad.Core.LayoutName
     WMonad.Core.Log
     WMonad.Core.Log.Internal
     WMonad.Core.Model
@@ -96,6 +99,7 @@ library core
     WMonad.Core.Model.Windows
     WMonad.Core.Name
     WMonad.Core.NonEmptyMap
+    WMonad.Core.NoRawFunctions
     WMonad.Core.PointedMap
     WMonad.Core.Pointer
     WMonad.Core.Random
@@ -127,6 +131,7 @@ library runtime
     WMonad.Protocol.Wire
     WMonad.Runtime.Console
     WMonad.Runtime.Diagnostic
+    WMonad.Runtime.Faults
     WMonad.Runtime.Frame
     WMonad.Runtime.Hello
     WMonad.Runtime.Log
@@ -135,6 +140,7 @@ library runtime
     WMonad.Runtime.Run
     WMonad.Runtime.Socket
     WMonad.Runtime.Start
+    WMonad.Runtime.StepTimer
 
   build-depends:
     base >=4.21 && <4.23,
@@ -234,7 +240,9 @@ test-suite wmonad-test
   -- cabal-gild: discover test --exclude=test/Main.hs
   other-modules:
     ActTest
+    BadConfigs
     CliTest
+    ConfigCodeTest
     ControlTest
     CoreTest
     CycleTimes

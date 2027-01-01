@@ -733,6 +733,9 @@ typed "unsupported" result and logs once. No library call needs it yet.
 The focus and warp commands of minor 3 are no library call's result: the
 core derives them from the model each cycle. So the runtime leaves out
 of its answer each command the agreed minor lacks, and logs that once.
+A diagnostic whose code is newer than the agreed minor is left out the
+same way, since a reader refuses an enum value its schema lacks: the
+generator gives each enum value its minor in both languages (#702).
 The model still moves as if the command applied, and an older compositor
 gives the keyboard to each new and clicked window itself. The typed
 result comes with the first library call whose effect only a newer minor
@@ -1053,12 +1056,73 @@ Around the core sits a small IO shell. It works like this:
 
 1. A reader thread fills a queue.
 2. The loop folds one batch through `update`.
-3. A guard forces each step under `try`, and from #50 (M1) under a time
-   budget too. It discards a failed step instead of half-applying it, and
-   sends an error diagnostic that names the step in the cycle's answer.
+3. A guard forces each step under `try` and under the config's step
+   budget, `configStepBudget`, 50 ms by default. It discards a step that
+   throws or passes its budget instead of half-applying it, and sends an
+   error diagnostic that names the step in the cycle's answer. A throw in
+   config code, and a loop in it that the budget stops, also name their
+   subject and where the config made it, as the next paragraphs say. The
+   config's fault budget, `configFaultBudget`, counts the steps that each
+   subject's throws and loops dropped, 10 in 60 s by default. The drop
+   that reaches it sends one warning. Once the budget is spent, a step in
+   which the subject throws or passes the step budget is dropped without
+   a diagnostic. This lasts until the window ends, 60 s after the first
+   drop. Every
+   other step runs, whatever its event. No step is skipped before it
+   runs, since the guard learns a step's subject only when the step
+   throws or the budget stops it. A throw that blames no config code, and
+   a step that the budget stopped outside config code, are dropped alone
+   and never counted. Both budgets are config values: ADR 0044 picked
+   the defaults, unmeasured. The step budget stops a step only where it
+   allocates or yields, so the front door builds configs with
+   `-fno-omit-yields` (section 6.1). A loop built without it that does
+   not allocate, such as one in a dependency built with optimization,
+   passes its budget unseen: the WM stops answering until the
+   compositor's hard deadline restarts it (section 2.4).
 4. One writer thread sends `ManageFinish` ahead of log batches.
 
 Effects reach the compositor only as that cycle's commands.
+
+Config code is what a config gives the WM to run: where a layout places
+its windows, and what a named choice picks. The library holds it in
+`ConfigCode`, an internal type of `wmonad:core` that users never see.
+Only the constructors of layouts and named choices make it, such as
+`layout` and `borders`. Each takes a name and a plain function, and
+records where the config called it through `HasCallStack`.
+
+Pure code runs config code with `call`, which forces the result under
+`mapException`. A synchronous exception there comes out blamed on the
+code: its subject and its place. When config code calls other config
+code, as `mirror` calls the layout it turns, the innermost code keeps
+the blame. The step budget's timer throws the step an exception of its
+own, `StepTimeout`, asynchronous as a timeout is, and `call` blames it
+as it blames a throw. So a loop in config code is past its budget and
+names its layout or choice, and it counts toward that subject's fault
+budget. Any other asynchronous exception, such as a stack overflow,
+passes through unblamed. The timer knows its step's exception by the
+step's number it carries, blamed or not, and the guard reads the blame
+of a throw with `blame`.
+
+A value whose forcing the budget stopped inside `call` keeps the
+blamed exception. When a later step forces it again, it throws it as a
+plain exception. That step's timer sees another step's number and
+lets it through. So the guard drops the step as a throw that blames no
+config code, never counted, and the WM goes on.
+
+The step timer, the `StepTimer` effect, is the WM's one clock: the WM's
+times come from the compositor. Its IO interpreter is the one place the
+WM waits on real time. A test runs every step as a step of a number it
+knows, and throws that step's `StepTimeout` itself, so no test waits on
+a clock. That the exception stops a loop that does not allocate, in code
+built with `-fno-omit-yields`, is GHC's behavior, which a spike showed
+and no test repeats.
+
+A subject is a layout or a named choice, by its name, and a choice also
+by its kind, since two kinds may share a name. It is a closed sum type,
+which bindings and rules join with #51 and #52. A type-level rule,
+`NoRawFunctions`, walks `Config`'s `Generic` shape and refuses a raw
+function anywhere in the config's types, with a compile error that names
+the field. So no config code runs without its blame.
 
 ### 5.2 Windows and tags
 
@@ -1636,6 +1700,21 @@ between builds, so GHC's own recompilation check decides what to
 rebuild (ADR 0041, #591, M2). Today each build starts from a fresh
 folder.
 
+The ghc and stack routes build with `-threaded` and `-fno-omit-yields`
+(ADR 0035, ADR 0044). The first lets the compositor end a WM while config
+code runs. The second keeps GHC's yield points in loops that do not
+allocate, so the step guard's time budget can stop them (section 5.1). A
+build script's own flags are its own.
+
+The flag covers only the config's own modules, the ones that `ghc --make`
+compiles. The wmonad library, local packages that stack builds, and other
+dependencies are built without it. A loop that does not allocate in such
+a package built with optimization can still pass its budget unseen. So
+can one in a config that a build script builds with optimization and
+without the flag. The WM then stops answering, and the compositor's
+hard deadline restarts it (section 2.4). That deadline is the backstop for
+every loop the step guard cannot stop.
+
 The rest of this section is planned: generations with #69 and the build
 store with #68 (both M2). Today one slot, `generations/1`, holds the WM
 that built last.
@@ -2183,9 +2262,14 @@ Diagnostics are a separate, stronger channel (ADR 0044). Each one is a
 typed value with a stable code from the schema's
 `wmonad.diagnostics.v1.Code`, shown as `WMONAD-` and four digits. It
 says what went wrong and what to do next. The WM sends its own in a
-cycle's answer, when the agreed minor has them. The compositor raises its
-own for a hello it refuses and for a WM that does not start or exits by
-itself while it runs. It raises one too when it stops a WM for a fault
+cycle's answer, when the agreed minor has them. The step guard of
+section 5.1 raises an error for a step that throws or passes its budget,
+and a warning for a fault budget it spends. The log guard raises a
+warning for a log record that throws when the WM forces it, at the
+record's place in the source. That record goes out after its cycle's
+answer, so its warning rides in the next answer. The compositor raises
+its own for a hello it refuses and for a WM that does not start or exits
+by itself while it runs. It raises one too when it stops a WM for a fault
 in its session, or after the WM's connection closed while it still ran.
 Such a stop says what the WM did in plain words, and the log record of
 the session's end keeps the detail. When the connection closes or fails,
