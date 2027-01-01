@@ -103,6 +103,15 @@ it.
 Outside `just nested`, until wmonad is on Hackage, the copy also needs a
 `stack.yaml` beside it that names the library from git (#76).
 
+On a machine that runs NVIDIA's driver, `just nested` draws on the GPU
+through [nixGL]. This is the default. The first run for a driver version
+downloads NVIDIA's installer and builds nixGL's wrapper, which stays
+until the driver, nixGL or the flake's nixpkgs changes.
+`WMONAD_NESTED_GL=mesa just nested` draws with Mesa's software renderer
+instead. Other GPUs draw with Mesa, their own driver. Programs in the
+session that draw with OpenGL still use Mesa's software renderer on
+NVIDIA: #54 tracks it.
+
 ## Inspiration
 
 - [xmonad], whose model, config style and community this project grew
@@ -126,6 +135,7 @@ toolchains and installs the git hooks.
 wmonad is licensed under the GNU General Public License, version 3 or
 later. See [COPYING](COPYING).
 
+[nixGL]: https://github.com/nix-community/nixGL
 [xmonad]: https://xmonad.org
 [Smithay]: https://github.com/Smithay/smithay
 [awesome]: https://awesomewm.org
