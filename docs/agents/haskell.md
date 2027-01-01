@@ -43,7 +43,8 @@ here are the design. Where the code differs, the code is the truth.
   to the config monad.
 - A layout's or named choice's builder takes a name and a plain function.
   It records where the config called it, with `HasCallStack`. A
-  combinator records its caller's place, never its own.
+  combinator that makes config code records its caller's place, never its
+  own.
 - A new kind of choice adds a `ChoiceKind` constructor.
 - A use of `call` forces everything the config code computes, such as
   with `forcedEach` for a list.
