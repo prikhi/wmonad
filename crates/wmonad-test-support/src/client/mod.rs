@@ -491,19 +491,9 @@ impl Client {
             .display()
             .sync(&client.queue.handle(), SyncCallback);
         for _round in 0..16 {
-            assert_ok!("the flush", client.conn.flush());
-            assert_ok!("the compositor's dispatch", pump());
-            if let Some(guard) = client.queue.prepare_read() {
-                match guard.read() {
-                    // Nothing to read is fine; the next round tries again.
-                    Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {}
-                    Ok(_) => {}
-                    Err(err) => panic!("read the connection: {err}"),
-                }
-            }
             assert_ok!(
-                "the client's dispatch",
-                client.queue.dispatch_pending(&mut client.seen)
+                "one round",
+                client.one_round(|| assert_ok!("the compositor's dispatch", pump()))
             );
             if client.seen.sync_done {
                 return client;
@@ -757,24 +747,38 @@ impl Client {
     #[track_caller]
     pub fn try_exchange(&mut self, headless: &mut Headless) -> Result<(), DispatchError> {
         for _ in 0..4 {
-            // A connection that a protocol error ended cannot flush; the
-            // dispatch below reports the error.
-            if let Err(err) = self.conn.flush()
-                && self.conn.protocol_error().is_none()
-            {
-                return Err(DispatchError::Backend(err));
-            }
-            assert_ok!("the server's dispatch", headless.dispatch());
-            if let Some(guard) = self.queue.prepare_read() {
-                match guard.read() {
-                    // Nothing to read is fine; the next round tries again.
-                    Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {}
-                    Err(err) => return Err(DispatchError::Backend(err)),
-                    Ok(_) => {}
-                }
-            }
-            self.queue.dispatch_pending(&mut self.seen)?;
+            self.one_round(|| assert_ok!("the server's dispatch", headless.dispatch()))?;
         }
+        Ok(())
+    }
+
+    /// One round of an exchange: flush what the client sent, let the
+    /// server take its turn through `server`, read what it sent back
+    /// and dispatch it.
+    ///
+    /// # Errors
+    ///
+    /// When reading the connection fails for a reason other than
+    /// nothing being ready, or when dispatching what the compositor
+    /// sent fails.
+    fn one_round(&mut self, mut server: impl FnMut()) -> Result<(), DispatchError> {
+        // A connection that a protocol error ended cannot flush; the
+        // dispatch below reports the error.
+        if let Err(err) = self.conn.flush()
+            && self.conn.protocol_error().is_none()
+        {
+            return Err(DispatchError::Backend(err));
+        }
+        server();
+        if let Some(guard) = self.queue.prepare_read() {
+            match guard.read() {
+                // Nothing to read is fine; the next round tries again.
+                Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(err) => return Err(DispatchError::Backend(err)),
+                Ok(_) => {}
+            }
+        }
+        self.queue.dispatch_pending(&mut self.seen)?;
         Ok(())
     }
 
