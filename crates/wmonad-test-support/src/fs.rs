@@ -1,6 +1,6 @@
 //! Folders, their permission bits, FIFOs, and watches on them.
 
-use std::fs::{self, DirBuilder};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 
@@ -48,6 +48,30 @@ pub fn make_dir(path: &Path, mode: u32) {
 #[track_caller]
 pub fn make_fifo(path: &Path, mode: u32) {
     rustix::fs::mkfifoat(CWD, path, Mode::from_raw_mode(mode)).expect("make the FIFO");
+}
+
+/// Make a FIFO at `path` and hold it open as its one writer, for a test
+/// that lets a script go on at a point the test picks.
+///
+/// A script opens the
+/// FIFO to read at once, and its read waits until the test writes to the
+/// file or drops it, when the read sees the end. A script that opens the
+/// FIFO after the drop waits in its open, so a test whose script may come
+/// to the gate late writes a line instead, and holds the file.
+///
+/// # Panics
+///
+/// If the FIFO cannot be made or opened, or `path` exists already.
+#[must_use]
+#[track_caller]
+pub fn held_fifo(path: &Path) -> File {
+    make_fifo(path, 0o600);
+    // Linux opens a FIFO to read and write at once, with no reader yet.
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .expect("hold the FIFO open")
 }
 
 /// The names of the entries of `dir`, sorted.

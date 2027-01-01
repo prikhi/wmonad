@@ -3,6 +3,7 @@
 //! share its time, a key code off by one.
 
 use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::panic;
 use std::path::PathBuf;
@@ -31,7 +32,7 @@ use wmonad_proto::wire::Framed;
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::clock::{Budget, EXIT_RESERVE, FakeClock, WAITS_BUDGET};
 use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
-use wmonad_test_support::fs::{make_dir, make_fifo, mode, watch_folder};
+use wmonad_test_support::fs::{held_fifo, make_dir, make_fifo, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::process::{
     Running, SignalRead, TEST_TZ, blocked_in, cleared_command, polling, signal_read, status_mask,
@@ -276,6 +277,36 @@ fn waits_output_within_returns_what_a_child_that_exits_wrote() {
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     assert_eq!(output.stdout, b"hello-out\n");
     assert_eq!(output.stderr, b"hello-err\n");
+}
+
+#[test]
+fn waits_a_held_fifo_opens_to_read_at_once_and_its_read_ends_once_dropped() {
+    let dir = assert_ok!("a folder for the FIFO", tempfile::tempdir());
+    let path = dir.path().join("gate");
+    let held = held_fifo(&path);
+    // While the test holds it, a read would wait. With no writer held, the
+    // read would see the end at once.
+    let mut peek = assert_ok!(
+        "open the held FIFO to read without waiting",
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+            .open(&path)
+    );
+    let waiting = peek.read(&mut [0; 1]);
+    assert_eq!(
+        waiting.map_err(|err| err.kind()),
+        Err(ErrorKind::WouldBlock),
+        "a read while the FIFO is held"
+    );
+    // A blocking open returns at once while the FIFO is held.
+    let mut reader = assert_ok!("open the held FIFO to read", std::fs::File::open(&path));
+    drop(held);
+    let ended = assert_ok!(
+        "the read once the FIFO was dropped",
+        reader.read(&mut [0; 1])
+    );
+    assert_eq!(ended, 0, "the bytes the read after the drop saw");
 }
 
 #[test]
