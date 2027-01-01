@@ -24,6 +24,7 @@ use crate::error::{BackendError, HeadlessError};
 use crate::log::FloodPolicy;
 use crate::outputs::REFRESH_MHZ;
 use crate::protocols::output::output_period;
+use crate::protocols::presentation::Frame;
 use crate::serve::{self, Wiring, serve};
 use crate::state::{ClientState, Comp, Session};
 use crate::wm::clock_timer::ClockTimer;
@@ -204,7 +205,8 @@ impl Headless {
         else {
             return false;
         };
-        present_output(&self.session.comp, &held.output)
+        let comp = &self.session.comp;
+        present_output(comp, &held.output, comp.time_clock.mono())
     }
 
     /// The names of the outputs, in the order they were added.
@@ -264,6 +266,38 @@ impl Headless {
         let path = socket.path().to_owned();
         self.control = Some(socket);
         Ok(path)
+    }
+
+    /// Pace each output at its own mode's period from now on, as
+    /// [`Headless::run`] does: each refresh of an output presents a frame
+    /// on it once the loop turns at or after it. Tests that turn the loop
+    /// with [`Headless::dispatch`] call it to present as a run does. Call
+    /// it once, and never before [`Headless::run`], which calls it: a
+    /// second call paces each output twice. An output added after it is
+    /// not paced.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a timer cannot be armed on the event loop.
+    pub fn pace(&mut self) -> Result<(), HeadlessError> {
+        // One timer per output, at its own mode's period, so a fast
+        // output does not pace a slower one at its own rate.
+        let outputs: Vec<Output> = self
+            .session
+            .comp
+            .outputs
+            .iter()
+            .map(|held| held.output.clone())
+            .collect();
+        pace_outputs(
+            &self.event_loop.handle(),
+            &self.clock,
+            outputs,
+            &Rc::new(|session: &mut Session, output: &Output, due: Duration| {
+                present_output(&session.comp, output, due)
+            }),
+        )?;
+        Ok(())
     }
 
     /// Handle every pending client request and send the replies, without
@@ -362,7 +396,12 @@ impl Headless {
     pub fn send_frames(&mut self) {
         let comp = &self.session.comp;
         for output in &comp.outputs {
-            comp.send_frames(&output.output, true);
+            comp.send_frames(
+                &output.output,
+                Frame::Presented {
+                    due: comp.time_clock.mono(),
+                },
+            );
         }
     }
 
@@ -395,23 +434,7 @@ impl Headless {
             HeadlessError::Wayland,
         )?;
         self.control = Some(served.control);
-        // One timer per output, at its own mode's period, so a fast
-        // output does not pace a slower one at its own rate.
-        let outputs: Vec<Output> = self
-            .session
-            .comp
-            .outputs
-            .iter()
-            .map(|held| held.output.clone())
-            .collect();
-        pace_outputs(
-            &handle,
-            &self.clock,
-            outputs,
-            &Rc::new(|session: &mut Session, output: &Output| {
-                present_output(&session.comp, output)
-            }),
-        )?;
+        self.pace()?;
         info!(socket = ?served.name, "headless compositor listening");
         serve::run(&mut self.event_loop, &mut self.session)?;
         Ok(())
@@ -424,7 +447,7 @@ impl Headless {
 /// output is gone stops. Each timer presents only its own output,
 /// so a fast output's timer never sends a frame callback to a
 /// window on a slower one.
-fn pace_outputs<D: 'static, P: Fn(&mut D, &Output) -> bool + 'static>(
+fn pace_outputs<D: 'static, P: Fn(&mut D, &Output, Duration) -> bool + 'static>(
     handle: &LoopHandle<'static, D>,
     clock: &Arc<dyn Clock>,
     outputs: Vec<Output>,
@@ -439,10 +462,14 @@ fn pace_outputs<D: 'static, P: Fn(&mut D, &Output) -> bool + 'static>(
             if now < next_due {
                 return Some(next_due);
             }
-            if !present(data, &pacing) {
+            // A loop that ran late presents the refresh it is in, not the
+            // first it missed, so the frame's refresh count is now's.
+            let period = output_period(&pacing);
+            let slot = latest_slot(next_due, now, period);
+            if !present(data, &pacing, slot) {
                 return None;
             }
-            next_due = next_slot(next_due, now, output_period(&pacing));
+            next_due = slot.saturating_add(period);
             Some(next_due)
         });
         if let Err(err) = timer.arm(next_due) {
@@ -453,30 +480,26 @@ fn pace_outputs<D: 'static, P: Fn(&mut D, &Output) -> bool + 'static>(
     Ok(timers)
 }
 
-/// The first refresh after `now` on the grid of `period`s that `due`
-/// was on: one period after `due`, or later when the loop ran late, so a
-/// stall skips the frames it missed, as a screen does, instead of
-/// presenting them all at once.
-/// The caller passes a `now` at or after `due`. A zero period has no
-/// grid: it gives `due` back. Near `Duration::MAX`, where no later
-/// refresh fits, it gives `MAX`.
-fn next_slot(due: Duration, now: Duration, period: Duration) -> Duration {
-    let next = due.saturating_add(period);
-    if next > now || period.is_zero() {
-        return next;
+/// The last refresh at or before `now` on the grid of `period`s that
+/// `due` is on: `due` itself when the loop is on time or late by less
+/// than a period, and the refresh a stall ended in otherwise, so a stall
+/// skips the frames it missed, as a screen does, instead of presenting
+/// them all at once. The caller passes a `now` at or after `due`. A
+/// zero period has no grid: it gives `due` back.
+const fn latest_slot(due: Duration, now: Duration, period: Duration) -> Duration {
+    if period.is_zero() {
+        return due;
     }
-    // `now` sits `past` into a period of the grid; the next refresh is
-    // the rest of that period away, never more than one period.
-    let past = now.saturating_sub(next).as_nanos() % period.as_nanos();
-    let into = Duration::from_nanos_u128(past);
-    now.saturating_add(period.saturating_sub(into))
+    let into = now.saturating_sub(due).as_nanos() % period.as_nanos();
+    now.saturating_sub(Duration::from_nanos_u128(into))
 }
 
-/// Present a frame on `output`, when it is still among `comp`'s
-/// outputs, and return whether it was presented.
-fn present_output(comp: &Comp, output: &Output) -> bool {
+/// Present a frame on `output` at its refresh due at `due` on the
+/// compositor's clock, when it is still among `comp`'s outputs, and
+/// return whether it was presented.
+fn present_output(comp: &Comp, output: &Output, due: Duration) -> bool {
     if comp.outputs.iter().any(|held| held.output == *output) {
-        comp.send_frames(output, true);
+        comp.send_frames(output, Frame::Presented { due });
         true
     } else {
         false
@@ -496,7 +519,7 @@ mod tests {
     use smithay::utils::{Physical, Size, Transform};
     use test_assert::assert_len;
 
-    use super::{Headless, next_slot, pace_outputs, present_output};
+    use super::{Headless, latest_slot, pace_outputs, present_output};
     use crate::clock::fake::FakeClock;
     use crate::protocols::output::{output_period, virtual_output};
 
@@ -528,7 +551,7 @@ mod tests {
     #[track_caller]
     fn paced(
         refreshes: &[i32],
-        present: impl Fn(&mut (), &Output) -> bool + 'static,
+        present: impl Fn(&mut (), &Output, Duration) -> bool + 'static,
     ) -> (
         EventLoop<'static, ()>,
         Vec<crate::wm::clock_timer::ClockTimer<()>>,
@@ -569,7 +592,7 @@ mod tests {
     fn each_output_paces_at_its_own_mode_on_the_clock() {
         let counts: Rc<RefCell<BTreeMap<String, usize>>> = Rc::new(RefCell::new(BTreeMap::new()));
         let heard = Rc::clone(&counts);
-        let (mut event_loop, timers, clock) = paced(&[144_000, 60_000], move |(), output| {
+        let (mut event_loop, timers, clock) = paced(&[144_000, 60_000], move |(), output, _due| {
             *heard.borrow_mut().entry(output.name()).or_insert(0) += 1;
             true
         });
@@ -616,7 +639,7 @@ mod tests {
     fn counted_60_hz() -> Counted {
         let presents = Rc::new(Cell::new(0_usize));
         let heard = Rc::clone(&presents);
-        let (event_loop, timers, clock) = paced(&[60_000], move |(), _| {
+        let (event_loop, timers, clock) = paced(&[60_000], move |(), _, _due| {
             heard.set(heard.get() + 1);
             true
         });
@@ -629,59 +652,23 @@ mod tests {
     }
 
     #[test]
-    fn the_next_slot_is_the_first_refresh_after_now_on_the_grid() {
+    fn the_latest_slot_is_the_refresh_now_is_in_on_the_grid() {
         let ms = Duration::from_millis;
-        let ns = Duration::from_nanos;
-        for (due, now, period, next, case) in [
-            (ms(10), ms(12), ms(10), ms(20), "on time: one period on"),
+        for (due, now, period, slot, case) in [
+            (ms(10), ms(10), ms(10), ms(10), "on time: the due time"),
             (
                 ms(10),
-                ms(20),
+                ms(19),
                 ms(10),
-                ms(30),
-                "exactly one period late: the next one",
+                ms(10),
+                "late by less than a period: the due time",
             ),
             (
                 ms(10),
                 ms(45),
                 ms(10),
-                ms(50),
-                "far behind: the first after now",
-            ),
-            (
-                ms(13),
-                ms(45),
-                ms(10),
-                ms(53),
-                "a grid off the period's multiples",
-            ),
-            (
-                Duration::ZERO,
-                Duration::MAX,
-                ms(10),
-                Duration::MAX,
-                "a clock at MAX",
-            ),
-            (
-                Duration::MAX,
-                Duration::MAX,
-                ms(10),
-                Duration::MAX,
-                "a due time at MAX",
-            ),
-            (
-                ns(0),
-                ns(5_000_000_000),
-                ns(1),
-                ns(5_000_000_001),
-                "past u32::MAX periods",
-            ),
-            (
-                Duration::ZERO,
-                Duration::from_hours(30_000_011),
-                Duration::from_hours(12_000_007),
-                Duration::from_hours(36_000_021),
-                "a clock past u64::MAX nanoseconds into its period stays on the grid",
+                ms(40),
+                "a stall: the refresh it ended in",
             ),
             (
                 ms(10),
@@ -691,8 +678,43 @@ mod tests {
                 "no period: the due time",
             ),
         ] {
-            assert_eq!(next_slot(due, now, period), next, "{case}");
+            assert_eq!(latest_slot(due, now, period), slot, "{case}");
         }
+    }
+
+    /// A refresh presented late gets its slot's due time, not the time
+    /// the loop got to it, and the next on time gets the next slot's. After
+    /// a stall of many refreshes, the frame gets the slot the stall ended
+    /// in: the refresh count of the frame comes from the grid.
+    #[test]
+    fn a_late_refresh_is_presented_at_its_slot_on_the_grid() {
+        let dues: Rc<RefCell<Vec<Duration>>> = Rc::new(RefCell::new(Vec::new()));
+        let heard = Rc::clone(&dues);
+        let (mut event_loop, _timers, clock) = paced(&[60_000], move |(), _, due| {
+            heard.borrow_mut().push(due);
+            true
+        });
+        // 10 ms past the first refresh at 16.667 ms, then the second on
+        // time, then a stall of a second, then the next refresh on time.
+        clock.advance(Duration::from_micros(26_667));
+        turn(&mut event_loop);
+        clock.advance(Duration::from_micros(6_667));
+        turn(&mut event_loop);
+        clock.advance(Duration::from_secs(1));
+        turn(&mut event_loop);
+        clock.advance(Duration::from_nanos(16_666_666));
+        turn(&mut event_loop);
+        assert_eq!(
+            *dues.borrow(),
+            [
+                Duration::from_nanos(16_666_666),
+                Duration::from_nanos(33_333_332),
+                // The refresh the stall ended in, the 62nd: 1033.333 ms.
+                Duration::from_nanos(1_033_333_292),
+                Duration::from_nanos(1_049_999_958),
+            ],
+            "the slots' due times"
+        );
     }
 
     #[test]
@@ -753,7 +775,7 @@ mod tests {
         let presented = Rc::new(Cell::new(0_usize));
         let hearing = Rc::clone(&still_there);
         let counting = Rc::clone(&presented);
-        let (mut event_loop, timers, clock) = paced(&[144_000], move |(), _| {
+        let (mut event_loop, timers, clock) = paced(&[144_000], move |(), _, _due| {
             if hearing.get() {
                 counting.set(counting.get() + 1);
                 true
@@ -792,20 +814,20 @@ mod tests {
             .map(|held| held.output.clone())
             .collect();
         assert!(
-            present_output(&headless.session.comp, &outputs[0]),
+            present_output(&headless.session.comp, &outputs[0], Duration::ZERO),
             "a present output presents"
         );
         assert!(
-            present_output(&headless.session.comp, &outputs[1]),
+            present_output(&headless.session.comp, &outputs[1], Duration::ZERO),
             "the second output presents"
         );
         assert!(headless.remove_output("headless-1"));
         assert!(
-            !present_output(&headless.session.comp, &outputs[0]),
+            !present_output(&headless.session.comp, &outputs[0], Duration::ZERO),
             "a removed output does not present"
         );
         assert!(
-            present_output(&headless.session.comp, &outputs[1]),
+            present_output(&headless.session.comp, &outputs[1], Duration::ZERO),
             "the other output still presents"
         );
     }
@@ -825,15 +847,23 @@ mod tests {
             Transform::Normal,
             60_000,
         );
-        assert!(present_output(&headless.session.comp, &first));
-        assert!(present_output(&headless.session.comp, &second));
+        assert!(present_output(
+            &headless.session.comp,
+            &first,
+            Duration::ZERO
+        ));
+        assert!(present_output(
+            &headless.session.comp,
+            &second,
+            Duration::ZERO
+        ));
         assert!(headless.remove_output("headless-1"));
         assert!(
-            !present_output(&headless.session.comp, &first),
+            !present_output(&headless.session.comp, &first, Duration::ZERO),
             "the removed output does not present, though another shares its name"
         );
         assert!(
-            present_output(&headless.session.comp, &second),
+            present_output(&headless.session.comp, &second, Duration::ZERO),
             "the output still there presents"
         );
     }
