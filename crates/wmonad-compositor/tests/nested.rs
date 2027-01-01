@@ -17,8 +17,10 @@ use std::time::Duration;
 
 use serde_json::json;
 use test_assert::{assert_ok, assert_some, assert_that, hint};
+use wayland_protocols::wp::presentation_time::client::wp_presentation;
 use wmonad_comp::log::{Draft, Level, Value};
 use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
+use wmonad_test_support::client::{Client, DrawnWindow};
 use wmonad_test_support::clock::Budget;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::log::{field, read_session_log, session_log_file};
@@ -177,9 +179,33 @@ fn waits_on_wayland_the_nested_compositor_reads_the_wm_answer_between_frames() {
     reads_the_wm_answer_between_frames(Host::Wayland(host, socket), &budget);
 }
 
+/// Draw two more frames of `window`, one after the other, each with its
+/// presentation feedback, and check that the second's refresh count is
+/// past the first's, as the nested frame timer keeps them a period apart.
+/// It waits as `budget` allows.
+#[track_caller]
+fn two_frames_count_refreshes_apart(client: &mut Client, window: &DrawnWindow, budget: &Budget) {
+    let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
+    let mut counts = Vec::new();
+    for count in 1..=2 {
+        let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
+        client.draw_next_frame(window);
+        client.wait_until(budget.up_to(WAIT), |seen| seen.presented >= count);
+        let frame = assert_some(&hint!("the presented frame"), client.seen().last_presented);
+        counts.push(frame.seq);
+    }
+    assert_that(
+        &hint!("the two frames' refresh counts").with(format_args!("{counts:?}")),
+        &hint!("the later one past the first"),
+        &counts,
+        |counts| counts[1] > counts[0],
+    );
+}
+
 /// Open the nested compositor on `host` with this binary as its WM, open
 /// windows one at a time, and check from its session log that the WM's
-/// answers were read between frames and that it drew. Every wait with a
+/// answers were read between frames and that it drew, and that two more
+/// frames of the last window count refreshes apart. Every wait with a
 /// deadline draws from `budget`. The round trips after the connection
 /// have no deadline.
 fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
@@ -218,8 +244,9 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
         || host_note(&host),
     );
     let settled = json!({"request": "settled"});
+    let mut last = None;
     for _ in 0..WINDOWS {
-        client.open_drawn_window((640, 480));
+        last = Some(client.open_drawn_window((640, 480)));
         assert_eq!(
             ask(&mut compositor, &host, budget, &mut control, &settled),
             json!({"reply": "settled"})
@@ -228,6 +255,15 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
     // The last window's frame comes with the next frame drawn.
     client.wait_until(budget.up_to(WAIT), |seen| seen.frames >= WINDOWS);
     let frames = client.seen().frames;
+    let window = assert_some(&hint!("the last window"), last);
+    // The two frames below draw without the trace, so their quick draws
+    // stay out of the draw times checked against the cycles below.
+    let quiet = json!({"request": "log-level", "set": "comp.wm.cycle=debug,comp.nested=info"});
+    assert_eq!(
+        ask(&mut compositor, &host, budget, &mut control, &quiet)["reply"],
+        "log-level"
+    );
+    two_frames_count_refreshes_apart(&mut client, &window, budget);
     host.holds_the_nested_window(budget);
     assert_eq!(
         ask(

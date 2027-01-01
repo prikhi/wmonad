@@ -28,6 +28,7 @@ use crate::error::{BackendError, NestedError, NestedModError};
 use crate::log::{FailureWake, StreakEnded, StreakLog};
 use crate::outputs::REFRESH_MHZ;
 use crate::protocols::output::output_period;
+use crate::protocols::presentation::Frame;
 use crate::serve::{self, Wiring, serve};
 use crate::state::{Comp, Session};
 use crate::wm::clock_timer::ClockTimer;
@@ -426,7 +427,12 @@ fn redraw(
         took_us = u64::try_from(elapsed.saturating_sub(began).as_micros()).unwrap_or(u64::MAX),
         shown, "drew the nested output"
     );
-    comp.send_frames(output, presented);
+    let frame = if presented {
+        Frame::Presented { due: elapsed }
+    } else {
+        Frame::Discarded
+    };
+    comp.send_frames(output, frame);
     comp.space.refresh();
     comp.popups.cleanup();
 }

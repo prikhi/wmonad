@@ -413,17 +413,19 @@ impl Comp {
         }
         let stop = ending.stop.take();
         let policy = self.wm.restarts;
+        let restart = self.chords.restart_chord();
         match decided {
             Verdict::Pending | Verdict::Planned => {}
             Verdict::Stopped(saw) => {
-                self.diagnostics.raise(crate::diag::wm_ended(&saw, policy));
+                self.diagnostics
+                    .raise(crate::diag::wm_ended(&saw, policy, restart.as_deref()));
                 if let Some(stop) = stop {
                     stop.stop();
                 }
             }
             Verdict::Exited(status) => {
                 self.diagnostics
-                    .raise(crate::diag::wm_exited(status, policy));
+                    .raise(crate::diag::wm_exited(status, policy, restart.as_deref()));
             }
         }
     }
@@ -530,18 +532,26 @@ impl Comp {
                 Supervised::Exited(status) => {
                     session.comp.end_with(|facts| facts.exit = Some(status));
                 }
+                // The next steps name this session's restart chord, as its
+                // reserved chords show it now.
                 Supervised::StartFailed(why) => {
                     let policy = session.comp.wm.restarts;
+                    let restart = session.comp.chords.restart_chord();
                     session
                         .comp
                         .diagnostics
-                        .raise(crate::diag::wm_did_not_start(&why, policy));
+                        .raise(crate::diag::wm_did_not_start(
+                            &why,
+                            policy,
+                            restart.as_deref(),
+                        ));
                 }
                 Supervised::Refused(refused) => {
-                    session
-                        .comp
-                        .diagnostics
-                        .raise(crate::diag::hello_refused(mismatch_of(&refused.reason)));
+                    let restart = session.comp.chords.restart_chord();
+                    session.comp.diagnostics.raise(crate::diag::hello_refused(
+                        mismatch_of(&refused.reason),
+                        restart.as_deref(),
+                    ));
                 }
                 // No WM is due after the end of the chain. The line names
                 // this session's restart chord, as its reserved chords
@@ -585,10 +595,12 @@ impl Comp {
 
     /// Restart the WM, as the restart chord asks: rebuild the config first
     /// when the compositor can, with `busy` saying what to do while a
-    /// build runs, or else start the same WM again.
+    /// build runs, or else start the same WM again. A failed build's
+    /// diagnostic names this session's restart chord.
     pub(crate) fn restart_wm(&mut self, busy: BusyPolicy) {
         if let Some(rebuild) = &self.wm.rebuild {
-            if let Some(diagnostic) = rebuild.request(busy) {
+            let restart = self.chords.restart_chord();
+            if let Some(diagnostic) = rebuild.request(busy, restart.as_deref()) {
                 self.diagnostics.raise(diagnostic);
             }
         } else if let Some(restarter) = &self.wm.restarter {

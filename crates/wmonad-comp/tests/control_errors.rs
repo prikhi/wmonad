@@ -21,13 +21,14 @@ use wmonad_test_support::turns::until_filled;
 /// The control socket's backlog, past which a client is dropped:
 /// `docs/architecture.md` section 13's 1 MiB.
 const MAX_BACKLOG: usize = 1024 * 1024;
-use wmonad_comp::chords::{BusyPolicy, ReservedAction};
+use smithay::input::keyboard::Keysym;
+use wmonad_comp::chords::{BusyPolicy, Chord, Mods, ReservedAction, ReservedChords};
 use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_test_support::build::FakeBuild;
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture, ROUNDS};
 use wmonad_test_support::fs::held_fifo;
-use wmonad_test_support::keys::{LEFT_META, Q, chord};
+use wmonad_test_support::keys::{ENTER, Key, LEFT_ALT, LEFT_META, Q, chord};
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, missing_wm, version};
@@ -228,10 +229,16 @@ fn waits_a_wm_that_exits_once_joined_is_listed_with_each_exit_counted() {
         "exit status: 3",
         entry["what"].as_str().unwrap_or_default()
     );
-    // The next step says what the supervisor does, from its policy.
+    // The next step says what the supervisor does, from its policy, and
+    // names the default session's restart chord.
     assert_contains!(
         "the exit diagnostic's next step",
         "until it fails 3 times within 30 s, then stops starting it",
+        entry["next"].as_str().unwrap_or_default()
+    );
+    assert_ends_with!(
+        "the exit diagnostic's next step",
+        "fix the cause, then press super+q.",
         entry["next"].as_str().unwrap_or_default()
     );
 }
@@ -705,10 +712,11 @@ fn waits_a_refused_hello_is_listed_with_the_refusals_reason() {
             "The compositor refused the WM: the WM speaks protocol major 99 and this compositor speaks protocol major {MAJOR}, so they share none."
         )
     );
-    // One next step, and none that names a command that does not exist yet.
+    // The refusal's own advice, with the session's restart chord, and no
+    // command that does not exist yet.
     assert_eq!(
         entry["next"],
-        "Log out and log back in, so that the compositor and the WM come from the wmonad installed now."
+        "If wmonad was updated, restart the session; otherwise press super+q to rebuild the config and restart the WM. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
     );
 }
 
@@ -781,18 +789,74 @@ const GHC_FIRST_ERROR: &str = "wmonad.hs:5:9: error: [GHC-88464]
 /// holds `log`, and the fake.
 #[track_caller]
 fn listed_after_failed_build(message: &str, log: &str) -> (Value, FakeBuild) {
-    let wm = FakeWmProgram::hello(vec![version(MAJOR, 0)]).command();
     let build = FakeBuild::failed_with_output(message, log);
+    let entry = listed_after_build(&Session::default(), build.program());
+    (entry, build)
+}
+
+/// A session's reserved chords, and the keys that press its restart
+/// chord.
+struct Session {
+    chords: ReservedChords,
+    mods: &'static [Key],
+    key: Key,
+}
+
+impl Default for Session {
+    /// The default session: super+q restarts the WM.
+    fn default() -> Self {
+        Self {
+            chords: ReservedChords::default(),
+            mods: &[LEFT_META],
+            key: Q,
+        }
+    }
+}
+
+impl Session {
+    /// The nested session: super+alt+q restarts the WM.
+    fn nested() -> Self {
+        Self {
+            chords: ReservedChords::nested(),
+            mods: &[LEFT_META, LEFT_ALT],
+            key: Q,
+        }
+    }
+
+    /// A session whose one restart chord, super+Return, has no character
+    /// to show it by.
+    fn unshown() -> Self {
+        Self {
+            chords: ReservedChords::new(vec![(
+                Chord {
+                    mods: Mods {
+                        logo: true,
+                        ..Mods::default()
+                    },
+                    key: Keysym::Return,
+                },
+                ReservedAction::RestartWm(BusyPolicy::Queue),
+            )]),
+            mods: &[LEFT_META],
+            key: ENTER,
+        }
+    }
+}
+
+/// The one entry `wmonad msg errors` lists after `session`'s restart
+/// chord, when the WM runs and `front_door` builds the config.
+#[track_caller]
+fn listed_after_build(session: &Session, front_door: std::path::PathBuf) -> Value {
+    let wm = FakeWmProgram::hello(vec![version(MAJOR, 0)]).command();
     let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
-    fixture
-        .headless
-        .supervise_wm_rebuilt_by(wm, build.program());
+    fixture.headless.set_reserved_chords(session.chords.clone());
+    fixture.headless.supervise_wm_rebuilt_by(wm, front_door);
     let mut control = fixture.connect();
     control.wait_joined(&mut fixture.headless);
     assert_eq!(
-        chord(&mut fixture.headless, &[LEFT_META], Q),
+        chord(&mut fixture.headless, session.mods, session.key),
         Some(ReservedAction::RestartWm(BusyPolicy::Queue)),
-        "mod+q restarts the WM"
+        "the restart chord restarts the WM"
     );
     let listed = until_filled("the failed build's diagnostic", &mut None, |got| {
         let reply = control.ask(&mut fixture.headless, ERRORS);
@@ -802,7 +866,7 @@ fn listed_after_failed_build(message: &str, log: &str) -> (Value, FakeBuild) {
             .cloned();
     });
     let [entry] = assert_exactly!("the diagnostics listed after the failed build", listed);
-    (entry, build)
+    entry
 }
 
 #[test]
@@ -835,6 +899,11 @@ fn waits_a_failed_build_on_mod_q_is_listed_with_its_first_ghc_error_and_its_logs
     assert_contains!(
         "the diagnostic's next step",
         &format!("The build's whole output is in {shown}."),
+        &text("next")
+    );
+    assert_contains!(
+        "the diagnostic's next step",
+        "then press super+q to build again.",
         &text("next")
     );
     let output = text("output");
@@ -893,4 +962,126 @@ fn waits_a_long_failed_build_whose_first_ghc_error_comes_late_is_listed_at_that_
     );
     let output = entry["output"].as_str().unwrap_or_default().to_owned();
     assert_starts_with!("the excerpt of the late error", GHC_FIRST_ERROR, &output);
+}
+
+/// The one diagnostic listed once the supervisor gave up on `wm`, in a
+/// session with the reserved chords `chords`.
+#[track_caller]
+fn listed_in_session(chords: ReservedChords, wm: WmCommand) -> Value {
+    let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
+    fixture.headless.set_reserved_chords(chords);
+    fixture.headless.supervise_wm(wm);
+    only_entry(&mut fixture)
+}
+
+/// A WM that did not start, one that exited and one the compositor
+/// stopped, each failing at each of its starts.
+fn failing_wms(folder: &std::path::Path) -> [(&'static str, WmCommand); 3] {
+    [
+        ("WMONAD-0003", missing_wm()),
+        (
+            "WMONAD-0001",
+            FakeWmProgram::joins_then_exits(vec![version(MAJOR, 0)], 3).command(),
+        ),
+        (
+            "WMONAD-0004",
+            FakeWmProgram::hello_then_garbage(vec![version(MAJOR, 0)], &folder.join("log"))
+                .command(),
+        ),
+    ]
+}
+
+#[test]
+fn waits_each_failed_wm_in_the_nested_session_names_its_restart_chord() {
+    let folder = short_temp_dir();
+    for (code, wm) in failing_wms(folder.path()) {
+        let entry = listed_in_session(ReservedChords::nested(), wm);
+        assert_eq!(entry["code"], code);
+        assert_ends_with!(
+            "the failed WM's next step",
+            "fix the cause, then press super+alt+q.",
+            entry["next"].as_str().unwrap_or_default()
+        );
+    }
+}
+
+#[test]
+fn waits_each_failed_wm_in_a_session_with_no_restart_chord_says_to_restart_the_session() {
+    let folder = short_temp_dir();
+    for (code, wm) in failing_wms(folder.path()) {
+        let entry = listed_in_session(ReservedChords::new(Vec::new()), wm);
+        assert_eq!(entry["code"], code);
+        let next = entry["next"].as_str().unwrap_or_default();
+        assert_ends_with!(
+            "the failed WM's next step",
+            "fix the cause, then restart the session.",
+            next
+        );
+        assert_not_contains!("the failed WM's next step", "press", next);
+    }
+}
+
+#[test]
+fn waits_a_refused_hello_in_the_nested_session_names_its_restart_chord() {
+    let entry = listed_in_session(
+        ReservedChords::nested(),
+        FakeWmProgram::hello(vec![version(99, 0)]).command(),
+    );
+    assert_eq!(entry["code"], "WMONAD-0002");
+    assert_contains!(
+        "the refused hello's next step",
+        "If wmonad was updated, restart the session; otherwise press super+alt+q to rebuild the config and restart the WM.",
+        entry["next"].as_str().unwrap_or_default()
+    );
+}
+
+#[test]
+fn waits_a_refused_hello_in_a_session_with_no_restart_chord_says_to_restart_the_session() {
+    let entry = listed_in_session(
+        ReservedChords::new(Vec::new()),
+        FakeWmProgram::hello(vec![version(99, 0)]).command(),
+    );
+    assert_eq!(entry["code"], "WMONAD-0002");
+    let next = entry["next"].as_str().unwrap_or_default();
+    assert_starts_with!(
+        "the refused hello's next step",
+        "Restart the session, which starts an updated wmonad and rebuilds the config.",
+        next
+    );
+    assert_not_contains!("the refused hello's next step", "press", next);
+}
+
+#[test]
+fn waits_each_failed_build_in_the_nested_session_names_its_restart_chord() {
+    let failed = FakeBuild::failed_with_output("ghc: failed with exit code 1 after 1s.", "");
+    let no_result = FakeBuild::no_result();
+    let folder = short_temp_dir();
+    let builds = [
+        ("WMONAD-0008", failed.program()),
+        ("WMONAD-0012", no_result.program()),
+        ("WMONAD-0013", folder.path().join("no-such-front-door")),
+    ];
+    for (code, front_door) in builds {
+        let entry = listed_after_build(&Session::nested(), front_door);
+        assert_eq!(entry["code"], code);
+        assert_contains!(
+            "the failed build's next step",
+            "then press super+alt+q to build again.",
+            entry["next"].as_str().unwrap_or_default()
+        );
+    }
+}
+
+#[test]
+fn waits_a_failed_build_whose_restart_chord_cannot_be_shown_says_to_restart_the_session() {
+    let build = FakeBuild::failed_with_output("ghc: failed with exit code 1 after 1s.", "");
+    let entry = listed_after_build(&Session::unshown(), build.program());
+    assert_eq!(entry["code"], "WMONAD-0008");
+    let next = entry["next"].as_str().unwrap_or_default();
+    assert_contains!(
+        "the failed build's next step",
+        "then restart the session to build again.",
+        next
+    );
+    assert_not_contains!("the failed build's next step", "press", next);
 }
