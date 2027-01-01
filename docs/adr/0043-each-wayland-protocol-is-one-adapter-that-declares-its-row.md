@@ -178,7 +178,7 @@ and needs no Wayland at all. The fake WM stays the stand-in at the WM's
 boundary.
 
 Some rows need a device for their newest version. The adapter's test
-gives it a device path and checks that version. The backend CI has
+gives it a device path and checks that version. The backend CI
 checks the fallback to the version below.
 
 ## Evidence
