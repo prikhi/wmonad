@@ -35,6 +35,9 @@ hook and in `just check-fast`.
   "ask first" line.
 - Name a check in a rule file only once it exists. A check you want
   is an issue, not a sentence here.
+- When a rule becomes a check, prefer one the compiler enforces: a type,
+  a class with a custom type error, or a clippy lint. Write an `xtask`
+  check only for what needs another tool, such as ast-grep.
 
 ## When a file grows
 
