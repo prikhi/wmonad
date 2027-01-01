@@ -111,11 +111,22 @@ hlintjudge() {
 # a warning, and a case of warnings alone passes with exit 0.
 clippycase() {
     runs clippy || return 0
-    local name=$1 text=$2 dir=$scratch/clippy missing=""
+    local name=$1 text=$2
     shift 2
+    clippyrun "$name" "$text" "" "$@"
+}
+
+# The common tail of the clippy cases: write the fixture crate, with the
+# lines $3 under its [dependencies] when $3 is not empty, its lints and
+# clippy.toml, run clippy, and judge the report. $1 case name, $2 lib.rs
+# text, then "pass" or the lints, as `clippycase` takes them.
+clippyrun() {
+    local name=$1 text=$2 deps=$3 dir=$scratch/clippy missing=""
+    shift 3
     rm -rf "$dir" && mkdir -p "$dir/src"
     {
         printf '[package]\nname = "fixture"\nversion = "0.0.0"\nedition = "2024"\n\n'
+        [[ -z $deps ]] || printf '[dependencies]\n%s\n' "$deps"
         printf '[lints]\nworkspace = true\n\n[workspace]\n\n'
         awk '/^\[workspace\.lints/{p=1} /^\[/ && !/^\[workspace\.lints/{p=0} p' "$root/Cargo.toml"
     } >"$dir/Cargo.toml"
@@ -213,33 +224,14 @@ stubcrate() {
 # stub crate names in $3, then every lint clippy must report.
 stubclippycase() {
     runs clippy || return 0
-    local name=$1 text=$2 stubs=$3 dir=$scratch/clippy missing="" stub
+    local name=$1 text=$2 stubs=$3 deps="" stub
     shift 3
-    rm -rf "$dir" "$scratch/clippy-deps" && mkdir -p "$dir/src"
-    for stub in ${stubs//,/ }; do stubcrate "$stub"; done
-    {
-        printf '[package]\nname = "fixture"\nversion = "0.0.0"\nedition = "2024"\n\n'
-        printf '[dependencies]\n'
-        for stub in ${stubs//,/ }; do printf '%s = { path = "../clippy-deps/%s" }\n' "$stub" "$stub"; done
-        printf '\n[lints]\nworkspace = true\n\n[workspace]\n\n'
-        awk '/^\[workspace\.lints/{p=1} /^\[/ && !/^\[workspace\.lints/{p=0} p' "$root/Cargo.toml"
-    } >"$dir/Cargo.toml"
-    cp "$root/clippy.toml" "$dir/clippy.toml"
-    printf '%s' "$text" >"$dir/src/lib.rs"
-    out=$(cd "$dir" && CARGO_HOME=$scratch/cargo-home CARGO_TARGET_DIR=$scratch/clippy-target \
-        cargo clippy --offline --quiet --all-targets 2>&1)
-    code=$?
-    local errors=0
-    for lint in "$@"; do
-        [[ $lint == warn:* ]] || errors=1
-        grep -Eq "#${lint#warn:}\$" <<<"$out" || missing="$missing $lint"
+    rm -rf "$scratch/clippy-deps"
+    for stub in ${stubs//,/ }; do
+        stubcrate "$stub"
+        deps+="$stub = { path = \"../clippy-deps/$stub\" }"$'\n'
     done
-    if (((code != 0) == errors)) && [[ -z $missing ]]; then
-        printf 'OK   clippy: %s\n' "$name"
-    else
-        printf 'FAIL clippy: %s: exit %s, not reported:%s\n%s\n' "$name" "$code" "$missing" "$out"
-        failures=$((failures + 1))
-    fi
+    clippyrun "$name" "$text" "$deps" "$@"
 }
 
 # A workspace of one crate, checked with the real deny.toml, offline.
