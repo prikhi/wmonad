@@ -382,23 +382,21 @@ mod tests {
             detail.as_str()
         );
         // A path that is not UTF-8 text also fails its stat, as a path.
-        {
-            let non_text = PathBuf::from(std::ffi::OsStr::from_bytes(b"/dev/\xff"));
-            let (kept, reason) = assert_err!(
-                "a non-text path falls back",
-                default_feedback(Ok(non_text), formats.clone())
-            );
-            assert_eq!(kept, formats, "the fallback keeps the formats");
-            let detail = assert_matches!(
-                "the non-text stat reason carries the error's text",
-                reason,
-                FallbackReason::StatFailed(detail) => detail
-            );
-            assert!(
-                !detail.is_empty(),
-                "the stat error's text is not empty: {detail}"
-            );
-        }
+        let non_text = PathBuf::from(std::ffi::OsStr::from_bytes(b"/dev/\xff"));
+        let (kept_non_text, reason_non_text) = assert_err!(
+            "a non-text path falls back",
+            default_feedback(Ok(non_text), formats.clone())
+        );
+        assert_eq!(kept_non_text, formats, "the fallback keeps the formats");
+        let detail_non_text = assert_matches!(
+            "the non-text stat reason carries the error's text",
+            reason_non_text,
+            FallbackReason::StatFailed(detail) => detail
+        );
+        assert!(
+            !detail_non_text.is_empty(),
+            "the stat error's text is not empty: {detail_non_text}"
+        );
     }
 
     #[test]
