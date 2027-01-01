@@ -5,6 +5,7 @@ use std::process::ExitStatus;
 
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 
+use crate::wm::hello::refusal_advice;
 use crate::wm::supervisor::{NotStarted, RestartPolicy};
 
 /// The error diagnostic for a joined WM that exited when neither a
@@ -47,13 +48,16 @@ pub fn wm_ended(saw: &str, policy: RestartPolicy) -> Diagnostic {
 
 /// The error diagnostic for a WM whose hello the compositor refused, with
 /// what the two sides speak.
+///
+/// Its next step is the refusal's own advice to the WM, which names
+/// `restart`, this session's restart chord, when one is reserved.
 #[must_use]
-pub fn hello_refused(mismatch: &str) -> Diagnostic {
+pub fn hello_refused(mismatch: &str, restart: Option<&str>) -> Diagnostic {
     Diagnostic {
         code: Code::HelloRefused,
         severity: Severity::Error,
         what: format!("The compositor refused the WM: {mismatch}"),
-        next: "Log out and log back in, so that the compositor and the WM come from the wmonad installed now.".to_owned(),
+        next: refusal_advice(restart),
         location: None,
         subject: None,
         output: None,

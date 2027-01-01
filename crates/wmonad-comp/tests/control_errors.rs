@@ -704,10 +704,11 @@ fn waits_a_refused_hello_is_listed_with_the_refusals_reason() {
             "The compositor refused the WM: the WM speaks protocol major 99 and this compositor speaks protocol major {MAJOR}, so they share none."
         )
     );
-    // One next step, and none that names a command that does not exist yet.
+    // The refusal's own advice, with the session's restart chord, and no
+    // command that does not exist yet.
     assert_eq!(
         entry["next"],
-        "Log out and log back in, so that the compositor and the WM come from the wmonad installed now."
+        "If wmonad was updated, restart the session; otherwise press super+q to rebuild the config and restart the WM. Compare the installed and the running compositor's versions with `wmonad version` and `wmonad msg version`."
     );
 }
 

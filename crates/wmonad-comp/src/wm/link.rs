@@ -537,11 +537,14 @@ impl Comp {
                         .diagnostics
                         .raise(crate::diag::wm_did_not_start(&why, policy));
                 }
+                // The next step names the restart chord, as the refusal
+                // the WM was sent does.
                 Supervised::Refused(refused) => {
-                    session
-                        .comp
-                        .diagnostics
-                        .raise(crate::diag::hello_refused(mismatch_of(&refused.reason)));
+                    let restart = session.comp.chords.restart_chord();
+                    session.comp.diagnostics.raise(crate::diag::hello_refused(
+                        mismatch_of(&refused.reason),
+                        restart.as_deref(),
+                    ));
                 }
                 // No WM is due after the end of the chain. The line names
                 // this session's restart chord, as its reserved chords
