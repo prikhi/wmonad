@@ -658,7 +658,7 @@ pub enum Command {
     SetGeometry(crate::generated::windows::SetGeometry),
     /// Draw a window's border, or draw none.
     SetBorder(crate::generated::windows::SetBorder),
-    /// Put a window above the other windows of its output.
+    /// Put a window above every other window, of every output.
     Raise(crate::generated::windows::Raise),
     /// Give the keyboard to a window, or to no window.
     Focus(crate::generated::input::Focus),

@@ -195,7 +195,7 @@ message Command {
     wmonad.windows.v1.SetGeometry set_geometry = 1 [(wmonad.since) = 0];
     // Draw a window's border, or draw none.
     wmonad.windows.v1.SetBorder set_border = 2 [(wmonad.since) = 0];
-    // Put a window above the other windows of its output.
+    // Put a window above every other window, of every output.
     wmonad.windows.v1.Raise raise = 3 [(wmonad.since) = 0];
     // Give the keyboard to a window, or to no window.
     wmonad.input.v1.Focus focus = 4 [(wmonad.since) = 3];

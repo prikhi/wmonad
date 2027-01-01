@@ -210,7 +210,10 @@ data SetBorderSlots
         !(Maybe Word64)
         !(Maybe Bool)
 
--- | Put a window above the other windows of its output.
+{- | Put a window above every other window, of every output: the outputs
+share one order of windows, so a window that spills onto a second
+output is drawn above that output\'s windows that it was raised after.
+-}
 type Raise :: Type
 newtype Raise = Raise
     { raiseWindow :: Word64
