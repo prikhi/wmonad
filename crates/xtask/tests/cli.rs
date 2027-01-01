@@ -617,14 +617,15 @@ fn waits_coverage_diff_says_when_the_base_is_not_an_ancestor() {
     repo.git(&["checkout", "-q", "master"]);
     repo.commit(&[("crates/x.rs", "master\ntwo\n")], "moved");
     repo.git(&["checkout", "-q", "topic"]);
-    let base_dir = measured_out(
-        &repo,
-        &[("crates/x.rs", &[(1, 1), (2, 1)])],
-        &[("crates/x.rs", &[(1, 1), (2, 0)])],
-    );
     // master moved past the branch point, so its newer line
     // reads as part of the diff. The section says so.
-    let moved = coverage_diff_in(repo.path(), base_dir.path(), "master");
+    let moved = measured_run(
+        &repo,
+        "crates/x.rs",
+        "master",
+        &[(1, 1), (2, 1)],
+        &[(1, 1), (2, 0)],
+    );
     assert_exit!("the run against a moved base", 0, &moved);
     assert_contains!(
         "the run against a moved base",
@@ -633,7 +634,13 @@ fn waits_coverage_diff_says_when_the_base_is_not_an_ancestor() {
     );
     // Positive control: the branch point is an ancestor, so
     // the section prints no such line.
-    let ancestor = coverage_diff_in(repo.path(), base_dir.path(), &branch_point);
+    let ancestor = measured_run(
+        &repo,
+        "crates/x.rs",
+        &branch_point,
+        &[(1, 1), (2, 1)],
+        &[(1, 1), (2, 0)],
+    );
     assert_exit!("the run against the branch point", 0, &ancestor);
     assert_not_contains!(
         "the run against the branch point",
