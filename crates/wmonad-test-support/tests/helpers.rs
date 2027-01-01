@@ -756,9 +756,6 @@ impl HeadlessPeer {
 /// connection.
 const DISPLAY_OBJECT: u32 = 1;
 
-/// The opcode of `wl_display.sync`.
-const SYNC_OPCODE: u32 = 0;
-
 /// Wait until the requests that the client behind `stream` has sent,
 /// and the compositor has not read yet, hold a whole `wl_display.sync`,
 /// reading none of them. A round trip's requests end in its sync, and the
@@ -828,7 +825,7 @@ fn holds_a_whole_sync(requests: &[u8]) -> bool {
         let Some(after) = rest.get(size..).filter(|_| size >= 8) else {
             return false;
         };
-        if object == DISPLAY_OBJECT && word & 0xffff == SYNC_OPCODE {
+        if object == DISPLAY_OBJECT && word & 0xffff == u32::from(wl_display::REQ_SYNC_OPCODE) {
             return true;
         }
         rest = after;
