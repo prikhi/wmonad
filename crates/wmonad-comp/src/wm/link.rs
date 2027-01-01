@@ -549,7 +549,8 @@ impl Comp {
                 Supervised::GaveUp => {
                     if let Some(chord) = session.comp.chords.restart_chord() {
                         error!(
-                            "no WM is left to start; the session goes on without one. Press {chord} to start the WM again, and run `wmonad log` to see why it stopped starting."
+                            chord = %chord,
+                            "no WM is left to start; the session goes on without one. Press the restart chord to start the WM again, and run `wmonad log` to see why it stopped starting."
                         );
                     } else {
                         error!(

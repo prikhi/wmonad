@@ -19,7 +19,7 @@ use std::process::Command;
 
 use jiff::Timestamp;
 use serde_json::json;
-use test_assert::{assert_contains, assert_not_contains};
+use test_assert::assert_contains;
 use wmonad_comp::chords::{BusyPolicy, Mods, ReservedAction, ReservedChords};
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Hub, Value};
@@ -82,13 +82,25 @@ fn mod_q(headless: &mut Headless) {
     );
 }
 
-/// The gave-up lines logged so far.
-fn gave_up(hub: &Hub) -> Vec<String> {
+/// The gave-up records logged so far.
+fn gave_up(hub: &Hub) -> Vec<wmonad_comp::log::Draft> {
     hub.ring()
         .iter()
-        .map(|record| record.draft().message.clone())
-        .filter(|message| message.contains("no WM is left"))
+        .map(|record| record.draft().clone())
+        .filter(|draft| draft.message.contains("no WM is left"))
         .collect()
+}
+
+/// The text field `name` of `draft`, if it has one.
+fn field_of(draft: &wmonad_comp::log::Draft, name: &str) -> Option<String> {
+    for (key, value) in &draft.fields {
+        if key == name
+            && let Value::Text(text) = value
+        {
+            return Some(text.clone());
+        }
+    }
+    None
 }
 
 #[test]
@@ -179,42 +191,78 @@ fn waits_settled_replies_once_a_restart_s_wm_cannot_start_and_the_supervisor_giv
             1,
             "the supervisor gave up on the WM that built"
         );
-        assert_contains!("the gave-up line", "super+q", &gave_up[0]);
-        assert_contains!("the gave-up line", "wmonad log", &gave_up[0]);
+        assert_contains!("the gave-up line", "wmonad log", &gave_up[0].message);
+        assert_eq!(
+            field_of(&gave_up[0], "chord").as_deref(),
+            Some("super+q"),
+            "the gave-up line's chord field"
+        );
     });
+}
+
+/// The gave-up records for a WM that exits at once, under `chords`.
+#[track_caller]
+fn run_gave_up(hub: &Hub, chords: ReservedChords) -> Vec<wmonad_comp::log::Draft> {
+    let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
+    fixture.headless.set_reserved_chords(chords);
+    fixture
+        .headless
+        .supervise_wm(FakeWmProgram::exits(1).command());
+    until_filled("the gave-up line", &mut None, |got| {
+        fixture
+            .headless
+            .dispatch()
+            .expect("dispatch the compositor");
+        if !gave_up(hub).is_empty() {
+            *got = Some(());
+        }
+    });
+    gave_up(hub)
 }
 
 #[test]
 fn waits_the_gave_up_line_names_the_alt_restart_chord_and_the_log() {
     capturing("info", |hub| {
-        let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
-        fixture
-            .headless
-            .set_reserved_chords(ReservedChords::with_mod(Mods {
+        let gave_up = run_gave_up(
+            hub,
+            ReservedChords::with_mod(Mods {
                 alt: true,
                 ..Mods::default()
-            }));
-        fixture
-            .headless
-            .supervise_wm(FakeWmProgram::exits(1).command());
-        until_filled("the gave-up line", &mut None, |got| {
-            fixture
-                .headless
-                .dispatch()
-                .expect("dispatch the compositor");
-            if hub
-                .ring()
-                .iter()
-                .any(|record| record.draft().message.contains("alt+q"))
-            {
-                *got = Some(());
-            }
-        });
-        let gave_up = gave_up(hub);
+            }),
+        );
         assert_eq!(gave_up.len(), 1, "the supervisor gave up");
-        assert_contains!("the gave-up line", "alt+q", &gave_up[0]);
-        assert_contains!("the gave-up line", "wmonad log", &gave_up[0]);
-        assert_not_contains!("the gave-up line", "super+q", &gave_up[0]);
+        assert_contains!("the gave-up line", "wmonad log", &gave_up[0].message);
+        assert_eq!(
+            field_of(&gave_up[0], "chord").as_deref(),
+            Some("alt+q"),
+            "the gave-up line's chord field"
+        );
+    });
+}
+
+#[test]
+fn waits_the_gave_up_line_with_no_restart_chord_names_the_session_restart() {
+    capturing("info", |hub| {
+        let quit_only = ReservedChords::new(vec![(
+            wmonad_comp::chords::Chord {
+                mods: Mods {
+                    logo: true,
+                    shift: true,
+                    ..Mods::default()
+                },
+                key: smithay::input::keyboard::Keysym::q,
+            },
+            ReservedAction::Quit,
+        )]);
+        let gave_up = run_gave_up(hub, quit_only);
+        assert_eq!(gave_up.len(), 1, "the supervisor gave up");
+        assert_contains!(
+            "the gave-up line",
+            "restart the session to start the WM again",
+            &gave_up[0].message
+        );
+        assert_contains!("the gave-up line", "wmonad log", &gave_up[0].message);
+        assert_eq!(field_of(&gave_up[0], "chord"), None, "no chord field");
     });
 }
 

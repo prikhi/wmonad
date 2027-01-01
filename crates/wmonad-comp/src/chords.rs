@@ -121,8 +121,8 @@ impl ReservedChords {
 
     /// The first restart chord, as a user writes it in the config: the
     /// modifier names joined by `+`, then the key, such as `super+alt+q`.
-    /// `None` when no entry restarts the WM, or its key has no character
-    /// or name to show.
+    /// `None` when no entry restarts the WM, or its key has no printable
+    /// character to show.
     #[must_use]
     pub fn restart_chord(&self) -> Option<String> {
         self.entries
@@ -133,7 +133,7 @@ impl ReservedChords {
 }
 
 /// The chord as a user writes it in the config, or `None` when its key
-/// has no character or name to show.
+/// has no printable character to show.
 fn chord_text(chord: Chord) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if chord.mods.logo {
@@ -151,8 +151,8 @@ fn chord_text(chord: Chord) -> Option<String> {
     let key = chord
         .key
         .key_char()
-        .map(|ch| ch.to_string())
-        .or_else(|| chord.key.name().map(str::to_owned))?;
+        .filter(|ch| !ch.is_control())
+        .map(|ch| ch.to_string())?;
     parts.push(key);
     Some(parts.join("+"))
 }
@@ -385,6 +385,14 @@ mod tests {
             .restart_chord(),
             Some("alt+ctrl+q".to_owned())
         );
+        let plain = ReservedChords::new(vec![(
+            Chord {
+                mods: Mods::default(),
+                key: Keysym::q,
+            },
+            ReservedAction::RestartWm(BusyPolicy::Queue),
+        )]);
+        assert_eq!(plain.restart_chord(), Some("q".to_owned()));
         let custom = ReservedChords::new(vec![alt_r(BusyPolicy::Abort)]);
         assert_eq!(custom.restart_chord(), Some("alt+r".to_owned()));
         // The first restart entry wins.
