@@ -21,7 +21,8 @@ agreed to record it ("sure").
 A literal that a config writes is a plain call that GHC checks while it
 builds the config, such as `key "M-S-<Return>"`, and one call for each
 name type. The string is a type-level string, passed with
-`RequiredTypeArguments`, and a type family or a class checks it. A string
+`RequiredTypeArguments`, which the library turns on, and a type family or a
+class checks it. A string
 that breaks the rule is a compile error at the call, with a message that
 says what is wrong.
 
@@ -29,9 +30,9 @@ says what is wrong.
   (`WMonad.Core.Name`).
 - A key is xmonad-style: modifiers, then one character or a keysym name
   in angle brackets. The keysym names are xkbcommon's.
-- A config's build settings turn `RequiredTypeArguments` on, so the
-  config needs no pragma for it, and the front door and editor tools
-  build it the same way.
+- A config needs no language extension for the call: it compiles with
+  no pragma and no flag. So the front door and editor tools build it
+  with their usual settings.
 - Each literal type also has a parser for text that arrives at run time,
   such as `parseKey :: Text -> Either KeyError Key`.
 
@@ -50,6 +51,10 @@ says what is wrong.
   generated from the `#define XKB_KEY_` lines of the header. A keysym
   name with two letters swapped failed to compile with "not a key name",
   followed by the name. Run 2026-12-22.
+- A config that imports `WMonad.Keys` and calls `key "M-S-<Return>"`
+  compiled with `cabal exec -- ghc -package wmonad`, with no pragma and
+  no `-X` flag, so under GHC2021, the default of GHC 9.12.4. The same
+  call with `"C-Ms"` failed with "not a key". Run 2027-01-01 on #785.
 - `RequiredTypeArguments` is in GHC since 9.10.1:
   <https://downloads.haskell.org/ghc/latest/docs/users_guide/exts/required_type_arguments.html>,
   read 2026-12-22. The dev shell's GHC, which ran the spike, is 9.12.4.
@@ -101,3 +106,5 @@ report the line.
 
 - 2026-12-24: the compositor links `libxkbcommon` in `nix/rust.nix`,
   since #492 split the flake's Nix code into `nix/` (#511).
+- 2027-01-01: a config needs no `RequiredTypeArguments` flag, since a
+  `key` call compiles with none (#785).
