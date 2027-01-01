@@ -8,13 +8,15 @@ use std::time::Duration;
 use test_assert::{assert_that, hint};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1;
 use wmonad_comp::protocols::ROWS;
-use wmonad_test_support::binary::{Binary, wayland_socket};
+use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
+use wmonad_test_support::clock::Budget;
 use wmonad_test_support::xvfb::Xvfb;
 
-/// How long a start or a reply may take: far above what each takes. A
-/// hang in one wait leaves the others their usual time, so the hung one
-/// and the exit wait after it end below the harness's 30 s for a
-/// `waits_` test.
+/// How long a start or a reply may take: far above what each takes.
+/// Each wait with a deadline is cut to what is left of the test's
+/// [`Budget`]. Those waits and the exit wait after a failed one end below
+/// the harness's 30 s for a `waits_` test. A `Client::roundtrip` after
+/// the connection has no deadline and blocks until it returns.
 const WAIT: Duration = Duration::from_secs(10);
 
 /// How long a compositor whose wait failed may take to exit and say why,
@@ -23,16 +25,23 @@ const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 #[test]
 fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
-    let xvfb = Xvfb::start(WAIT);
+    let budget = Budget::start();
+    let xvfb = Xvfb::start(budget.up_to(WAIT));
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
         command
             .arg("--nested")
             .env("DISPLAY", xvfb.display())
             .env("LIBGL_ALWAYS_SOFTWARE", "1");
     });
-    let socket = compositor.socket(WAIT);
-    let mut client =
-        compositor.connect_waiting(&wayland_socket(&socket), WAIT, EXIT_WAIT, String::new);
+    // Both sockets appear only once the window is open and the event
+    // loop runs, so the Wayland connection is answered at once.
+    let socket = compositor.socket(budget.up_to(START_DEADLINE));
+    let mut client = compositor.connect_waiting(
+        &wayland_socket(&socket),
+        budget.up_to(WAIT),
+        Budget::exit(EXIT_WAIT),
+        String::new,
+    );
     let row = ROWS
         .iter()
         .find(|row| row.interface == "zwp_linux_dmabuf_v1")
