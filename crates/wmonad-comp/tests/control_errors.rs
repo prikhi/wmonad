@@ -10,7 +10,7 @@ use test_assert::{
     assert_contains, assert_ends_with, assert_exactly, assert_not_contains, assert_ok, assert_some,
     assert_starts_with,
 };
-use wmonad_comp::diag::{CUT_MARKER, RING_DIAGNOSTICS, TEXT_CAP};
+use wmonad_comp::diag::{CUT_MARKER, RING_DIAGNOSTICS, TEXT_CAP, shown_path};
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 use wmonad_proto::generated::log::LogLocation as Location;
 use wmonad_proto::generated::session::{Command, ManageFinish};
@@ -745,9 +745,16 @@ fn waits_a_failed_build_on_mod_q_is_listed_with_its_first_ghc_error_and_its_logs
         &text("what")
     );
     let path = build.log().expect("the fake's build log");
+    // The path as the user reads it: a temporary folder under HOME, as
+    // on CI, shows with `~` for HOME.
+    let shown = shown_path(
+        path.to_str()
+            .expect("the fake's build log has a UTF-8 path"),
+        std::env::var_os("HOME").as_deref(),
+    );
     assert_contains!(
         "the diagnostic's next step",
-        &format!("The build's whole output is in {}.", path.display()),
+        &format!("The build's whole output is in {shown}."),
         &text("next")
     );
     let output = text("output");
