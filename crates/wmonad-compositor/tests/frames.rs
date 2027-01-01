@@ -12,7 +12,8 @@ use wmonad_test_support::binary::{Binary, wayland_socket};
 use wmonad_test_support::client::Client;
 use wmonad_test_support::clock::Budget;
 
-/// How long the client may take to connect and to see each frame; a
+/// How long the client may take to connect, to open its window with its
+/// round trips, to finish any other round trip and to see each frame; a
 /// failed connect waits this long again for the compositor to exit. These
 /// waits and the start's wait are cut to what is left of the test's
 /// [`Budget`], so with the exit wait after a failed one they end below
@@ -38,8 +39,10 @@ fn headless_with_client(budget: &Budget) -> (Binary, Client) {
 #[test]
 fn waits_a_headless_client_gets_a_frame_callback_for_each_frame_it_asks_for() {
     let budget = Budget::start();
-    let (_compositor, mut client) = headless_with_client(&budget);
-    let window = client.open_drawn_window((640, 480));
+    let (mut compositor, mut client) = headless_with_client(&budget);
+    let window = compositor.with_failure_report(Budget::exit(WAIT), String::new, || {
+        client.open_drawn_window((640, 480), budget.up_to(WAIT))
+    });
     client.wait_until(budget.up_to(WAIT), |seen| seen.frames >= 1);
     // A second frame, asked for once the first came, as a client that
     // draws each frame when the last was shown does.
@@ -63,12 +66,16 @@ fn monotonic_now() -> Duration {
 #[test]
 fn waits_a_headless_client_hears_when_each_frame_was_presented_on_the_monotonic_clock() {
     let budget = Budget::start();
-    let (_compositor, mut client) = headless_with_client(&budget);
+    let (mut compositor, mut client) = headless_with_client(&budget);
     let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
-    client.roundtrip();
+    compositor.with_failure_report(Budget::exit(WAIT), String::new, || {
+        client.roundtrip_within(budget.up_to(WAIT));
+    });
     // CLOCK_MONOTONIC, as clock_gettime numbers it.
     assert_eq!(client.seen().presentation_clock, Some(1));
-    let window = client.open_drawn_window((640, 480));
+    let window = compositor.with_failure_report(Budget::exit(WAIT), String::new, || {
+        client.open_drawn_window((640, 480), budget.up_to(WAIT))
+    });
     let mut frames = Vec::new();
     for count in 1..=2 {
         let before = monotonic_now();

@@ -86,6 +86,9 @@ pub struct Seen {
     /// How many frame callbacks came: each says the compositor drew a
     /// frame after the commit that asked for it.
     pub frames: usize,
+    /// How many of [`Client::roundtrip_within`]'s round trips the
+    /// compositor answered.
+    pub roundtrips: usize,
     /// The time, in milliseconds, of each frame callback's `done`, in
     /// the order they came.
     pub frame_times: Vec<u32>,
@@ -309,6 +312,26 @@ impl Dispatch<wl_callback::WlCallback, ()> for Seen {
     }
 }
 
+/// The user data of a bounded round trip's `wl_display.sync` callback,
+/// whose `done` counts in [`Seen::roundtrips`], not as a frame.
+#[derive(Debug)]
+struct RoundTrip;
+
+impl Dispatch<wl_callback::WlCallback, RoundTrip> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        _: &RoundTrip,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            state.roundtrips += 1;
+        }
+    }
+}
+
 wayland_client::delegate_noop!(Seen: ignore wp_viewporter::WpViewporter);
 wayland_client::delegate_noop!(Seen: ignore wl_subcompositor::WlSubcompositor);
 wayland_client::delegate_noop!(Seen: ignore wl_subsurface::WlSubsurface);
@@ -499,6 +522,22 @@ impl Client {
         );
     }
 
+    /// [`Client::roundtrip`], waiting up to `wait` for the compositor's
+    /// answer: a `wl_display.sync` whose `done` comes after the events
+    /// of every request sent before it, handled as [`Client::wait_until`]
+    /// handles them.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, naming the round trip, with the frames seen so
+    /// far, or when the connection fails.
+    #[track_caller]
+    pub fn roundtrip_within(&mut self, wait: Duration) {
+        let answered = self.seen.roundtrips + 1;
+        let _sync = self.conn.display().sync(&self.queue.handle(), RoundTrip);
+        self.handle_until(wait, "the round trip", |seen| seen.roundtrips >= answered);
+    }
+
     /// Handle what the compositor in another process sends until `done`
     /// holds for what the client has seen, waiting up to `wait`.
     ///
@@ -508,6 +547,14 @@ impl Client {
     /// connection fails.
     #[track_caller]
     pub fn wait_until(&mut self, wait: Duration, done: impl Fn(&Seen) -> bool) {
+        self.handle_until(wait, "the client", done);
+    }
+
+    /// The wait behind [`Client::wait_until`] and
+    /// [`Client::roundtrip_within`]: its deadline's message says that
+    /// `what` waited.
+    #[track_caller]
+    fn handle_until(&mut self, wait: Duration, what: &str, done: impl Fn(&Seen) -> bool) {
         let deadline = crate::clock::RealDeadline::after(wait);
         loop {
             assert_ok!(
@@ -520,7 +567,7 @@ impl Client {
             let left = deadline.left();
             assert!(
                 !left.is_zero(),
-                "the client waited {wait:?}; frames seen: {}",
+                "{what} waited {wait:?}; frames seen: {}",
                 self.seen.frames
             );
             assert_ok!("the flush", self.conn.flush());
@@ -535,17 +582,21 @@ impl Client {
     /// Open one xdg toplevel on the compositor in another process, wait
     /// for its configure, then show a buffer at the configured size (or
     /// `fallback` when the compositor leaves the size to the client) and
-    /// ask for a frame callback, as a terminal draws its first frame.
+    /// ask for a frame callback, as a terminal draws its first frame. Its
+    /// two round trips wait up to `wait` in all
+    /// ([`Client::roundtrip_within`]).
     ///
     /// # Panics
     ///
-    /// When the buffer's memory cannot be made, or the connection fails.
+    /// When the buffer's memory cannot be made, the connection fails, or
+    /// the compositor has not answered by the deadline.
     #[track_caller]
-    pub fn open_drawn_window(&mut self, fallback: (i32, i32)) -> DrawnWindow {
+    pub fn open_drawn_window(&mut self, fallback: (i32, i32), wait: Duration) -> DrawnWindow {
+        let deadline = crate::clock::RealDeadline::after(wait);
         let (surface, toplevel) = self.create_toplevel(None);
-        self.roundtrip();
+        self.roundtrip_within(wait);
         self.draw_first_buffer(&surface, fallback);
-        self.roundtrip();
+        self.roundtrip_within(deadline.left());
         DrawnWindow { surface, toplevel }
     }
 

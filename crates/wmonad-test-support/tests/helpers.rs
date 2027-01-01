@@ -21,6 +21,7 @@ use test_assert::{
     assert_contains, assert_err, assert_ok, assert_one, assert_same_elements, assert_some,
     assert_that, hint,
 };
+use wayland_client::protocol::wl_shm;
 use wmonad_comp::clock::Clock as _;
 use wmonad_comp::headless::Headless;
 use wmonad_proto::frame;
@@ -30,6 +31,7 @@ use wmonad_proto::generated::session::{Command, Event, FRAME_CAP, ManageFinish, 
 use wmonad_proto::generated::windows::SetGeometry;
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::binary::Binary;
+use wmonad_test_support::client::Client;
 use wmonad_test_support::clock::{Budget, EXIT_RESERVE, FakeClock, WAITS_BUDGET};
 use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
 use wmonad_test_support::fs::{held_fifo, make_dir, make_fifo, mode, watch_folder};
@@ -692,6 +694,61 @@ impl HeadlessPeer {
         self.stop.store(true, Ordering::SeqCst);
         assert_ok!("the server's thread", self.server.join());
     }
+}
+
+#[test]
+fn waits_a_bounded_round_trip_handles_what_the_compositor_sent_back() {
+    let peer = HeadlessPeer::start();
+    let mut client = Client::connect_to_waiting(&peer.path, Duration::from_secs(10));
+    let _shm: wl_shm::WlShm = client.bind("wl_shm");
+    client.roundtrip_within(Duration::from_secs(10));
+    let formats = client.seen().shm_formats.len();
+    peer.stop();
+    drop(client);
+    assert_that(
+        &hint!("the shm formats heard by the round trip's end"),
+        &hint!("one or more"),
+        &formats,
+        |count| *count > 0,
+    );
+}
+
+/// What `binary.with_failure_report` failed with around a bounded round
+/// trip of 50 ms to a headless compositor in this thread, which never
+/// dispatches, so nothing answers it.
+#[track_caller]
+fn unanswered_round_trip_failure(binary: &mut Binary) -> String {
+    let mut headless = assert_ok!("a headless compositor", Headless::new(1));
+    let mut client = Client::connect(&mut headless);
+    panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.with_failure_report(
+            Duration::from_millis(200),
+            || "windows open: 3".to_owned(),
+            || {
+                client.roundtrip_within(Duration::from_millis(50));
+            },
+        );
+    })))
+}
+
+#[test]
+fn waits_a_bounded_round_trip_nothing_answers_fails_at_its_deadline_with_the_stderr() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo round-trip-still-here >&2; exec sleep 60"]);
+    });
+    let message = unanswered_round_trip_failure(&mut binary);
+    assert_contains!(
+        "the failure's message",
+        "the round trip waited 50ms; frames seen: 0",
+        &message
+    );
+    assert_contains!(
+        "the failure's message",
+        "the compositor still runs; its stderr:",
+        &message
+    );
+    assert_contains!("the failure's message", "round-trip-still-here", &message);
+    assert_contains!("the failure's message", "windows open: 3", &message);
 }
 
 #[test]

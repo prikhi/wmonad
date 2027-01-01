@@ -12,11 +12,10 @@ use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
 use wmonad_test_support::clock::Budget;
 use wmonad_test_support::xvfb::Xvfb;
 
-/// How long a start or a reply may take: far above what each takes.
-/// Each wait with a deadline is cut to what is left of the test's
+/// How long a start, a reply or a Wayland round trip may take: far above
+/// what each takes. Each wait is cut to what is left of the test's
 /// [`Budget`]. Those waits and the exit wait after a failed one end below
-/// the harness's 30 s for a `waits_` test. A `Client::roundtrip` after
-/// the connection has no deadline and blocks until it returns.
+/// the harness's 30 s for a `waits_` test.
 const WAIT: Duration = Duration::from_secs(10);
 
 /// How long a compositor whose wait failed may take to exit and say why,
@@ -49,7 +48,11 @@ fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
     let (_, version) = client.seen().global("zwp_linux_dmabuf_v1");
     assert_eq!(Some(version), row.map(|row| row.version));
     let _dmabuf: zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1 = client.bind("zwp_linux_dmabuf_v1");
-    client.roundtrip();
+    compositor.with_failure_report(
+        Budget::exit(EXIT_WAIT),
+        || "the client bound zwp_linux_dmabuf_v1 and waits for its formats".to_owned(),
+        || client.roundtrip_within(budget.up_to(WAIT)),
+    );
     assert_that(
         &hint!("the formats the compositor imports"),
         &hint!("one or more"),
