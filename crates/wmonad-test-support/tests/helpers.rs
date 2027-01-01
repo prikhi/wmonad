@@ -35,7 +35,7 @@ use wmonad_test_support::clock::{Budget, EXIT_RESERVE, FakeClock, WAITS_BUDGET};
 use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
 use wmonad_test_support::fs::{held_fifo, make_dir, make_fifo, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
-use wmonad_test_support::panic::{Caught, catching_place};
+use wmonad_test_support::panic::{Caught, assert_place_inside, catching_place};
 use wmonad_test_support::process::{
     Running, SignalRead, TEST_TZ, blocked_in, cleared_command, polling, signal_read, status_mask,
     this_thread, timespec,
@@ -718,14 +718,7 @@ fn a_client_from_a_socket_names_its_pump_failure_at_the_test_s_line() {
         "the compositor's dispatch",
         &message
     );
-    let (file, line) = assert_some!("the pump failure's place", place);
-    assert_eq!(file, file!(), "where the pump failure was");
-    assert_that!(
-        "the pump failure's line",
-        "a line inside this test",
-        &line,
-        |line| (here..end).contains(line)
-    );
+    assert_place_inside(place, file!(), here..end);
 }
 
 #[test]
@@ -776,22 +769,8 @@ fn catching_place_restores_the_outer_hook_for_a_nested_panic() {
         "the inner place the nested call recorded",
         recorded.lock().expect("the inner place").take()
     );
-    let (inner_file, inner_line) = assert_some!("the inner panic's place", inner_place);
-    assert_eq!(inner_file, file!(), "where the inner panic was");
-    assert_that!(
-        "the inner panic's line",
-        "a line inside the inner call",
-        &inner_line,
-        |line| (inner_here..inner_end).contains(line)
-    );
-    let (file, line) = assert_some!("the nested outer panic's place", place);
-    assert_eq!(file, file!(), "where the nested outer panic was");
-    assert_that!(
-        "the nested outer panic's line",
-        "a line inside this test",
-        &line,
-        |line| (here..end).contains(line)
-    );
+    assert_place_inside(inner_place, file!(), inner_here..inner_end);
+    assert_place_inside(place, file!(), here..end);
 }
 
 #[test]

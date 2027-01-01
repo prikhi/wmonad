@@ -202,10 +202,9 @@ mod tests {
     use smithay::backend::allocator::{Fourcc, Modifier};
     use test_assert::{
         assert_contains, assert_err, assert_matches, assert_ok, assert_one, assert_some,
-        assert_that,
     };
     use wmonad_test_support::client::Client;
-    use wmonad_test_support::panic::{Caught, catching_place};
+    use wmonad_test_support::panic::{Caught, assert_place_inside, catching_place};
 
     use super::{FallbackReason, ROW, default_feedback};
     use crate::clock::fake::FakeClock;
@@ -368,14 +367,7 @@ mod tests {
         });
         let end = line!();
         assert_err!("warning_for with no warning to take", outcome);
-        let (file, line) = assert_some!("the warning_for failure's place", place);
-        assert_eq!(file, file!(), "where the warning_for failure was");
-        assert_that!(
-            "the warning_for failure's line",
-            "a line inside this test",
-            &line,
-            |line| (here..end).contains(line)
-        );
+        assert_place_inside(place, file!(), here..end);
     }
 
     #[test]

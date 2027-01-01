@@ -2,8 +2,11 @@
 //! expects one.
 
 use std::any::Any;
+use std::ops::Range;
 use std::panic;
 use std::sync::{Arc, Mutex};
+
+use test_assert::{assert_some, assert_that, hint};
 
 /// What [`catching_place`] caught: what its body returned, and the
 /// place of its last panic, as its file and line.
@@ -13,6 +16,21 @@ pub struct Caught<R> {
     pub outcome: Result<R, Box<dyn Any + Send>>,
     /// The place of its last panic, when it panicked.
     pub place: Option<(String, u32)>,
+}
+
+/// Assert that `place` names `file` on a line inside `lines`.
+///
+/// A failure names the line of the test that called this, not this file.
+#[track_caller]
+pub fn assert_place_inside(place: Option<(String, u32)>, file: &str, lines: Range<u32>) {
+    let (actual_file, line) = assert_some(&hint!("the caught panic's place"), place);
+    assert_eq!(actual_file, file, "where the caught panic was");
+    assert_that(
+        &hint!("the caught panic's line"),
+        &hint!("a line inside the test"),
+        &line,
+        |line| lines.contains(line),
+    );
 }
 
 /// Run `body`, catching its panic if it panics.
