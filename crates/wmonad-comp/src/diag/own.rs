@@ -9,70 +9,77 @@ use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 use wmonad_proto::generated::log::LogLocation;
 
 use super::{CUT_MARKER, TEXT_CAP, cut_escaped, escaped, escaped_len, start_that_fits};
+use crate::wm::hello::refusal_advice;
 use crate::wm::rebuild::BuildFailure;
 use crate::wm::supervisor::{NotStarted, RestartPolicy};
 
 /// The error diagnostic for a joined WM that exited when neither a
-/// restart nor the compositor ended it, with how it exited. `policy` is
-/// the supervisor's, whose next step the diagnostic names.
+/// restart nor the compositor ended it, with how it exited.
+///
+/// `policy` is the supervisor's, whose next step the diagnostic names,
+/// and `restart` is the session's restart chord, if it has one to show.
 #[must_use]
-pub fn wm_exited(status: ExitStatus, policy: RestartPolicy) -> Diagnostic {
+pub fn wm_exited(status: ExitStatus, policy: RestartPolicy, restart: Option<&str>) -> Diagnostic {
     failed(
         Code::WmExited,
         format!("The WM exited while it ran ({status})."),
-        policy,
+        restart_next(policy, restart),
     )
 }
 
 /// The error diagnostic for a WM that failed before it joined, naming its
-/// program and why, with the supervisor's `policy`.
+/// program and why, with the supervisor's `policy` and the session's
+/// `restart` chord.
 #[must_use]
-pub fn wm_did_not_start(failed_start: &NotStarted, policy: RestartPolicy) -> Diagnostic {
+pub fn wm_did_not_start(
+    failed_start: &NotStarted,
+    policy: RestartPolicy,
+    restart: Option<&str>,
+) -> Diagnostic {
     failed(
         Code::WmDidNotStart,
         format!(
             "The WM {} did not start: {}.",
             failed_start.program, failed_start.why
         ),
-        policy,
+        restart_next(policy, restart),
     )
 }
 
 /// The error diagnostic for a joined WM that the compositor ended because
-/// of what it saw in the WM's session, with what it saw, and the
-/// supervisor's `policy`.
+/// of what it saw in the WM's session, with what it saw, the
+/// supervisor's `policy` and the session's `restart` chord.
 #[must_use]
-pub fn wm_ended(saw: &str, policy: RestartPolicy) -> Diagnostic {
+pub fn wm_ended(saw: &str, policy: RestartPolicy, restart: Option<&str>) -> Diagnostic {
     failed(
         Code::WmEnded,
         format!("The compositor stopped the WM, because {saw}."),
-        policy,
+        restart_next(policy, restart),
     )
 }
 
 /// The error diagnostic for a WM whose hello the compositor refused, with
 /// what the two sides speak.
+///
+/// Its next step is the refusal's own advice to the WM, which names
+/// `restart`, the session's restart chord, when it has one to show.
 #[must_use]
-pub fn hello_refused(mismatch: &str) -> Diagnostic {
-    Diagnostic {
-        code: Code::HelloRefused,
-        severity: Severity::Error,
-        what: format!("The compositor refused the WM: {mismatch}"),
-        next: "Log out and log back in, so that the compositor and the WM come from the wmonad installed now.".to_owned(),
-        location: None,
-        subject: None,
-        output: None,
-    }
+pub fn hello_refused(mismatch: &str, restart: Option<&str>) -> Diagnostic {
+    failed(
+        Code::HelloRefused,
+        format!("The compositor refused the WM: {mismatch}"),
+        refusal_advice(restart),
+    )
 }
 
 /// An error diagnostic of `code` for a WM that failed, saying `what`,
-/// whose next step is what the supervisor does under `policy`.
-fn failed(code: Code, what: String, policy: RestartPolicy) -> Diagnostic {
+/// with the next step `next`.
+const fn failed(code: Code, what: String, next: String) -> Diagnostic {
     Diagnostic {
         code,
         severity: Severity::Error,
         what,
-        next: restart_next(policy),
+        next,
         location: None,
         subject: None,
         output: None,
@@ -80,18 +87,31 @@ fn failed(code: Code, what: String, policy: RestartPolicy) -> Diagnostic {
 }
 
 /// What the supervisor does after a WM fails, read from its `policy`, and
-/// what the user does next.
+/// what the user does next: press `restart`, the session's restart
+/// chord, or restart the session when it has none to show.
 #[must_use]
-pub fn restart_next(policy: RestartPolicy) -> String {
+pub fn restart_next(policy: RestartPolicy, restart: Option<&str>) -> String {
     format!(
-        "wmonad starts the WM again until it fails {} times within {} s, then stops starting it. Run wmonad log --last 300 to see why, fix the cause, then press mod+q.",
+        "wmonad starts the WM again until it fails {} times within {} s, then stops starting it. Run wmonad log --last 300 to see why, fix the cause, then {}.",
         policy.failures,
-        policy.within.as_secs()
+        policy.within.as_secs(),
+        restart_step(restart)
+    )
+}
+
+/// The step that rebuilds the config and restarts the WM: press
+/// `restart`, the session's restart chord, or restart the session when
+/// it has none to show.
+fn restart_step(restart: Option<&str>) -> String {
+    restart.map_or_else(
+        || "restart the session".to_owned(),
+        |chord| format!("press {chord}"),
     )
 }
 
 /// The error diagnostic for a build on mod+q that failed, of the code of
-/// its `failure`, with the front door's `message`.
+/// its `failure`, with the front door's `message`. Its next step names
+/// `restart`, the session's restart chord, if it has one to show.
 ///
 /// A build keeps its log when its step failed or its steps left no WM
 /// binary. Then `log` is the kept log's path as the user reads it, and
@@ -104,33 +124,35 @@ pub fn build_failed(
     message: &str,
     log: Option<&str>,
     output: Option<&BuildOutput>,
+    restart: Option<&str>,
 ) -> Diagnostic {
-    let (code, what, next) = match failure {
+    let (code, what, fix) = match failure {
         BuildFailure::StepFailed => (
             Code::BuildStepFailed,
             "The config's build failed, so the WM that runs keeps running",
-            "Fix the first error in the build's output, then press mod+q to build again.",
+            "Fix the first error in the build's output",
         ),
         BuildFailure::LeftNoWm => (
             Code::BuildLeftNoWm,
             "The config's build made no WM, so the WM that runs keeps running",
-            "Make the build leave the WM where the message says, then press mod+q to build again.",
+            "Make the build leave the WM where the message says",
         ),
         BuildFailure::ToolMissing => (
             Code::BuildToolMissing,
             "The config could not build, so the WM that runs keeps running",
-            "Install the tool the message names, or change how the config folder builds as it says, then press mod+q to build again.",
+            "Install the tool the message names, or change how the config folder builds as it says",
         ),
         BuildFailure::CannotWrite => (
             Code::BuildCannotWrite,
             "The config could not build, so the WM that runs keeps running",
-            "Make room on the disk, or let wmonad write the folder the message names, then press mod+q to build again.",
+            "Make room on the disk, or let wmonad write the folder the message names",
         ),
     };
-    let next = log.map_or_else(
-        || next.to_owned(),
-        |log| format!("{next} The build's whole output is in {log}."),
-    );
+    let again = build_again(fix, restart);
+    let next = match log {
+        Some(log) => format!("{again} The build's whole output is in {log}."),
+        None => again,
+    };
     let (excerpt, location) = output.map_or((None, None), |output| {
         let (excerpt, location) = output.excerpt();
         (
@@ -149,10 +171,18 @@ pub fn build_failed(
     }
 }
 
+/// The step that builds the config again after `fix`: press `restart`,
+/// the session's restart chord, or restart the session when it has none
+/// to show.
+fn build_again(fix: &str, restart: Option<&str>) -> String {
+    format!("{fix}, then {} to build again.", restart_step(restart))
+}
+
 /// The error diagnostic for a build on mod+q that ended without saying how
-/// it went, with how it exited, if it was reaped.
+/// it went, with how it exited, if it was reaped, and the session's
+/// `restart` chord.
 #[must_use]
-pub fn build_no_result(status: Option<ExitStatus>) -> Diagnostic {
+pub fn build_no_result(status: Option<ExitStatus>, restart: Option<&str>) -> Diagnostic {
     let ended = status.map_or_else(
         || "and it could not be reaped".to_owned(),
         |status| format!("and it ended with {status}"),
@@ -160,8 +190,16 @@ pub fn build_no_result(status: Option<ExitStatus>) -> Diagnostic {
     Diagnostic {
         code: Code::BuildNoResult,
         severity: Severity::Error,
-        what: format!("The config's build said nothing of how it went, {ended}, so the WM that runs keeps running."),
-        next: "Run wmonad build in a terminal to see what it says, then press mod+q to build again. Run wmonad log --last 300 to see what it printed here.".to_owned(),
+        what: format!(
+            "The config's build said nothing of how it went, {ended}, so the WM that runs keeps running."
+        ),
+        next: format!(
+            "{} Run wmonad log --last 300 to see what it printed here.",
+            build_again(
+                "Run wmonad build in a terminal to see what it says",
+                restart
+            )
+        ),
         location: None,
         subject: None,
         output: None,
@@ -169,14 +207,19 @@ pub fn build_no_result(status: Option<ExitStatus>) -> Diagnostic {
 }
 
 /// The error diagnostic for a build on mod+q that could not start, for
-/// the reason `why`.
+/// the reason `why`, with the session's `restart` chord.
 #[must_use]
-pub fn build_did_not_start(why: &str) -> Diagnostic {
+pub fn build_did_not_start(why: &str, restart: Option<&str>) -> Diagnostic {
     Diagnostic {
         code: Code::BuildDidNotStart,
         severity: Severity::Error,
-        what: format!("The config's build could not start, so the WM that runs keeps running: {why}."),
-        next: "Check that the wmonad program that started this session is still installed, then press mod+q to build again.".to_owned(),
+        what: format!(
+            "The config's build could not start, so the WM that runs keeps running: {why}."
+        ),
+        next: build_again(
+            "Check that the wmonad program that started this session is still installed",
+            restart,
+        ),
         location: None,
         subject: None,
         output: None,
