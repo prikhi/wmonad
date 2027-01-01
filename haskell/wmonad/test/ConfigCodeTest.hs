@@ -10,7 +10,7 @@ renames a borders choice.
 module ConfigCodeTest (tests) where
 
 import BadConfigs (rawField, rawInside, rawPositional, smartName, smartNameField)
-import Control.Exception (AsyncException (ThreadKilled), ErrorCall (ErrorCall), SomeException, TypeError (TypeError), evaluate, fromException, throw, toException, try)
+import Control.Exception (AsyncException (ThreadKilled), ErrorCall (ErrorCall), TypeError (TypeError), evaluate, fromException, throw, toException, try)
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
@@ -163,14 +163,14 @@ layoutSlots = do
         events = Event (Time 5) (OutputConnected (outputNamed "DP-1") (Rect 0 0 100 100)) : [Event (Time 5) (WindowOpened (window n) (plainProps "w")) | n <- [1 .. 3]]
         (model, _) = runUnlogged config emptyModel events
         second = acting config model (stepLayout stepWrapping Forward)
-        slotOf :: Either SomeException () -> Maybe (Maybe Slot)
-        slotOf thrown = fmap (blameSlot . blamedBy) (either (blame :: SomeException -> Maybe Blamed) (const Nothing) thrown)
+        slotOf :: Maybe Blamed -> Maybe (Maybe Slot)
+        slotOf = fmap (blameSlot . blamedBy)
     -- Positive control: the first layout, tall, places the three windows.
     assertDoesNotThrow_ "the commands at the first layout" (mapM_ evaluate (commands config model))
-    thrown <- try (mapM_ evaluate (commands config second))
+    thrown <- blamedOf (commands config second) (foldr seq ())
     slotOf thrown @?= Just (Just (LayoutSlot tag 1))
     commands (withStandIns [LayoutSlot tag 1] config) second @?= commands config model
-    stillThrown <- try (mapM_ evaluate (commands (withStandIns [LayoutSlot tag 0] config) second))
+    stillThrown <- blamedOf (commands (withStandIns [LayoutSlot tag 0] config) second) (foldr seq ())
     slotOf stillThrown @?= Just (Just (LayoutSlot tag 1))
     -- A layout run outside a tag's slot, as 'arrange' runs it, names none.
     outside <- assertJust "the blame of the layout run alone" =<< blamedOf (arrange thirds (tiling 0.5 1) (Rect 0 0 100 100) [1 .. 3 :: Int]) forceRects

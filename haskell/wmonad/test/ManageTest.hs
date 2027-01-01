@@ -27,7 +27,7 @@ import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders, configFaultBudget, configFocusStyle, configLayouts, configStepBudget, configTags), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState, withStandIns)
 import WMonad.Core.Budget (FaultBudgetError (FaultBudgetNoFailures, FaultBudgetNoWindow), StepBudget, StepBudgetError (StepBudgetZero), defaultFaultBudget, defaultStepBudget, faultBudget, faultBudgetFailures, faultBudgetWindow, stepBudget, stepBudgetMillis)
 import WMonad.Core.ChoiceName (mkChoiceName)
-import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSlot, blameSubject), Blamed (blamedBy), ChoiceKind (BordersChoice, FocusStyleChoice), Slot (ChoiceSlot, LayoutSlot), StepTimeout (StepTimeout), Subject (ChoiceSubject, LayoutSubject), blame, timedOut)
+import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSlot, blameSubject), Blamed (blamedBy), ChoiceKind (BordersChoice, FocusStyleChoice), Slot (ChoiceSlot, LayoutSlot), StepTimeout (StepTimeout), Subject (ChoiceSubject, LayoutSubject), timedOut)
 import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Layout, Rect (Rect), Shape (Tiles), arrange, borders, bordersName, bordersPick, layout, mkLayoutName, named, smartBorders)
 import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Log qualified as CoreLog
@@ -417,8 +417,8 @@ squareConfig = defaultConfig{configLayouts = fst squareLayout :| []}
 -- | What a throw of the square blames, in the slot.
 squareBlame :: (HasCallStack) => Slot -> IO Blame
 squareBlame slot = do
-    thrown <- try (evaluate (length (arrange (fst squareLayout) (tiling 0.5 1) (Rect 0 0 100 100) [1, 2 :: Int])))
-    by <- fmap blamedBy (assertJust "the blame of the square's throw" (either (blame :: SomeException -> Maybe Blamed) (const Nothing) thrown))
+    thrown <- blamedOf (arrange (fst squareLayout) (tiling 0.5 1) (Rect 0 0 100 100) [1, 2 :: Int]) ((`seq` ()) . length)
+    by <- blamedBy <$> assertJust "the blame of the square's throw" thrown
     pure by{blameSlot = Just slot}
 
 -- | The square in its slot on tag @1@ of the output of this name, as a diagnostic's subject names it.
