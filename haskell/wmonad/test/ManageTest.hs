@@ -21,7 +21,7 @@ import Effectful (runEff)
 import Effectful.Concurrent (runConcurrent)
 import GHC.Stack (HasCallStack)
 import Numeric.Natural (Natural)
-import Test.Assert (assertAll, assertContains, assertElem, assertJust, assertLeft, assertLength, assertMatch, assertMatch_, assertNotContains, assertNothing, assertPredicate, assertRight, matching, satisfying, throwsWhenForced, withDetail)
+import Test.Assert (assertAll, assertContains, assertDistinct, assertElem, assertJust, assertLeft, assertLength, assertMatch, assertMatch_, assertNotContains, assertNothing, assertPredicate, assertRight, matching, satisfying, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import WMonad.Core (Config (configBorders, configFaultBudget, configFocusStyle, configLayouts, configStepBudget, configTags), Effect, Event (Event), EventKind (OutputConnected, PointerClicked, PointerClickedOutput, PointerEntered, PointerEnteredOutput, Started, StateRestored, WindowChanged, WindowClosed, WindowOpened), defaultConfig, savedState, withStandIns)
@@ -32,6 +32,7 @@ import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, fr
 import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Log qualified as CoreLog
 import WMonad.Core.Model (emptyModel)
+import WMonad.Core.Model.Tag (TagId (TagId, tagName, tagOutput))
 import WMonad.Core.Pointer (focusStyle, focusStyleName)
 import WMonad.Core.Random (Seed (Seed))
 import WMonad.Core.Time (Time (Time))
@@ -112,6 +113,7 @@ tests =
             , testCase "two tags' layouts that share a name count their throws apart" slotsCountApart
             , testCase "a throw that blames no config code, or a step past its budget, never counts" untaggedNeverCounted
             , testCase "a fault budget's diagnostic is a warning naming the subject, where it runs, its stand-in and what ends the quarantine" faultBudgetSpentShape
+            , testCase "two slots' diagnostics, and a slot's two kinds of quarantine, list apart in the ring" slotsListApart
             , testCase "the budgets refuse zero, and default to 50 ms and 10 failures in 60 s" budgetValues
             ]
         , testCase "a log record that throws gives a warning diagnostic at the record's place" logRecordThrewShape
@@ -417,9 +419,13 @@ squareBlame slot = do
     by <- fmap blamedBy (assertJust "the blame of the square's throw" (either (blame :: SomeException -> Maybe Blamed) (const Nothing) thrown))
     pure by{blameSlot = Just slot}
 
--- | The square as a diagnostic names it, with this code.
-squareDiagnostic :: D.Code -> (D.Code, Maybe Text.Text)
-squareDiagnostic code = (code, Just "the layout \"square\"")
+-- | The square in its slot on tag @1@ of the output of this name, as a diagnostic's subject names it.
+squareSubject :: Text.Text -> Text.Text
+squareSubject output = "the layout \"square\" (number 1 in the config's layouts) on tag \"1\" of output \"" <> output <> "\""
+
+-- | The square in its slot on tag @1@ of the output of this name, as a diagnostic names it, with this code.
+squareDiagnostic :: Text.Text -> D.Code -> (D.Code, Maybe Text.Text)
+squareDiagnostic output code = (code, Just (squareSubject output))
 
 -- | The kinds of 'placedOne' and the opening of window 2.
 placedTwo :: [EventKind]
@@ -606,6 +612,8 @@ stoodInShape = do
     -- A layout's slot names its place in the config's list and its tag.
     let gridSlot = LayoutSlot (firstTagOf "DP-1") 1
         grid = Blame{blameSubject = LayoutSubject (valid (mkLayoutName "grid")), blameLocation = Nothing, blameSlot = Just gridSlot}
+    D.diagnosticSubject (stoodInThrew "a window's opening" grid gridSlot tallSubject "boom") @?= Just "the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\""
+    D.diagnosticSubject (stoodInOverBudget "a window's opening" grid gridSlot tallSubject (budgetOf 50)) @?= Just "the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\""
     says (D.diagnosticWhat (stoodInThrew "a window's opening" grid gridSlot tallSubject "boom")) ["threw in the config code of the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\", so the WM ran the step again with the layout \"tall\" in its place: boom"]
     let over = stoodInOverBudget "a window's opening" smartAtWmonadHs (ChoiceSlot BordersChoice) smartSubject (budgetOf 50)
     (D.diagnosticCode over, D.diagnosticSeverity over, D.diagnosticSubject over, D.diagnosticLocation over) @?= (CodeStepOverBudget, D.SeverityError, Just "the borders choice \"smart\"", Just (L.LogLocation "wmonad.hs" 12))
@@ -1108,16 +1116,24 @@ crowdSubject = Just "the borders choice \"smart\""
 crowdDiagnostic :: D.Code -> (D.Code, Maybe Text.Text)
 crowdDiagnostic code = (code, crowdSubject)
 
+-- | The warning of the crowded borders' quarantine for throws.
+crowdThrowsSpent :: (D.Code, Maybe Text.Text)
+crowdThrowsSpent = (CodeFaultBudgetSpent, Just "the throws of the borders choice \"smart\"")
+
+-- | The warning of the crowded borders' quarantine for runs past the budget.
+crowdOverrunsSpent :: (D.Code, Maybe Text.Text)
+crowdOverrunsSpent = (CodeFaultBudgetSpent, Just "the runs past the time budget of the borders choice \"smart\"")
+
 faultBudgetTrips :: Assertion
 faultBudgetTrips = do
     -- Nine throws leave the budget unspent: the tenth opening runs the borders and throws.
     (_, nine) <- served crowdThrows [cycleOf 1 5 (connected : map opened [1 .. 10]), cycleOf 2 30005 [opened 11]]
-    answerDiagnostics nine @?= [replicate 9 (crowdDiagnostic CodeStepThrew), [crowdDiagnostic CodeStepThrew, crowdDiagnostic CodeFaultBudgetSpent]]
+    answerDiagnostics nine @?= [replicate 9 (crowdDiagnostic CodeStepThrew), [crowdDiagnostic CodeStepThrew, crowdThrowsSpent]]
     -- The tenth spends it: from then on the default borders run in the
     -- crowded ones' place, with no diagnostic, past the window of the
     -- first throw too.
     (_, sent) <- served crowdThrows (tenFailures <> [cycleOf 3 30005 [opened 12], cycleOf 4 60005 [opened 13], cycleOf 5 600005 [opened 14]])
-    answerDiagnostics sent @?= [replicate 5 (crowdDiagnostic CodeStepThrew), replicate 5 (crowdDiagnostic CodeStepThrew) <> [crowdDiagnostic CodeFaultBudgetSpent], [], [], []]
+    answerDiagnostics sent @?= [replicate 5 (crowdDiagnostic CodeStepThrew), replicate 5 (crowdDiagnostic CodeStepThrew) <> [crowdThrowsSpent], [], [], []]
     spent <- assertMatch "the second answer's diagnostics" (matching "six" (\case [_, _, _, _, _, d] -> Just d; _ -> Nothing)) [d | Finish finish <- take 1 (drop 2 sent), d <- diagnosticsIn finish]
     by <- crowdBlame crowdThrows
     spent @?= faultBudgetSpent by (ChoiceSlot BordersChoice) smartSubject Threw defaultFaultBudget
@@ -1175,7 +1191,7 @@ quarantineStandsIn = do
                 <> [PointerEnteredOutput (outputNamed "DP-2")]
                 <> openings [13]
     (_, sent) <- served squareConfig [warnings 1, cycleOf 1 5 (connected : connectedRight : map opened [1 .. 11]), cycleOf 2 10 [opened 12, enteredRight, opened 13]]
-    answerDiagnostics sent @?= [replicate 10 (squareDiagnostic CodeStepThrew) <> [squareDiagnostic CodeFaultBudgetSpent], []]
+    answerDiagnostics sent @?= [replicate 10 (squareDiagnostic "DP-1" CodeStepThrew) <> [(CodeFaultBudgetSpent, Just ("the throws of " <> squareSubject "DP-1"))], []]
     [r | Batch b <- sent, r <- L.logBatchRecords b, L.logRecordEvent r == Just 2] @?= []
     finish <- assertMatch "the answers sent" (matching "an answer last" (\case [] -> Nothing; answers -> Just (last answers))) [f | Finish f <- sent]
     S.manageFinishCommands finish @?= coreCommands (withStandIns [squareSlot] squareConfig) kinds
@@ -1191,7 +1207,7 @@ slotsCountApart = do
     let openAndClose :: [Word64] -> [S.Event]
         openAndClose = concatMap (\n -> [opened n, closed n])
     (_, sent) <- served squareConfig [cycleOf 1 5 ([connected, connectedRight, opened 1] <> openAndClose [2 .. 7] <> [enteredRight, opened 8] <> openAndClose [9 .. 14])]
-    answerDiagnostics sent @?= [replicate 12 (squareDiagnostic CodeStepThrew)]
+    answerDiagnostics sent @?= [replicate 6 (squareDiagnostic "DP-1" CodeStepThrew) <> replicate 6 (squareDiagnostic "DP-2" CodeStepThrew)]
 
 {- | A throw that blames no config code, and a step past its budget, drop
 their step alone: however many come, none counts toward a fault budget.
@@ -1211,7 +1227,7 @@ faultBudgetSpentShape = do
     let spent = faultBudgetSpent smartAtWmonadHs (ChoiceSlot BordersChoice) smartSubject
         d = spent Threw defaultFaultBudget
     (D.diagnosticCode d, D.diagnosticSeverity d, D.diagnosticSubject d, D.diagnosticLocation d, D.diagnosticOutput d)
-        @?= (CodeFaultBudgetSpent, D.SeverityWarning, Just "the borders choice \"smart\"", Just (L.LogLocation "wmonad.hs" 12), Nothing)
+        @?= (CodeFaultBudgetSpent, D.SeverityWarning, Just "the throws of the borders choice \"smart\"", Just (L.LogLocation "wmonad.hs" 12), Nothing)
     says (D.diagnosticWhat d) ["The config code of the borders choice \"smart\" threw in 10 of the WM's steps within 1m", "no longer runs it", "runs the borders choice \"smart\" in its place until the WM restarts"]
     says (D.diagnosticNext d) ["the borders choice \"smart\"", "press mod+q"]
     -- A quarantine for steps past the budget also ends with its window.
@@ -1221,9 +1237,43 @@ faultBudgetSpentShape = do
     -- A layout's slot names its place in the config's list and its tag.
     let gridSlot = LayoutSlot (firstTagOf "DP-1") 1
         grid = Blame{blameSubject = LayoutSubject (valid (mkLayoutName "grid")), blameLocation = Nothing, blameSlot = Just gridSlot}
+    map (\failure -> D.diagnosticSubject (faultBudgetSpent grid gridSlot tallSubject failure defaultFaultBudget)) [Threw, RanOver]
+        @?= [ Just "the throws of the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\""
+            , Just "the runs past the time budget of the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\""
+            ]
     says (D.diagnosticWhat (faultBudgetSpent grid gridSlot tallSubject Threw defaultFaultBudget)) ["The config code of the layout \"grid\" (number 2 in the config's layouts) on tag \"1\" of output \"DP-1\" threw", "runs the layout \"tall\" in its place"]
     budget <- assertRight "a fault budget of 3 failures in 1500 ms" (faultBudget 3 1500)
     says (D.diagnosticWhat (spent Threw budget)) ["3 of the WM's steps within 1s500ms"]
+
+{- | What the compositor's ring compares to fold a repeat into an entry
+(@crates\/wmonad-comp\/src\/diag\/mod.rs@, @same@, ADR 0044): the code,
+the location and the subject. Two diagnostics with different keys list
+as two entries.
+-}
+ringKey :: Diagnostic -> (Text.Text, Maybe (Text.Text, Word32), Maybe Text.Text)
+ringKey d = (renderCode (D.diagnosticCode d), fmap (\at -> (L.logLocationFile at, L.logLocationLine at)) (D.diagnosticLocation d), D.diagnosticSubject d)
+
+{- | One layout made at one place in the config, at its place on two
+outputs' tags: their stand-in errors and their quarantine warnings list
+apart in the ring, and so do the two kinds of quarantine of one slot.
+The same diagnostic again keeps its key, so a repeat still folds.
+-}
+slotsListApart :: Assertion
+slotsListApart = do
+    let first = LayoutSlot (firstTagOf "DP-1") 0
+        -- The same layout on another output's tag, on another tag of the
+        -- same output, and at another place in the list.
+        slots = [first, LayoutSlot (firstTagOf "DP-2") 0, LayoutSlot TagId{tagOutput = outputNamed "DP-1", tagName = tagNamed "2"} 0, LayoutSlot (firstTagOf "DP-1") 1]
+        grid slot = Blame{blameSubject = LayoutSubject (valid (mkLayoutName "grid")), blameLocation = Just (CoreLog.Location "wmonad.hs" 20), blameSlot = Just slot}
+        spent slot = faultBudgetSpent (grid slot) slot tallSubject
+        stoodIn slot = stoodInThrew "a window's opening" (grid slot) slot tallSubject "boom"
+        over slot = stoodInOverBudget "a window's opening" (grid slot) slot tallSubject (budgetOf 50)
+    assertDistinct "the ring keys of both kinds of quarantine on each slot" [ringKey (spent slot failure defaultFaultBudget) | slot <- slots, failure <- [Threw, RanOver]]
+    assertDistinct "the ring keys of the slots' stand-in errors" (map (ringKey . stoodIn) slots)
+    assertDistinct "the ring keys of the slots' stand-in errors past the budget" (map (ringKey . over) slots)
+    -- Positive control: the same slot's diagnostic again folds.
+    ringKey (spent first Threw defaultFaultBudget) @?= ringKey (spent first Threw defaultFaultBudget)
+    ringKey (stoodIn first) @?= ringKey (stoodIn first)
 
 budgetValues :: Assertion
 budgetValues = do
@@ -1387,7 +1437,7 @@ pastBudgetSpendsFaultBudget = do
     let config = crowdedBorders (const pastBudget)
     (end, sent) <- servedAs config [cycleOf 1 5 (connected : map opened [1 .. 12])]
     end @?= Closed
-    answerDiagnostics sent @?= [replicate 10 (crowdDiagnostic CodeStepOverBudget) <> [crowdDiagnostic CodeFaultBudgetSpent]]
+    answerDiagnostics sent @?= [replicate 10 (crowdDiagnostic CodeStepOverBudget) <> [crowdOverrunsSpent]]
     by <- crowdBlame crowdThrows
     spent <- assertMatch "the answer's diagnostics" (matching "one last" (\case [] -> Nothing; ds -> Just (last ds))) [d | Finish finish <- sent, d <- diagnosticsIn finish]
     spent @?= faultBudgetSpent by (ChoiceSlot BordersChoice) smartSubject RanOver defaultFaultBudget
@@ -1400,7 +1450,7 @@ overrunQuarantineEnds :: Assertion
 overrunQuarantineEnds = do
     let config = crowdedBorders (const pastBudget)
     (_, sent) <- servedAs config [cycleOf 1 5 (connected : map opened [1 .. 11]), cycleOf 2 60004 [opened 12], cycleOf 3 60005 [opened 13]]
-    answerDiagnostics sent @?= [replicate 10 (crowdDiagnostic CodeStepOverBudget) <> [crowdDiagnostic CodeFaultBudgetSpent], [], [crowdDiagnostic CodeStepOverBudget]]
+    answerDiagnostics sent @?= [replicate 10 (crowdDiagnostic CodeStepOverBudget) <> [crowdOverrunsSpent], [], [crowdDiagnostic CodeStepOverBudget]]
 
 {- | A tag whose name passes the budget when it is forced: a value of the
 config outside config code. Each output connection forces it, and each is

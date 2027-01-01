@@ -30,7 +30,8 @@ type Code :: Type
 data Code
     = {- | A step of the WM threw. The step guard raises it. When config code
       threw, its layout or choice is the subject, with the place the config
-      made it as the location. When that code has a stand-in, the stock tall
+      made it as the location. When that code has a stand-in, the subject
+      also says where the code runs: a layout\'s place and tag. When that code has a stand-in, the stock tall
       layout for a layout or the default config\'s choice of its kind, the
       throw counts toward the fault budget of the code\'s slot, and the WM
       ran the step again with the stand-in in its place. When that run
@@ -83,8 +84,9 @@ data Code
       runs the code, and runs its stand-in in its place. A quarantine for
       throws lasts until the WM restarts, and one for runs past the budget
       also ends with the window. The step guard raises it once for each
-      quarantine, with the layout or choice as its subject and the place the
-      config made it as its location.
+      quarantine, with the place the config made the code as its location.
+      Its subject names the kind of failure, the layout or choice, and where
+      it runs: a layout\'s place and tag.
       -}
       CodeFaultBudgetSpent
     | {- | A log record\'s message or field threw when the WM forced it, so the

@@ -1079,7 +1079,9 @@ Around the core sits a small IO shell. It works like this:
    layout for a layout, and the default config's choice of that kind for
    a choice. So a window whose opening failed still opens and tiles. The
    error diagnostic names the code, where the config made it, and the
-   stand-in that ran, as the next paragraphs say. When that run fails in
+   stand-in that ran, as the next paragraphs say. Its subject names the
+   code and where it runs, a layout's place and tag, so that the ring of
+   section 9 keeps each slot's diagnostics apart. When that run fails in
    another slot's code, the failure blames and counts that code, and the
    step runs again with that slot's stand-in added too. Each slot is added
    once, so a step runs at most once more for each slot it reaches. Any
@@ -1098,8 +1100,10 @@ Around the core sits a small IO shell. It works like this:
    kind. The core gives a layout's throw its slot where it runs the
    layout, so two layouts that share a name never share a budget. The
    failure that spends a budget sends one warning and quarantines the
-   slot. Each step after it runs with the stand-in in the slot's place,
-   and never runs the slot's code. A quarantine for throws ends when the
+   slot. The warning's subject names the kind of failure and the slot, so
+   the ring keeps a slot's two kinds of quarantine apart. Each step after
+   that failure runs with the stand-in in the slot's place, and never runs
+   the slot's code. A quarantine for throws ends when the
    WM restarts, since pure code throws again on the same input. It is also
    to end when the user picks that layout on that tag again: the guard's
    `layoutPicked` ends it, and the layout bindings (#51) are to call it. A
