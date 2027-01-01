@@ -31,7 +31,7 @@ use wmonad_proto::wire::Framed;
 use wmonad_test_support::binary::Binary;
 use wmonad_test_support::clock::{Budget, EXIT_RESERVE, FakeClock, WAITS_BUDGET};
 use wmonad_test_support::control::{Control, Fixture, WatchedRuntime};
-use wmonad_test_support::fs::{make_dir, mode, watch_folder};
+use wmonad_test_support::fs::{make_dir, make_fifo, mode, watch_folder};
 use wmonad_test_support::keys::{A, ENTER, Key, LEFT_CTRL, LEFT_META, LEFT_SHIFT, Q};
 use wmonad_test_support::process::{
     Running, SignalRead, TEST_TZ, blocked_in, cleared_command, polling, signal_read, status_mask,
@@ -256,6 +256,83 @@ fn waits_a_bounded_exit_wait_sees_a_child_exit_during_it() {
     assert!(status.success(), "{status}");
 }
 
+/// A `Running` child running `script` under `/bin/sh`, with no stdin
+/// and stdout and stderr piped.
+#[track_caller]
+fn running_sh(script: &str) -> Running {
+    let child = std::process::Command::new("/bin/sh")
+        .args(["-c", script])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn();
+    Running::new(assert_ok!("start the child", child))
+}
+
+#[test]
+fn waits_output_within_returns_what_a_child_that_exits_wrote() {
+    let mut running = running_sh(r"printf 'hello-out\n'; printf 'hello-err\n' >&2; exit 3");
+    let output = running.output_within(Duration::from_secs(10));
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert_eq!(output.stdout, b"hello-out\n");
+    assert_eq!(output.stderr, b"hello-err\n");
+}
+
+#[test]
+fn waits_output_within_ends_a_child_still_running_and_names_what_it_wrote() {
+    // The child writes, then opens the FIFO and `exec`s `cat`, which
+    // blocks on its stdin until the pipe closes. The test holds the
+    // pipe open, so only the deadline ends it. Opening the FIFO for
+    // reading waits until the child opens it for writing, after its
+    // writes: the deadline starts only once the writes have happened.
+    let dir = assert_ok!("a folder for the FIFO", tempfile::tempdir());
+    let fifo = dir.path().join("written");
+    make_fifo(&fifo, 0o600);
+    let child = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"printf 'still-out\n'; printf 'still-err\n' >&2; exec 3> "$1"; exec cat"#,
+            "sh",
+        ])
+        .arg(&fifo)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn();
+    let mut child = assert_ok!("start the child", child);
+    let _held_stdin = child.stdin.take();
+    // Blocks until the child opens the FIFO, after its writes.
+    let _gate = assert_ok!(
+        "reading the FIFO the child opens",
+        std::fs::File::open(&fifo)
+    );
+    let mut running = Running::new(child);
+    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        running.output_within(Duration::from_millis(200))
+    })));
+    assert_contains!(
+        "the failure's message",
+        "the child did not exit within 200ms",
+        &message
+    );
+    assert_contains!("the failure's message", "still-out", &message);
+    assert_contains!("the failure's message", "still-err", &message);
+}
+
+#[test]
+fn waits_output_within_fails_when_the_child_was_already_waited_for() {
+    let mut running = running_sh("exit 0");
+    let _output = running.output_within(Duration::from_secs(10));
+    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        running.output_within(Duration::from_secs(10))
+    })));
+    assert_contains!(
+        "the failure's message",
+        "the child was already waited for",
+        &message
+    );
+}
+
 #[test]
 fn waits_a_bounded_exit_wait_ends_while_a_child_still_runs() {
     // cat with an open stdin pipe runs until the pipe closes, which this
@@ -421,11 +498,11 @@ fn waits_ask_waiting_names_what_arrived_before_a_close() {
 #[track_caller]
 fn panic_text<T: std::fmt::Debug>(outcome: Result<T, Box<dyn std::any::Any + Send>>) -> String {
     let failed = assert_err!("the outcome that panicked", outcome);
-    assert_some!(
-        "the panic's message, as a text",
-        failed.downcast_ref::<String>()
-    )
-    .clone()
+    let message = failed
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| failed.downcast_ref::<&str>().map(|text| (*text).to_owned()));
+    assert_some!("the panic's message, as a text", message)
 }
 
 #[test]

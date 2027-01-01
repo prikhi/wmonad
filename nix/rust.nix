@@ -170,6 +170,27 @@
         }
       );
 
+      # The real `wmonad msg` client against the real compositor binary:
+      # `version`, `log-level`, a refused `log-level`, `log-level --reset`
+      # and `settled` through the front door, so a control field renamed
+      # on one side fails here. The test is ignored in the other runs,
+      # which lack the front door on `PATH`. It lives in
+      # `wmonad-compositor`, where `CARGO_BIN_EXE_wmonad-compositor` names
+      # the binary; `wmonad-demo-m0` runs only `wmonad-comp`'s `demo_m0`.
+      # The compositor runs under setpriv, from util-linux.
+      wmonad-msg-real = craneLib.cargoNextest (
+        craneCheckArgs
+        // {
+          pname = "wmonad-msg-real";
+          cargoExtraArgs = "--locked -p wmonad-compositor --test msg_real";
+          cargoNextestExtraArgs = "--run-ignored only -E 'test(=waits_wmonad_msg_prints_version_log_level_refusal_reset_and_settled_replies)'";
+          nativeCheckInputs = [
+            pkgs.util-linux
+            wmonad-trial
+          ];
+        }
+      );
+
       # The examples in the crates' doc comments, which nextest does not
       # run: one that stops compiling fails, and so does a
       # `compile_fail` one that compiles.
@@ -259,6 +280,7 @@
         inherit
           wmonad-crates
           wmonad-demo-m0
+          wmonad-msg-real
           wmonad-clippy
           wmonad-deny
           wmonad-doc-tests

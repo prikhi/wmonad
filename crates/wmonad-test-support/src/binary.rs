@@ -9,7 +9,7 @@ use std::os::unix::fs::FileTypeExt as _;
 use std::os::unix::io::AsFd;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::Duration;
 
 use crate::clock::RealDeadline;
@@ -17,10 +17,11 @@ use crate::clock::RealDeadline;
 use rustix::fs::inotify;
 
 use serde_json::Value;
+use test_assert::{assert_exactly, assert_exit, assert_ok, hint};
 
 use crate::client::Client;
 use crate::control::{Control, WatchedRuntime};
-use crate::process::{Running, readable};
+use crate::process::{Running, cleared_command, readable, stdout_text};
 
 /// How long one wait on the watch lasts before the wait checks that the
 /// compositor still runs.
@@ -275,6 +276,66 @@ impl Binary {
         self.with_failure_report(exit_wait, extra, || Client::connect_to_waiting(path, wait))
     }
 
+    /// Run `wmonad msg` with `args` against this compositor, and return
+    /// the one JSON line it prints on stdout.
+    ///
+    /// The client runs with the environment it reads: `PATH`, as the
+    /// test's, holding the front door, an absolute `XDG_RUNTIME_DIR` of
+    /// this compositor's runtime folder, and `WAYLAND_DISPLAY` naming
+    /// `socket`'s display, so it finds this compositor's control socket.
+    /// The run is ended after `wait`; the client itself gives up after
+    /// five seconds.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, when `wmonad` cannot start, exits other than 0,
+    /// prints anything but one line, or prints a line that is not JSON,
+    /// with this compositor's state and its stderr.
+    #[must_use]
+    #[track_caller]
+    pub fn msg(&mut self, socket: &Path, args: &[&str], wait: Duration) -> Value {
+        let (runtime, display) = self.msg_target(socket);
+        self.with_failure_report(Duration::ZERO, String::new, || {
+            msg_reply(&runtime, &display, args, wait)
+        })
+    }
+
+    /// Run `wmonad msg` with `args` against this compositor, and return
+    /// what it wrote: its exit status, its stdout and its stderr.
+    ///
+    /// Unlike [`Self::msg`], it judges nothing about the exit code, so
+    /// a call the compositor refuses comes back as its exit 1 and the
+    /// refusal it printed, for the caller to check.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, or when `wmonad` cannot start, with this
+    /// compositor's state and its stderr.
+    #[must_use]
+    #[track_caller]
+    pub fn msg_output(&mut self, socket: &Path, args: &[&str], wait: Duration) -> Output {
+        let (runtime, display) = self.msg_target(socket);
+        self.with_failure_report(Duration::ZERO, String::new, || {
+            run_msg(&runtime, &display, args, wait)
+        })
+    }
+
+    /// The runtime folder and the display `wmonad msg` reads for
+    /// `socket`.
+    ///
+    /// # Panics
+    ///
+    /// When `socket` has no display name.
+    #[track_caller]
+    fn msg_target(&self, socket: &Path) -> (PathBuf, String) {
+        let display = socket
+            .file_stem()
+            .and_then(OsStr::to_str)
+            .expect("the control socket's display")
+            .to_owned();
+        (self.folders.runtime.path().to_owned(), display)
+    }
+
     /// Run `work` and, when it panics, panic with its message, then this
     /// compositor's state and its stderr, plus `extra`.
     #[track_caller]
@@ -317,6 +378,48 @@ impl Binary {
     pub fn stderr(&self) -> String {
         stderr_text(&self.stderr_file)
     }
+}
+
+/// Run `wmonad msg` with `args` in `runtime`, naming `display`, and
+/// return what it wrote, judging nothing about its exit code.
+///
+/// # Panics
+///
+/// At the deadline, or when `wmonad` cannot start. As [`Binary::msg`],
+/// without the compositor's state and stderr.
+#[track_caller]
+fn run_msg(runtime: &Path, display: &str, args: &[&str], wait: Duration) -> Output {
+    let mut command = cleared_command("wmonad");
+    command
+        .args(args)
+        .env("XDG_RUNTIME_DIR", runtime)
+        .env("WAYLAND_DISPLAY", display);
+    if let Some(path) = std::env::var_os("PATH") {
+        command.env("PATH", path);
+    }
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run wmonad msg");
+    Running::new(child).output_within(wait)
+}
+
+/// Run `wmonad msg` with `args` in `runtime`, naming `display`, and
+/// return the one JSON line it prints on stdout.
+///
+/// # Panics
+///
+/// As [`Binary::msg`], without the compositor's state and stderr.
+#[track_caller]
+fn msg_reply(runtime: &Path, display: &str, args: &[&str], wait: Duration) -> Value {
+    let output = run_msg(runtime, display, args, wait);
+    let hint = hint!("the output of `wmonad msg`").with(args.join(" "));
+    assert_exit(&hint, 0, &output);
+    let stdout = stdout_text(&output);
+    let [line] = assert_exactly(&hint, stdout.lines());
+    assert_ok(&hint, serde_json::from_str::<Value>(line))
 }
 
 /// The wait behind [`Binary::socket`] and [`Binary::wait_on_watch`]:
