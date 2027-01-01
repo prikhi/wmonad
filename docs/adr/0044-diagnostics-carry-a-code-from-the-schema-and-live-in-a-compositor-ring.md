@@ -158,4 +158,5 @@ drops one step and keeps going, as section 5.1 says.
 - 2027-01-01: a failing layout or choice gives way to its stand-in for the
   step. A spent fault budget quarantines its slot, and the budget counts by
   slot and kind of failure, not by subject (#50, the owner's ruling in
-  <https://github.com/prikhi/wmonad/issues/50#issuecomment-8276885573>).
+  <https://github.com/prikhi/wmonad/issues/50#issuecomment-8276885573>,
+  built in #786).

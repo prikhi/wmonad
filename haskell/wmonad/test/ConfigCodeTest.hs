@@ -26,10 +26,9 @@ import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, fr
 import WMonad.Core.Layout.Commands (stepLayout)
 import WMonad.Core.Log (Location (locationFile, locationLine))
 import WMonad.Core.Model (Arrival (arrivalPlace), Connection (connectionStart), Direction (Forward), NewOutput (newOutputTags), atEnd, byLastViewed, byLeftEdge, departureName, emptyModel, focusRecent, landAllViewed, landingName, outputOrderName, outputStart, outputStartName, placeName, refocusName, refocusNearest, stepWrapping, viewOrderName)
-import WMonad.Core.Model.Tag (TagId (TagId, tagName, tagOutput))
 import WMonad.Core.Pointer (focusOnClick, focusStyleName, followOutputFocus, warpName)
 import WMonad.Core.Time (Time (Time))
-import WMonad.Test (acting, blamedOf, madeAt, outputNamed, plainProps, runUnlogged, tagNamed, tiling, valid, window)
+import WMonad.Test (acting, blamedOf, firstTagOf, madeAt, outputNamed, plainProps, runUnlogged, tiling, valid, window)
 
 tests :: TestTree
 tests =
@@ -159,7 +158,7 @@ layoutSlots :: Assertion
 layoutSlots = do
     let thirds = layout (valid (mkLayoutName "thirds")) Tiles (\_ rect n -> thirdThrows rect n)
         config = defaultConfig{configLayouts = tall :| [thirds]}
-        tag = TagId{tagOutput = outputNamed "DP-1", tagName = tagNamed "1"}
+        tag = firstTagOf "DP-1"
         events = Event (Time 5) (OutputConnected (outputNamed "DP-1") (Rect 0 0 100 100)) : [Event (Time 5) (WindowOpened (window n) (plainProps "w")) | n <- [1 .. 3]]
         (model, _) = runUnlogged config emptyModel events
         second = acting config model (stepLayout stepWrapping Forward)

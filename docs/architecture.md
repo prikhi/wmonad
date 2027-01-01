@@ -1176,8 +1176,9 @@ behavior, which a spike showed and no test repeats.
 The log guard forces each text of a log record under the step budget
 too, when the record's turn to be sent comes. A text that throws becomes
 `<log message threw>`, as logging.md says. A record whose text runs past
-the budget is dropped whole and counted, as a step is, with a warning
-record and a warning diagnostic, `WMONAD-0014`, in the next answer. Each
+the budget is dropped whole and counted, as a step with no stand-in is.
+A warning record and a warning diagnostic, `WMONAD-0014`, come in the
+next answer. Each
 text gets a budget of its own.
 
 A subject is a layout or a named choice, by its name, and a choice also
