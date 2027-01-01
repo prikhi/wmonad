@@ -440,8 +440,9 @@ wmonad/
     check-engine-test-support/
                             the checks' shared test support (dev only)
   checks/                   the checks' data: ast-grep and hlint rules, the
-                            unsafe-crates allow list, the test budgets,
-                            and the scripts copies and test-checks
+                            unsafe-crates and c-bindings allow lists, the
+                            banned-call locations, the test budgets, and
+                            the scripts copies and test-checks
   cabal.project .hlint.yaml
   haskell/
     wmonad/                 Hackage package: library WMonad.*, private

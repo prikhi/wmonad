@@ -54,9 +54,10 @@ import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Runtime.StepTimer (Budgeted (Ended, PastBudget), budgetMicros, runStepsAs, runStepsTaking, withinBudget)
-import WMonad.Test (firstTagOf, madeAt, outputNamed, plainProps, runUnlogged, tagNamed, tiling, valid, window)
+import WMonad.Test (blamedOf, firstTagOf, madeAt, outputNamed, plainProps, runUnlogged, tagNamed, tiling, valid, window)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeCompositor (WmFrame (WmBatch, WmFinish), wmFrame)
+import WMonad.Test.Model (withBordersPick)
 import WMonad.Test.Session (changed, closed, connected, opened, screen, sessionStart)
 
 tests :: TestTree
@@ -440,16 +441,16 @@ openings numbers = [WindowOpened (window n) (plainProps ("w" <> Text.pack (show 
 pick runs @crowded@ once a second window shares the screen.
 -}
 crowdedBorders :: (Framing -> Bool) -> Config
-crowdedBorders crowded = defaultConfig{configBorders = borders (bordersName (configBorders defaultConfig)) (\framing -> framingAlone framing || crowded framing)}
+crowdedBorders crowded = withBordersPick (\framing -> framingAlone framing || crowded framing)
 
 {- | What a throw of the config's borders blames once a second window
-shares the screen: the borders choice, made in 'crowdedBorders'. The
-borders must throw there.
+shares the screen: the borders choice, made in 'withBordersPick' for
+'crowdedBorders'. The borders must throw there.
 -}
 crowdBlame :: (HasCallStack) => Config -> IO Blame
 crowdBlame config = do
-    thrown <- try (evaluate (bordersPick (configBorders config) Framing{framingAlone = False, framingOutputs = 1, framingFullscreen = False}))
-    fmap blamedBy (assertJust "the blame of the crowded borders' throw" (either (blame :: SomeException -> Maybe Blamed) (const Nothing) thrown))
+    thrown <- blamedOf (bordersPick (configBorders config) Framing{framingAlone = False, framingOutputs = 1, framingFullscreen = False}) (`seq` ())
+    blamedBy <$> assertJust "the blame of the crowded borders' throw" thrown
 
 coreRecords :: Assertion
 coreRecords = do
@@ -1024,13 +1025,13 @@ framesUntil queue n = go []
             _ -> go (frame : taken)
 
 -- | A step budget of this many milliseconds, one or more.
-budgetOf :: Word32 -> StepBudget
-budgetOf = either (error . show) id . stepBudget
+budgetOf :: (HasCallStack) => Word32 -> StepBudget
+budgetOf = valid . stepBudget
 
 {- | The second window's opening passes its budget in the borders' config
 code. The step is dropped as past its budget, not as a throw, and names
-the borders choice and the place 'crowdedBorders' made it. The cycle is
-answered.
+the borders choice and the place 'withBordersPick' made it. The cycle
+is answered.
 -}
 choicePastBudget :: Assertion
 choicePastBudget = do
@@ -1038,7 +1039,7 @@ choicePastBudget = do
     (end, sent) <- servedAs config [cycleOf 1 5 [connected, opened 1, opened 2]]
     end @?= Closed
     commands <- assertMatch "the frames sent when a step passes its budget" (matching "one answer" (\case [Finish (S.ManageFinish 1 commands _)] -> Just commands; _ -> Nothing)) sent
-    -- The budget is passed in the borders that 'crowdedBorders' makes, as
+    -- The budget is passed in the borders that 'withBordersPick' makes, as
     -- the throw is, so the step ran again with the default borders.
     by <- crowdBlame crowdThrows
     commands @?= coreCommands (bordersStoodIn config) placedTwo <> [S.CommandDiagnostic (stoodInOverBudget "a window's opening" by (ChoiceSlot BordersChoice) smartSubject (budgetOf 1000))]

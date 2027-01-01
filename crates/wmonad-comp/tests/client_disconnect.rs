@@ -8,7 +8,7 @@ use wayland_protocols::wp::viewporter::client::wp_viewporter;
 use wmonad_comp::headless::Headless;
 use wmonad_comp::log::{Level, Value};
 use wmonad_test_support::client::Client;
-use wmonad_test_support::log::{capture, field};
+use wmonad_test_support::log::{at_level, at_level_with, capture, field, with_message};
 
 #[test]
 fn a_client_that_breaks_the_protocol_is_logged_at_warn_with_what_it_broke() {
@@ -38,14 +38,11 @@ fn a_client_that_breaks_the_protocol_is_logged_at_warn_with_what_it_broke() {
             .expect("the dispatch after the client left");
     });
     let error = assert_some!("the protocol error the client was sent", received);
-    let warnings: Vec<_> = records
-        .iter()
-        .map(|record| record.draft())
-        .filter(|draft| {
-            draft.level == Level::Warn
-                && draft.message == "a client broke the protocol and was disconnected"
-        })
-        .collect();
+    let warnings = at_level_with(
+        &records,
+        Level::Warn,
+        "a client broke the protocol and was disconnected",
+    );
     let warning = assert_one!("the warnings of the broken protocol", &warnings);
     assert_eq!(
         assert_some!("the warning's interface", field(warning, "interface")),
@@ -84,16 +81,12 @@ fn a_client_that_closes_its_connection_is_logged_at_debug_only() {
             .expect("the dispatch after the client left");
     });
     // Positive control for the warning above: a clean close warns of nothing.
-    let warnings: Vec<_> = records
-        .iter()
-        .filter(|record| record.draft().level == Level::Warn)
-        .collect();
-    assert_len!("the warnings of a clean close", 0, &warnings);
-    let closed: Vec<_> = records
-        .iter()
-        .map(|record| record.draft())
-        .filter(|draft| draft.message == "a client disconnected")
-        .collect();
+    assert_len!(
+        "the warnings of a clean close",
+        0,
+        &at_level(&records, Level::Warn)
+    );
+    let closed = with_message(&records, "a client disconnected");
     let closed = assert_one!("the records of the closed connection", &closed);
     let _client = assert_some!("the closed record's client", field(closed, "client"));
 }

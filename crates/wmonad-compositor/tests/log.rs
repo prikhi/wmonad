@@ -11,11 +11,11 @@
 use std::path::Path;
 use std::process::{ExitStatus, Output};
 use std::sync::Arc;
-use std::time::Duration;
 
 use test_assert::{assert_contains, assert_not_contains, assert_that};
 use wmonad_comp::log::{Level, LogRecord};
 use wmonad_test_support::binary::Binary;
+use wmonad_test_support::clock::Budget;
 use wmonad_test_support::log::{bare, json_text, plain_text, wall0, write_session_log};
 use wmonad_test_support::process::{cleared_command, stderr_text, stdout_text};
 
@@ -151,10 +151,8 @@ fn waits_help_shows_the_usage() {
 
 #[test]
 fn waits_log_shows_the_running_sessions_ring() {
-    let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        command.args(["--headless", "1"]);
-    });
-    let socket = compositor.socket(Duration::from_secs(10));
+    let budget = Budget::start();
+    let (_compositor, socket) = Binary::headless(env!("CARGO_BIN_EXE_wmonad-compositor"), &budget);
     let display = socket.file_stem().expect("the socket's display");
     let runtime = socket
         .parent()

@@ -10,12 +10,14 @@ use std::time::Duration;
 use serde_json::json;
 use test_assert::assert_that;
 use wmonad_test_support::binary::Binary;
+use wmonad_test_support::clock::Budget;
 use wmonad_test_support::control::Control;
 
-/// How long the compositor may take to listen, and then to answer. Far
-/// above a normal start, and both waits and the exit wait together below
-/// the harness's 30 s for a `waits_` test, so a stall reports itself.
-const LISTEN_DEADLINE: Duration = Duration::from_secs(10);
+/// How long the compositor may take to answer once it listens, far above
+/// a normal answer. It and the start's wait come from one [`Budget`], so
+/// with the exit wait they end below the harness's 30 s for a `waits_`
+/// test, and a stall reports itself.
+const REPLY_WAIT: Duration = Duration::from_secs(10);
 
 /// How long a compositor whose wait failed may take to exit and say why,
 /// before the test reads its stderr anyway.
@@ -23,17 +25,14 @@ const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 #[test]
 fn waits_control_quit_ends_the_session_and_removes_the_socket() {
-    let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        command.args(["--headless", "1"]);
-    });
-
-    let path = compositor.socket(LISTEN_DEADLINE);
+    let budget = Budget::start();
+    let (mut compositor, path) = Binary::headless(env!("CARGO_BIN_EXE_wmonad-compositor"), &budget);
     let mut control = Control::connect(&path);
     let reply = compositor.ask_waiting(
         &mut control,
         r#"{"request":"quit"}"#,
-        LISTEN_DEADLINE,
-        EXIT_WAIT,
+        budget.up_to(REPLY_WAIT),
+        Budget::exit(EXIT_WAIT),
         String::new,
     );
     assert_eq!(reply, json!({"reply": "quit"}));

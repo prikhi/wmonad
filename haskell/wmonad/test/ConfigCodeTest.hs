@@ -29,7 +29,7 @@ import WMonad.Core.Model (Arrival (arrivalPlace), Connection (connectionStart), 
 import WMonad.Core.Model.Tag (TagId (TagId, tagName, tagOutput))
 import WMonad.Core.Pointer (focusOnClick, focusStyleName, followOutputFocus, warpName)
 import WMonad.Core.Time (Time (Time))
-import WMonad.Test (acting, madeAt, outputNamed, plainProps, runUnlogged, tagNamed, tiling, valid, window)
+import WMonad.Test (acting, blamedOf, madeAt, outputNamed, plainProps, runUnlogged, tagNamed, tiling, valid, window)
 
 tests :: TestTree
 tests =
@@ -47,12 +47,6 @@ tests =
         , testCase "the config holds no raw function, and a record that holds one does not compile" rawFunctions
         , testCase "a config cannot rename a borders choice by record update" bordersNameIsNoField
         ]
-
--- | What forcing the value whole throws, as config code's blame.
-blamedOf :: a -> (a -> ()) -> IO (Maybe Blamed)
-blamedOf value force = do
-    result <- try (evaluate (force value))
-    pure (either (blame :: SomeException -> Maybe Blamed) (const Nothing) result)
 
 -- | Every rectangle of a list forced.
 forceRects :: [(Int, Rect)] -> ()

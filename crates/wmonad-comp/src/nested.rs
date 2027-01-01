@@ -460,7 +460,7 @@ mod tests {
     use crate::clock::Clock;
     use crate::clock::fake::FakeClock;
     use crate::error::{BackendError, NestedError, NestedModError};
-    use crate::log::capture::capturing;
+    use crate::log::capture::{at_level_with, capturing, field, with_message};
     use crate::log::{Draft, FailureWake, Hub, Level, Value};
     use crate::outputs::frame_period;
     use crate::serve;
@@ -487,29 +487,14 @@ mod tests {
         capturing("info", FakeClock::default(), body);
     }
 
-    fn field<'a>(draft: &'a Draft, name: &str) -> Option<&'a Value> {
-        draft
-            .fields
-            .iter()
-            .find_map(|(known, value)| (known == name).then_some(value))
-    }
-
     /// The drafts of the runs `hub` has logged as ended.
     fn ended_runs(hub: &Hub) -> Vec<Draft> {
-        hub.ring()
-            .iter()
-            .map(|record| record.draft().clone())
-            .filter(|draft| draft.message == "a run of nested draw failures ended")
-            .collect()
+        with_message(hub, "a run of nested draw failures ended")
     }
 
     /// The drafts of `hub` logged at warn with `message`.
     fn warned(hub: &Hub, message: &str) -> Vec<Draft> {
-        hub.ring()
-            .iter()
-            .map(|record| record.draft().clone())
-            .filter(|draft| draft.level == Level::Warn && draft.message == message)
-            .collect()
+        at_level_with(hub, Level::Warn, message)
     }
 
     /// Drawing on a session's event loop, with its failures on `clock`.

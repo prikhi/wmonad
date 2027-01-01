@@ -28,7 +28,7 @@ use wmonad_test_support::client::{Client, start_program};
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture};
 use wmonad_test_support::keys::{LEFT_META, Q, chord};
-use wmonad_test_support::log::{capturing, field, fields_of};
+use wmonad_test_support::log::{capturing, field, fields_of, with_message};
 use wmonad_test_support::process::cleared_command;
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::turns::until_filled;
@@ -67,10 +67,7 @@ fn started(pids: &Path) -> Vec<String> {
 
 /// How many WMs said hello and joined, by the compositor's log.
 fn hellos(hub: &Hub) -> usize {
-    hub.ring()
-        .iter()
-        .filter(|record| record.draft().message == "the WM joined its session")
-        .count()
+    with_message(&hub.ring(), "the WM joined its session").len()
 }
 
 /// Press mod+q, the restart chord.

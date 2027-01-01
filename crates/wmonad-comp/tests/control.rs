@@ -23,6 +23,7 @@ use test_assert::{
 };
 use tracing::level_filters::LevelFilter;
 use wmonad_comp::ControlError;
+use wmonad_comp::chords::{BusyPolicy, ReservedAction};
 use wmonad_comp::headless::Headless;
 
 use wmonad_comp::log::{
@@ -34,7 +35,7 @@ use wmonad_proto::generated::version::{MAJOR, MINOR};
 use wmonad_test_support::clock::{FakeClock, RealDeadline};
 use wmonad_test_support::control::{Control, Fixture, ROUNDS, WatchedRuntime, follower_lines};
 use wmonad_test_support::fs::{make_dir, mode};
-use wmonad_test_support::keys::{LEFT_META, Q};
+use wmonad_test_support::keys::{LEFT_META, Q, chord};
 use wmonad_test_support::socket::{connect_at, short_temp_dir};
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::log::{filter_set, record};
@@ -427,13 +428,11 @@ fn control_refuses_a_too_long_line_and_closes() {
 fn control_keeps_answering_after_mod_q() {
     let mut fixture = Fixture::new();
     let mut control = fixture.connect();
-    fixture.headless.key(LEFT_META.xkb(), true);
-    assert_some!(
-        "the reserved action of mod+q",
-        fixture.headless.key(Q.xkb(), true)
+    assert_eq!(
+        chord(&mut fixture.headless, &[LEFT_META], Q),
+        Some(ReservedAction::RestartWm(BusyPolicy::Queue)),
+        "the action of mod+q"
     );
-    fixture.headless.key(Q.xkb(), false);
-    fixture.headless.key(LEFT_META.xkb(), false);
     let reply = control.ask(&mut fixture.headless, r#"{"request":"version"}"#);
     assert_eq!(reply["reply"], "version");
 }

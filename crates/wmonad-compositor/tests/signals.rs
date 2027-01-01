@@ -29,13 +29,13 @@ use wmonad_test_support::process::status_mask;
 use wmonad_test_support::socket::{listen_at, short_temp_dir};
 use wmonad_test_support::xvfb::{Xvfb, is_clipboard_error};
 
-/// How long each wait of a test may take: a headless start, a reply, the
-/// WM's masks, a handler or an exit. Each takes well under a second. A
-/// test waits at most four times, 24 s in all. That is below the 30 s
-/// after which nextest ends a `waits_` test (`.config/nextest.toml`: a
-/// slow period of 10 s, ended after 3), so a stall reports its own
-/// reason. The nested session's test on Xvfb, whose start can take
-/// seconds ([`START_DEADLINE`]), cuts each of its waits to what is left
+/// How long each wait of a test may take: a reply, the WM's masks, a
+/// handler or an exit. Each takes well under a second. A test waits at
+/// most four times, 24 s in all. That is below the 30 s after which
+/// nextest ends a `waits_` test (`.config/nextest.toml`: a slow period of
+/// 10 s, ended after 3), so a stall reports its own reason. A test whose
+/// start can take seconds ([`START_DEADLINE`]), such as a headless start
+/// or the nested session's on Xvfb, cuts each of its waits to what is left
 /// of its [`Budget`] instead, so its waits end below the 30 s too.
 const WAIT: Duration = Duration::from_secs(6);
 /// The bits of `SigBlk` and `SigIgn` for SIGHUP, SIGINT and SIGTERM:
@@ -70,9 +70,10 @@ fn waits_sighup_ends_the_session_and_removes_the_socket() {
 /// test runner does.
 #[test]
 fn waits_a_wm_starts_with_no_session_signal_blocked_or_ignored() {
+    let budget = Budget::start();
     let mut run = MaskingWm::start(None);
-    run.compositor.socket(WAIT);
-    let (blocked, ignored) = run.masks();
+    run.compositor.socket(budget.up_to(START_DEADLINE));
+    let (blocked, ignored) = run.masks(budget.up_to(WAIT));
     assert_that(
         &hint!("the WM's SigBlk"),
         &hint!("no SIGHUP, SIGINT or SIGTERM bit"),
@@ -139,10 +140,10 @@ impl MaskingWm {
 
     /// The WM's `SigBlk` and `SigIgn` masks, once it has written both.
     #[track_caller]
-    fn masks(&mut self) -> (u64, u64) {
+    fn masks(&mut self, wait: Duration) -> (u64, u64) {
         let file = &self.file;
         self.compositor
-            .wait_on_watch(WAIT, &self.watch, || masks_from(file))
+            .wait_on_watch(wait, &self.watch, || masks_from(file))
     }
 }
 
@@ -323,9 +324,10 @@ fn kill_a_hung_compositor(compositor: &mut Binary) {
 /// which the parent did not ignore, still ends the session cleanly.
 #[test]
 fn waits_a_sighup_the_parent_ignored_stays_ignored() {
+    let budget = Budget::start();
     let mut run = MaskingWm::start(Some("trap '' HUP"));
-    let path = run.compositor.socket(WAIT);
-    let (_, ignored) = run.masks();
+    let path = run.compositor.socket(budget.up_to(START_DEADLINE));
+    let (_, ignored) = run.masks(budget.up_to(WAIT));
     assert_that(
         &hint!("the WM's SigIgn under a parent that ignored SIGHUP"),
         &hint!("the SIGHUP bit, and no SIGINT or SIGTERM bit"),
@@ -340,8 +342,8 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
     let state = run.compositor.ask_waiting(
         &mut control,
         r#"{"request":"dump-state"}"#,
-        WAIT,
-        WAIT,
+        budget.up_to(WAIT),
+        Budget::exit(WAIT),
         String::new,
     );
     assert_eq!(
@@ -360,7 +362,7 @@ fn waits_a_sighup_the_parent_ignored_stays_ignored() {
         "SIGTERM after an ignored SIGHUP",
         &mut run.compositor,
         &path,
-        WAIT,
+        budget.up_to(WAIT),
     );
 }
 
@@ -460,15 +462,12 @@ fn summary(draft: &Draft) -> (Level, &str, Option<&Value>) {
 /// exits cleanly with its socket removed.
 #[track_caller]
 fn signal_ends_the_session(name: &str, signal: Signal) {
-    let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
-        command.args(["--headless", "1"]);
-    });
-
-    let path = compositor.socket(WAIT);
+    let budget = Budget::start();
+    let (mut compositor, path) = Binary::headless(env!("CARGO_BIN_EXE_wmonad-compositor"), &budget);
     compositor
         .signal(signal)
         .unwrap_or_else(|err| panic!("sending {name} to the compositor: {err}"));
-    check_ended(name, &mut compositor, &path, WAIT);
+    check_ended(name, &mut compositor, &path, budget.up_to(WAIT));
 }
 
 /// Check that `compositor`, ended by `name`, exits cleanly within

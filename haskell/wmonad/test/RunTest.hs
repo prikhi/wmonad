@@ -19,10 +19,10 @@ import Test.Assert (assertElem, assertJust_, assertLength, assertNothing, assert
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad qualified
-import WMonad.Core (Config (configBorders, configStepBudget), Event (Event), EventKind (OutputConnected, WindowOpened), commands, defaultConfig)
+import WMonad.Core (Config (configStepBudget), Event (Event), EventKind (OutputConnected, WindowOpened), commands, defaultConfig)
 import WMonad.Core.Budget (StepBudget, stepBudget)
 import WMonad.Core.ConfigCode (Blamed (blamedCause))
-import WMonad.Core.Layout (Rect (Rect), borders, bordersName)
+import WMonad.Core.Layout (Rect (Rect))
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Time (Time (Time))
 import WMonad.Protocol.Generated.Session qualified as S
@@ -31,8 +31,9 @@ import WMonad.Runtime.Diagnostic (Code (CodeStepOverBudget), Diagnostic (diagnos
 import WMonad.Runtime.Frame (encodeFrame)
 import WMonad.Runtime.Run (runWm)
 import WMonad.Runtime.Socket (newChunks, newReplies, offerChunk, receive, runQueuedSocket)
-import WMonad.Test (outputNamed, plainProps, runUnlogged, window)
+import WMonad.Test (outputNamed, plainProps, runUnlogged, valid, window)
 import WMonad.Test.FakeCompositor (joinFake, manageCycle)
+import WMonad.Test.Model (withBordersPick)
 import WMonad.Test.Session (connected)
 import WMonad.Test.StandIn (withStandIn)
 
@@ -77,11 +78,11 @@ stuck = looping{configStepBudget = anHour}
 
 -- | A config whose layout never finishes once a window shows, under the default step budget.
 looping :: Config
-looping = defaultConfig{configBorders = borders (bordersName (configBorders defaultConfig)) (\_ -> sum [0 :: Integer ..] > 0)}
+looping = withBordersPick (\_ -> sum [0 :: Integer ..] > 0)
 
 -- | A step budget of an hour.
 anHour :: StepBudget
-anHour = either (error . show) id (stepBudget 3_600_000)
+anHour = valid (stepBudget 3_600_000)
 
 -- | The events of one cycle that connects an output and opens a window.
 placing :: [S.Event]
@@ -149,7 +150,7 @@ would not be stuck, and 'exitsWhileStuck' would prove nothing.
 -}
 reachesBorders :: Assertion
 reachesBorders = do
-    let asks = defaultConfig{configBorders = borders (bordersName (configBorders defaultConfig)) (\_ -> throw (userError "asked"))}
+    let asks = withBordersPick (\_ -> throw (userError "asked"))
         output = outputNamed "DP-1"
         events = [Event (Time 5) (OutputConnected output (Rect 0 0 1000 800)), Event (Time 5) (WindowOpened (window 1) (plainProps "one"))]
         (model, _) = runUnlogged asks emptyModel events
