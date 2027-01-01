@@ -93,17 +93,13 @@ fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
         .collect();
     let warning = assert_one!("one dmabuf fallback warning", warnings);
     let reason = assert_some!("the warning's reason", field(warning, "reason"));
-    assert_that(
-        &hint!("the warning's reason"),
-        &hint!("an EGL step gave no device or no render node path"),
+    // On Xvfb with Mesa's llvmpipe, EGL names a device for the display
+    // but its device extensions lack EGL_EXT_device_drm_render_node,
+    // so the render node path step is the one that gives none.
+    assert_eq!(
         reason,
-        |reason| {
-            matches!(
-                reason,
-                Value::Text(text)
-                    if ["no EGL device for the display", "the EGL device gave no render node path"]
-                        .contains(&text.as_str())
-            )
-        },
+        &Value::Text("the EGL device gave no render node path".to_owned()),
+        "the software renderer names no render node path"
     );
+    assert_some!("the warning's detail", field(warning, "detail"));
 }
