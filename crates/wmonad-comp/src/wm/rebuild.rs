@@ -9,8 +9,9 @@
 //! restarts the stock WM it names, with a notice that says how to start a
 //! config. One of `failed` keeps the old WM, and raises a diagnostic of
 //! the failure's kind with an excerpt of the build log. It logs why with
-//! the same excerpt and the kept log's path, which holds the whole output. The reader thread reads the build log, so the
-//! event loop never waits on the file. A line that is no JSON is logged as
+//! the same excerpt and the kept log's path, since that log holds the
+//! whole output. The reader thread reads the build log, so the event loop
+//! never waits on the file. A line that is no JSON is logged as
 //! it is. A build that ends without a result, or that cannot start, raises
 //! a diagnostic too. The build ends once its child is reaped and its pipe
 //! is closed, whichever comes last.
