@@ -89,6 +89,9 @@ pub struct Seen {
     /// The time, in milliseconds, of each frame callback's `done`, in
     /// the order they came.
     pub frame_times: Vec<u32>,
+    /// Whether a `wl_display.sync` callback's `done` has come. It
+    /// records a sync, not a frame, so it leaves `frames` alone.
+    sync_done: bool,
     /// What it has seen of the primary selection.
     pub primary: SelectionSeen<ZwpPrimarySelectionOfferV1>,
     /// What it has seen of the clipboard.
@@ -309,6 +312,25 @@ impl Dispatch<wl_callback::WlCallback, ()> for Seen {
     }
 }
 
+/// The user data of the callback a `wl_display.sync` made, so its
+/// `done` reads as a sync, not as a frame.
+struct SyncCallback;
+
+impl Dispatch<wl_callback::WlCallback, SyncCallback> for Seen {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        _: &SyncCallback,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            state.sync_done = true;
+        }
+    }
+}
+
 wayland_client::delegate_noop!(Seen: ignore wp_viewporter::WpViewporter);
 wayland_client::delegate_noop!(Seen: ignore wl_subcompositor::WlSubcompositor);
 wayland_client::delegate_noop!(Seen: ignore wl_subsurface::WlSubsurface);
@@ -459,13 +481,15 @@ impl Client {
     /// # Panics
     ///
     /// When the connection fails, when `pump` fails, or when the
-    /// sync callback's `done` arrives after 16 rounds.
+    /// sync callback's `done` has not arrived after 16 rounds.
     #[must_use]
     #[track_caller]
     pub fn from_socket(socket: UnixStream, mut pump: impl FnMut() -> std::io::Result<()>) -> Self {
         let mut client = Self::on(socket);
-        let callbacks_before = client.seen.frames;
-        client.conn.display().sync(&client.queue.handle(), ());
+        client
+            .conn
+            .display()
+            .sync(&client.queue.handle(), SyncCallback);
         for _round in 0..16 {
             assert_ok!("the flush", client.conn.flush());
             assert_ok!("the compositor's dispatch", pump());
@@ -481,7 +505,7 @@ impl Client {
                 "the client's dispatch",
                 client.queue.dispatch_pending(&mut client.seen)
             );
-            if client.seen.frames > callbacks_before {
+            if client.seen.sync_done {
                 return client;
             }
         }
