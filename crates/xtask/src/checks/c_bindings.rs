@@ -842,18 +842,34 @@ mod tests {
     }
 
     #[test]
-    fn the_same_binding_from_the_backend_crate_passes() {
-        // Positive control for the refusal above: nix is allowed for
-        // the binary and the backend is skipped, so this root is clean.
+    fn the_same_binding_from_the_backend_crate_passes_but_another_crate_does_not() {
+        // Positive control for the refusal above: the backend answers
+        // with nix too, but it is skipped by name, so only the other
+        // crate answering the same is refused.
         let dir = root_with(DATA_TOML);
-        let clean = scripted(|krate| match krate {
+        let runner = scripted(|krate| match krate {
+            "wmonad-backend" => "wmonad-backend v0.0.0 (/root)\nnix v0.31.4\n".to_owned(),
             "wmonad-comp" => {
                 "wmonad-comp v0.0.0 (/root)\nlibc v0.2.192\nwayland-sys v0.31.11\n".to_owned()
             }
             "wmonad-compositor" => "wmonad-compositor v0.0.0 (/root)\nnix v0.31.4\n".to_owned(),
+            "wmonad-text" => "wmonad-text v0.0.0 (/root)\nnix v0.31.4\n".to_owned(),
             _ => format!("{krate} v0.0.0 (/root)\n"),
         });
-        assert_eq!(assert_ok!("the run", run_at(dir.path(), &clean)), []);
+        let found = assert_ok!("the run", run_at(dir.path(), &runner));
+        assert_matches!(
+            "the refusals",
+            found.as_slice(),
+            [CBindings::Unlisted { krate, binding, .. }]
+                if krate == "wmonad-text" && binding == "nix"
+        );
+        assert!(
+            runner
+                .calls()
+                .iter()
+                .all(|call| arg_after(call, "-p") != Some(BACKEND)),
+            "the backend's tree was asked for"
+        );
     }
 
     #[test]
