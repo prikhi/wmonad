@@ -14,6 +14,7 @@ import FrontDoorTest qualified
 import GuardTest qualified
 import HelloTest qualified
 import IndexedMapTest qualified
+import KeysTest qualified
 import LayoutCommandsTest qualified
 import LayoutTest qualified
 import LogQueueTest qualified
@@ -71,6 +72,7 @@ main = do
                     , GuardTest.tests
                     , HelloTest.tests
                     , IndexedMapTest.tests
+                    , KeysTest.tests
                     , ModelTest.tests
                     , ControlTest.tests
                     , ControlInternalTest.tests
