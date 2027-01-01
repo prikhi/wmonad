@@ -34,10 +34,12 @@ pub(crate) fn global(display: &DisplayHandle) -> PresentationState {
 /// What became of a frame of an output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Frame {
-    /// The frame was shown at the output's refresh due at `due` on the
-    /// compositor's clock, such as a pacing timer's slot.
+    /// The frame was shown at the output's refresh at `due` on the
+    /// compositor's clock: the headless pacing's slot, or the end of the
+    /// nested backend's drawing, which its frame timer keeps a period or
+    /// more after the last.
     Presented {
-        /// When the refresh was due, on the compositor's clock.
+        /// When the frame's refresh was, on the compositor's clock.
         due: Duration,
     },
     /// The frame was not shown, such as one whose drawing failed.

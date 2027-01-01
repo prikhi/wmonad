@@ -307,6 +307,67 @@ fn a_frame_s_refresh_count_is_the_output_s_refreshes_since_the_last_on_the_compo
     );
 }
 
+/// Ask `window` for presentation feedback of its next frame, move
+/// `clock` on by `by`, and turn the loop, so the pacing presents the
+/// refresh the clock is in; return the frame's refresh count.
+fn paced_frame(
+    headless: &mut Headless,
+    client: &mut Client,
+    clock: &FakeClock,
+    presentation: &wp_presentation::WpPresentation,
+    window: &DrawnWindow,
+    by: Duration,
+) -> u64 {
+    let before = client.seen().presented;
+    let _feedback = presentation.feedback(&window.surface, &client.queue_handle(), ());
+    client.draw_next_frame(window);
+    client.exchange(headless);
+    clock.advance(by);
+    client.exchange(headless);
+    assert_eq!(client.seen().presented, before + 1, "one frame presented");
+    assert_some!("the presented frame", client.seen().last_presented).seq
+}
+
+/// The pacing counts each presented frame's refresh on its output's own
+/// grid, whose phase is the moment pacing began: a frame the loop got to
+/// 12 ms late keeps its refresh's count, the next on time is one past it,
+/// a frame after a stall of a second is past it by the refreshes of the
+/// second, and the next is one past again.
+#[test]
+fn the_pacing_counts_a_late_frame_and_a_stall_by_the_refreshes_between() {
+    let period = Duration::from_nanos(16_666_666);
+    let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
+    let mut headless = Headless::with_clock(0, clock.clone()).expect("headless");
+    headless.add_output_at(60_000);
+    let mut client = Client::connect(&mut headless);
+    let presentation: wp_presentation::WpPresentation = client.bind("wp_presentation");
+    let window = client.open_drawn_window_in(&mut headless, (640, 480));
+    // The grid's first refresh is at 21.667 ms, off the clock's multiples
+    // of the period.
+    clock.advance(Duration::from_millis(5));
+    headless.pace().expect("pace the output");
+    let mut frame = |by| {
+        paced_frame(
+            &mut headless,
+            &mut client,
+            &clock,
+            &presentation,
+            &window,
+            by,
+        )
+    };
+    let late = frame(period + Duration::from_millis(12));
+    let on_time = frame(Duration::from_nanos(4_766_666));
+    let after_stall = frame(Duration::from_secs(1));
+    let next = frame(period);
+    assert_eq!(
+        [on_time - late, after_stall - on_time, next - after_stall],
+        [1, 60, 1],
+        "the refreshes between the frames, from the counts {:?}",
+        [late, on_time, after_stall, next]
+    );
+}
+
 /// An output's refresh reaches clients twice: in its `wl_output` mode,
 /// and as the refresh period of the presentation feedback of a frame on it.
 #[test]

@@ -268,6 +268,35 @@ impl Headless {
         Ok(path)
     }
 
+    /// Pace each output at its own mode's period from now on, as
+    /// [`Headless::run`] does: each refresh of an output presents a frame
+    /// on it once the loop turns at or after it. Tests that turn the loop
+    /// with [`Headless::dispatch`] call it to present as a run does.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a timer cannot be armed on the event loop.
+    pub fn pace(&mut self) -> Result<(), HeadlessError> {
+        // One timer per output, at its own mode's period, so a fast
+        // output does not pace a slower one at its own rate.
+        let outputs: Vec<Output> = self
+            .session
+            .comp
+            .outputs
+            .iter()
+            .map(|held| held.output.clone())
+            .collect();
+        pace_outputs(
+            &self.event_loop.handle(),
+            &self.clock,
+            outputs,
+            &Rc::new(|session: &mut Session, output: &Output, due: Duration| {
+                present_output(&session.comp, output, due)
+            }),
+        )?;
+        Ok(())
+    }
+
     /// Handle every pending client request and send the replies, without
     /// waiting.
     ///
@@ -402,23 +431,7 @@ impl Headless {
             HeadlessError::Wayland,
         )?;
         self.control = Some(served.control);
-        // One timer per output, at its own mode's period, so a fast
-        // output does not pace a slower one at its own rate.
-        let outputs: Vec<Output> = self
-            .session
-            .comp
-            .outputs
-            .iter()
-            .map(|held| held.output.clone())
-            .collect();
-        pace_outputs(
-            &handle,
-            &self.clock,
-            outputs,
-            &Rc::new(|session: &mut Session, output: &Output, due: Duration| {
-                present_output(&session.comp, output, due)
-            }),
-        )?;
+        self.pace()?;
         info!(socket = ?served.name, "headless compositor listening");
         serve::run(&mut self.event_loop, &mut self.session)?;
         Ok(())
@@ -446,10 +459,14 @@ fn pace_outputs<D: 'static, P: Fn(&mut D, &Output, Duration) -> bool + 'static>(
             if now < next_due {
                 return Some(next_due);
             }
-            if !present(data, &pacing, next_due) {
+            // A loop that ran late presents the refresh it is in, not the
+            // first it missed, so the frame's refresh count is now's.
+            let period = output_period(&pacing);
+            let slot = latest_slot(next_due, now, period);
+            if !present(data, &pacing, slot) {
                 return None;
             }
-            next_due = next_slot(next_due, now, output_period(&pacing));
+            next_due = next_slot(slot, now, period);
             Some(next_due)
         });
         if let Err(err) = timer.arm(next_due) {
@@ -458,6 +475,18 @@ fn pace_outputs<D: 'static, P: Fn(&mut D, &Output, Duration) -> bool + 'static>(
         timers.push(timer);
     }
     Ok(timers)
+}
+
+/// The last refresh at or before `now` on the grid of `period`s that
+/// `due` is on: `due` itself when the loop is on time or late by less
+/// than a period. The caller passes a `now` at or after `due`. A zero
+/// period has no grid: it gives `due` back.
+const fn latest_slot(due: Duration, now: Duration, period: Duration) -> Duration {
+    if period.is_zero() {
+        return due;
+    }
+    let into = now.saturating_sub(due).as_nanos() % period.as_nanos();
+    now.saturating_sub(Duration::from_nanos_u128(into))
 }
 
 /// The first refresh after `now` on the grid of `period`s that `due`
@@ -637,8 +666,9 @@ mod tests {
     }
 
     /// A refresh presented late gets its slot's due time, not the time
-    /// the loop got to it, and the next on time gets the next slot's: the
-    /// refresh count of the frame comes from the grid.
+    /// the loop got to it, and the next on time gets the next slot's; after
+    /// a stall of many refreshes, the frame gets the slot the stall ended
+    /// in: the refresh count of the frame comes from the grid.
     #[test]
     fn a_late_refresh_is_presented_at_its_slot_on_the_grid() {
         let dues: Rc<RefCell<Vec<Duration>>> = Rc::new(RefCell::new(Vec::new()));
@@ -647,16 +677,24 @@ mod tests {
             heard.borrow_mut().push(due);
             true
         });
-        // 10 ms past the first refresh at 16.667 ms, then the second on time.
+        // 10 ms past the first refresh at 16.667 ms, then the second on
+        // time, then a stall of a second, then the next refresh on time.
         clock.advance(Duration::from_micros(26_667));
         turn(&mut event_loop);
         clock.advance(Duration::from_micros(6_667));
+        turn(&mut event_loop);
+        clock.advance(Duration::from_secs(1));
+        turn(&mut event_loop);
+        clock.advance(Duration::from_nanos(16_666_666));
         turn(&mut event_loop);
         assert_eq!(
             *dues.borrow(),
             [
                 Duration::from_nanos(16_666_666),
-                Duration::from_nanos(33_333_332)
+                Duration::from_nanos(33_333_332),
+                // The refresh the stall ended in, the 62nd: 1033.333 ms.
+                Duration::from_nanos(1_033_333_292),
+                Duration::from_nanos(1_049_999_958),
             ],
             "the slots' due times"
         );
