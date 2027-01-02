@@ -239,7 +239,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
     Entry {
         name: "frozen-vectors",
         description: "no vector under protocol/vectors changes or goes",
-        rules: section("docs/agents/protocol.md", "Rules"),
+        rules: whole("docs/adr/0007-proto-schema-and-generated-cbor-codecs.md"),
         options: &[],
         kind: Kind::Branch {
             check: |input, base| refusals(frozen_vectors::run(input.root, base)),

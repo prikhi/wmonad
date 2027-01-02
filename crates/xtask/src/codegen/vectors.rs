@@ -21,7 +21,7 @@
 //! to refuse, and one whose length is over the cap, which it refuses.
 //!
 //! `just gen` writes a vector that is missing, and never rewrites one, so
-//! a vector on `master` stays as it is (`docs/agents/protocol.md`). It then
+//! a vector on `master` stays as it is (ADR 0007). It then
 //! writes the tables that the tests in both languages read the vectors
 //! from.
 
@@ -363,7 +363,7 @@ pub(crate) enum VectorError {
     Read(#[from] files::ReadError),
     /// A vector names a message the schema lacks.
     #[error(
-        "{path} names a message the schema lacks; a vector on master is never removed (docs/agents/protocol.md)"
+        "{path} names a message the schema lacks; a vector on master is never removed (docs/adr/0007-proto-schema-and-generated-cbor-codecs.md)"
     )]
     Unknown {
         /// The vector's given file.
