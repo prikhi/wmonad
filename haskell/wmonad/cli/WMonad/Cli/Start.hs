@@ -18,6 +18,7 @@ module WMonad.Cli.Start (
     findCompositor,
 ) where
 
+import Control.Exception (IOException, throwIO, try)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as BS
@@ -25,9 +26,11 @@ import Data.ByteString.Lazy qualified as BL
 import Data.Char (intToDigit, ord)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import GHC.IO.Exception (IOErrorType (InvalidArgument))
 import System.Directory (doesFileExist, findExecutablesInDirectories)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitWith)
+import System.IO.Error (ioeGetErrorType, ioeGetLocation)
 import System.OsPath (encodeFS, toChar, unpack)
 import System.Posix.Process (executeFile)
 import WMonad.Cli (Backend (Nested), BuildOutput (BuildJson, BuildText), stockWmRole)
@@ -161,7 +164,9 @@ message. When the step failed or the steps left no WM binary, it also
 names the build log's path. With no config, it names @stock@, the stock
 WM's program and arguments, for the compositor to start in its place.
 The paths it names are read as UTF-8, whatever the filesystem
-encoding, so a home past ASCII gives the path as written.
+encoding, so a home past ASCII gives the path as written. A literal
+past ASCII in its message also reads as written, so the result never
+throws under a locale whose encoding is ASCII.
 -}
 buildResult :: [String] -> Either (Failed, Message) FilePath -> IO Aeson.Value
 buildResult stock = \case
@@ -209,15 +214,45 @@ asciiLine = escapeNonAscii . T.unpack . TE.decodeUtf8 . BL.toStrict . Aeson.enco
 A path read under a filesystem encoding that is not UTF-8 holds
 surrogate escapes for bytes past ASCII. Encoding the string back with
 the filesystem encoding recovers the bytes the kernel gave, and
-decoding those bytes as UTF-8 gives the path as written. A byte that
-is not UTF-8 shows as U+FFFD, so the result never throws.
+decoding those bytes as UTF-8 gives the path as written. A message
+also holds literals written in source, and a filesystem encoding
+that cannot encode a literal gives no bytes for the string. Then
+each character reads on its own: a surrogate escape gives its byte,
+and any other character gives its UTF-8 bytes. A byte that is not
+UTF-8 shows as U+FFFD, so the result never throws.
 -}
 utf8Text :: String -> IO T.Text
 utf8Text string = utf8Bytes <$> filesystemBytes string
 
--- | The bytes of a string as the filesystem encoding gives them.
+{- | The bytes of a string as the filesystem encoding gives them, or
+per character when that encoding cannot encode a character in it.
+-}
 filesystemBytes :: String -> IO BS.ByteString
-filesystemBytes string = BS.pack . map (fromIntegral . ord . toChar) . unpack <$> encodeFS string
+filesystemBytes string = do
+    encoded <- try (encodeFS string)
+    case encoded of
+        Right path -> pure (BS.pack . map (fromIntegral . ord . toChar) . unpack $ path)
+        Left err
+            | encodingFailure err -> pure (perCharacterBytes string)
+            | otherwise -> throwIO err
+
+{- | Whether an @encodeFS@ failure is the filesystem encoding's refusal
+of a character it cannot encode, the only failure it can give.
+-}
+encodingFailure :: IOException -> Bool
+encodingFailure err = ioeGetErrorType err == InvalidArgument && ioeGetLocation err == "recoverEncode"
+
+{- | The bytes of a string, one character at a time: a surrogate escape
+for a byte past ASCII gives that byte, and any other character
+gives its UTF-8 bytes.
+-}
+perCharacterBytes :: String -> BS.ByteString
+perCharacterBytes = BS.concat . map characterByte
+  where
+    characterByte :: Char -> BS.ByteString
+    characterByte c
+        | 0xDC80 <= ord c && ord c <= 0xDCFF = BS.singleton (fromIntegral (ord c - 0xDC00))
+        | otherwise = TE.encodeUtf8 (T.singleton c)
 
 {- | Bytes as the filesystem encoding gives them, read as UTF-8 text.
 A byte that is not UTF-8 shows as U+FFFD, so the result never throws.
