@@ -552,10 +552,10 @@ fn waits_a_request_after_the_read_budget_is_answered_only_after_the_timer_reads_
     const TOTAL: usize = BLANKS + 22;
     let mut fixture = Fixture::new();
     let mut control = Control::connect(&fixture.path);
-    // The send buffer must hold the whole request before the first
-    // dispatch that reads. With the default buffer, a dispatch reads
-    // what is there, finds the socket empty and puts nothing off, so
-    // the timer never runs. The kernel doubles the value set.
+    // Enlarge the send buffer so the whole request is queued
+    // before the first dispatch that reads it. The request is
+    // more than 64 reads of 4096 bytes, so only the timer can
+    // read the rest. The kernel doubles the value set.
     assert_ok!(
         "a send buffer holding the whole request",
         rustix::net::sockopt::set_socket_send_buffer_size(control.stream(), TOTAL)
