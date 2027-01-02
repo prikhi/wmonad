@@ -60,7 +60,8 @@ it and can use it.
 - Lead with the point: what it does, then how.
 - Number the steps of a procedure. Each step is one action and starts
   with a verb.
-- Define a term the first time a page uses it. Use one word for one
+- Name each thing by what it is, not by a label made up for it. Define a
+  term in the sentence that first uses it on a page. Use one word for one
   thing: "tag", not also "workspace", unless you contrast with xmonad.
 - Show a working example before you explain the options.
 - Say plainly what is not supported yet, and link its issue.
