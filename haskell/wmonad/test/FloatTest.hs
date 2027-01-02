@@ -466,7 +466,7 @@ floatBorders = do
 
 towardFloat :: Assertion
 towardFloat = do
-    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+    let outputs = sideBySide
         opened = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) (valid (insertWindow defaultArrival (window 1) (plainProps "one") termTag outputs)))
         floated = valid (unlogged (floatTiled config (window 2) opened))
         start = valid (focusShown byShownOrder (window 1) floated)
@@ -538,7 +538,7 @@ afterRaises = foldl (\held w -> filter (/= w) held <> [w])
 
 raisesAcrossOutputs :: Assertion
 raisesAcrossOutputs = do
-    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+    let outputs = sideBySide
         onFull = valid (stepTagLayout stepWrapping Backward testLayouts (TagId right term) outputs)
         opened = foldl (\m (n, tag) -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag m)) onFull [(1, termTag), (2, TagId right term), (3, TagId right term), (4, TagId right term)]
         -- Wider than the left output, window 1 floats from that output's middle onto the right one.
@@ -557,7 +557,7 @@ raisesAcrossOutputs = do
 
 pointerRaisesSpilled :: Assertion
 pointerRaisesSpilled = do
-    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+    let outputs = sideBySide
         opened = foldl (\m (n, tag) -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag m)) outputs [(1, termTag), (2, TagId right term)]
         -- Wider than the left output, window 1 floats from that output's middle onto the right one.
         spilled = valid (unlogged (floatWindow byShownOrder (onOutput (Rect 0 0 1000 800) (Rect 0 0 1200 400)) (window 1) opened))
@@ -627,7 +627,7 @@ movesCrossFloats = do
 
 otherOutputKeepsFocusedOnTop :: Assertion
 otherOutputKeepsFocusedOnTop = do
-    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+    let outputs = sideBySide
         withOne = valid (insertWindow defaultArrival (window 1) (plainProps "w") termTag outputs)
         -- Wider than the left output, window 1 floats from that output's middle onto the right one.
         spilled = valid (unlogged (floatWindow byShownOrder (onOutput (Rect 0 0 1000 800) (Rect 0 0 1200 400)) (window 1) withOne))
@@ -666,10 +666,9 @@ unmovedFocusKeepsStacking = do
 
 restoreKeepsStacking :: Assertion
 restoreKeepsStacking = do
-    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
-        floatOn output tag n m = valid (unlogged (floatWindow byShownOrder (onOutput (Rect (if output == left then 0 else 1000) 0 1000 800) (Rect 0 0 300 300)) (window n) (valid (insertWindow defaultArrival (window n) (plainProps "w") tag m))))
+    let outputs = sideBySide
         -- Window 1 floats on the left output, then windows 3 and 2 on the right one, which keeps the focus.
-        live = floatOn right (TagId right term) 2 (floatOn right (TagId right term) 3 (floatOn left termTag 1 outputs))
+        live = floatNew (Rect 1000 0 1000 800) (TagId right term) 2 (floatNew (Rect 1000 0 1000 800) (TagId right term) 3 (floatNew (Rect 0 0 1000 800) termTag 1 outputs))
         -- The next WM's snapshot: both outputs and the three windows, all tiled, opened in id order.
         snapshot = foldl (\m n -> valid (openWindow defaultArrival landPointed byShownOrder (window n) (plainProps "w") m)) outputs [1, 2, 3]
         restored = fst (updateUnlogged config (Event (Time 9) (StateRestored (savedState config live))) snapshot)
@@ -695,10 +694,9 @@ refocusTakesTopFloat = do
 
 restoreUncoversFocused :: Assertion
 restoreUncoversFocused = do
-    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
-        floatOn rect tag n m = valid (unlogged (floatWindow byShownOrder (onOutput rect (Rect 0 0 300 300)) (window n) (valid (insertWindow defaultArrival (window n) (plainProps "w") tag m))))
+    let outputs = sideBySide
         -- Window 2 floats on the right output, then window 1 on the left one, which has the focus.
-        live = floatOn (Rect 0 0 1000 800) termTag 1 (floatOn (Rect 1000 0 1000 800) (TagId right term) 2 outputs)
+        live = floatNew (Rect 0 0 1000 800) termTag 1 (floatNew (Rect 1000 0 1000 800) (TagId right term) 2 outputs)
         -- The right output is gone after the restart: window 2 lands on the left one.
         snapshot = foldl (\m n -> valid (openWindow defaultArrival landPointed byShownOrder (window n) (plainProps "w") m)) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel) [1, 2]
         restored with = fst (updateUnlogged with (Event (Time 9) (StateRestored (savedState with live))) snapshot)
@@ -713,10 +711,9 @@ restoreUncoversFocused = do
 
 restoreAfterCloseUncovers :: Assertion
 restoreAfterCloseUncovers = do
-    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
-        floatOn rect tag n m = valid (unlogged (floatWindow byShownOrder (onOutput rect (Rect 0 0 300 300)) (window n) (valid (insertWindow defaultArrival (window n) (plainProps "w") tag m))))
+    let outputs = sideBySide
         -- Window 1 floats on the left output, window 3 on the right raised after it, and window 2 is tiled on the left with the focus.
-        floated = floatOn (Rect 1000 0 1000 800) (TagId right term) 3 (floatOn (Rect 0 0 1000 800) termTag 1 outputs)
+        floated = floatNew (Rect 1000 0 1000 800) (TagId right term) 3 (floatNew (Rect 0 0 1000 800) termTag 1 outputs)
         live = valid (focusShown byShownOrder (window 2) (valid (insertWindow defaultArrival (window 2) (plainProps "w") termTag floated)))
         -- Window 2 closes while no WM runs: the next WM's snapshot holds both outputs and windows 1 and 3.
         snapshot = foldl (\m n -> valid (openWindow defaultArrival landPointed byShownOrder (window n) (plainProps "w") m)) outputs [1, 3]
@@ -738,3 +735,11 @@ focusedNeverCovered = withTests 1000 . property $ do
     for_ models $ \m -> case focused m of
         Just w | layerOf w m == Just FloatLayer -> listToMaybe (reverse (floatsLying m)) === Just w
         _ -> pure ()
+
+-- | Two outputs side by side, each 1000 by 800, the left one focused, with no windows.
+sideBySide :: Model
+sideBySide = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+
+-- | A new window on a tag, floated 300 by 300 at the middle of the output with this rectangle.
+floatNew :: Rect -> TagId -> Word64 -> Model -> Model
+floatNew rect tag n m = valid (unlogged (floatWindow byShownOrder (onOutput rect (Rect 0 0 300 300)) (window n) (valid (insertWindow defaultArrival (window n) (plainProps "w") tag m))))
