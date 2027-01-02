@@ -63,7 +63,7 @@ input that is missing where it runs:
 | ------- | ------------------------------- | ----------------- | ----------------------- | ---------------------- |
 | Files   | the files in its scope          | the staged ones   | all of them             | all, by the hook run   |
 | Tree    | the root, and the base if given | if one is staged  | always                  | always, by the hook run |
-| Branch  | the root and the base           | none              | against `origin/master` | a step, against `HEAD^1` |
+| Branch  | the root and the base           | none              | against `origin/master` | one step, with `--branch-only` against `HEAD^1` |
 | Message | the commit message file         | the commit-msg one | none                   | none                   |
 
 A Files or Tree entry either runs in the commit hook or stays out of it,
@@ -88,8 +88,9 @@ It goes on after a check refuses. `xtask check NAME` runs one check:
 each check is a mode of `check`, with its own arguments and options.
 
 - `_check-fast` calls `xtask check --base origin/master` once.
-- CI's step calls `xtask check changelog --base HEAD^1`, and the same
-  for `versions-lock`.
+- CI's one Branch checks step calls `xtask check --base HEAD^1
+  --branch-only`, so a new Branch check runs in CI by its registry entry
+  alone.
 - A commit hook calls `xtask check NAME`, with the staged files of a
   Files check, or the message file for `commit-msg`.
 
@@ -356,3 +357,6 @@ it.
 - 2026-12-24: the table of checks is the list when this was decided and
   names the registry as the live list, and ast-grep is no longer called
   planned (#524).
+- 2027-01-01: CI runs every Branch check through one step with
+  `--branch-only` against `HEAD^1`, so a new Branch check needs no
+  workflow edit (#59).
