@@ -118,6 +118,19 @@ mod tests {
         run(branch(base, topic).path(), "master").unwrap()
     }
 
+    /// The one refusal of `found`, at `path` and saying `what`.
+    #[track_caller]
+    fn assert_refusal(found: Vec<FrozenVectors>, path: &str, what: &str) {
+        assert_eq!(
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File(path.into()),
+                what,
+                "Put it back as it was: a vector is never edited or removed. A new message or version gets a new vector, which `just gen` writes."
+            )
+        );
+    }
+
     #[test]
     fn waits_an_added_vector_passes() {
         assert_eq!(
@@ -141,13 +154,10 @@ mod tests {
                 path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
             }]
         );
-        assert_eq!(
-            Refusal::from(found.into_iter().next().unwrap()),
-            Refusal::new(
-                Place::File("protocol/vectors/1.0/session/Hello.cbor".into()),
-                "this vector changed.",
-                "Put it back as it was: a vector is never edited or removed. A new message or version gets a new vector, which `just gen` writes."
-            )
+        assert_refusal(
+            found,
+            "protocol/vectors/1.0/session/Hello.cbor",
+            "this vector changed.",
         );
     }
 
@@ -199,13 +209,10 @@ mod tests {
                 path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
             }]
         );
-        assert_eq!(
-            Refusal::from(found.into_iter().next().unwrap()),
-            Refusal::new(
-                Place::File("protocol/vectors/1.0/session/Hello.cbor".into()),
-                "this vector went.",
-                "Put it back as it was: a vector is never edited or removed. A new message or version gets a new vector, which `just gen` writes."
-            )
+        assert_refusal(
+            found,
+            "protocol/vectors/1.0/session/Hello.cbor",
+            "this vector went.",
         );
     }
 
