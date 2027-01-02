@@ -95,8 +95,8 @@ Every change reaches `master` through a pull request. Nobody pushes to
    Read the report whose header names your last commit.
    - Look at each benchmark that is slower than the noise in its own
      section, and at a coverage total that falls. Look too at each line
-     the Rust coverage section lists. Explain each one in the pull
-     request.
+     the coverage sections list, for Rust and for Haskell. Explain each
+     one in the pull request.
    - A report that says the pull request changes no code needs no
      reading.
    - If the job failed, read its log, then fix the job or ask.

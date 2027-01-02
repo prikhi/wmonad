@@ -800,10 +800,11 @@ Runtime facts are typed fields of `SessionStart`, which follows the Ack.
 Its `Facts` holds `nested` and `xwayland` today. Facts for drm-lease and
 HDR are planned with their research tracks (#138, R2, and #137, R1).
 
-Fields for accessibility, input-method preedit and commit, and HDR hints
-are to be reserved in the schema (#59, M1). None is reserved yet.
-Preedit is the text an input method shows while the user is still
-composing it.
+Fields for accessibility, input-method preedit (the text an input
+method shows while the user is still composing it) and commit, and HDR
+hints are not reserved. Each comes in a minor version
+with the feature that needs it, since a new field is a minor version
+anyway.
 
 ### 4.3 Schema and code generation
 
@@ -2847,8 +2848,8 @@ covers push-to-talk.
 
 **Research tracks.**
 
-- R1: HDR and color management. Smithay has none, KWin is the reference,
-  and fields are reserved.
+- R1: HDR and color management. Smithay has none, and KWin is the
+  reference.
 - R2: drm-lease for the headset. It is in scope but not mission critical.
   VR uses another session until then.
 
