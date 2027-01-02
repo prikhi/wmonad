@@ -511,17 +511,23 @@ coverage:
     tix=$(mktemp --suffix=.tix)
     trap 'rm -f "$tix"' EXIT
     hpc sum --union "${excludes[@]}" "$build"/t/*/hpc/vanilla/tix/*.tix --output="$tix"
-    # The per-line Haskell report reads the same summed tix file and
-    # the same hpcdirs as the totals below, so it costs no second
-    # test run. A stale report from an earlier run is removed
-    # first, and a failed report costs only the per-line section:
-    # the totals still print below.
+    # The per-line Haskell report reads the same summed tix file as
+    # the totals below, so it costs no second test run. It reads only
+    # the static way's mix folders, where the tix file came from:
+    # hpc-codecov takes the first mix of a module it finds and never
+    # checks its hash, so another way's copy, such as one left by an
+    # older build, would give wrong lines. Its paths are physical, as
+    # git's root is, so a checkout reached through a link keeps its
+    # records. A stale report from an earlier run is removed first,
+    # and a failed report costs only the per-line section: the totals
+    # still print below.
     rm -f coverage/haskell.lcov
     hpc_codecov_args=()
-    for dir in "${dirs[@]}"; do
+    mapfile -d '' static_mix < <(find "$build" -type d -path '*/hpc/vanilla/mix' -print0)
+    for dir in "${static_mix[@]}"; do
         hpc_codecov_args+=(--mix="$dir")
     done
-    if ! hpc-codecov --format=lcov --src="$PWD/haskell/wmonad" --exclude=Paths_wmonad --out=coverage/haskell.lcov "${hpc_codecov_args[@]}" "$tix"; then
+    if ! hpc-codecov --format=lcov --src="$(pwd -P)/haskell/wmonad" --exclude=Paths_wmonad --out=coverage/haskell.lcov "${hpc_codecov_args[@]}" "$tix"; then
         rm -f coverage/haskell.lcov
         echo "coverage: the per-line Haskell report could not be written; the totals go on without it."
     fi
