@@ -50,13 +50,15 @@ pub(crate) fn changed_since(dir: &Path, base: &str) -> Result<Vec<String>, Chang
             reason: e.reason,
         })
     };
-    let left = run(&["merge-base", base, "HEAD"])?;
-    let mut changed: Vec<String> =
-        run(&["diff", "--name-only", "-z", "--no-renames", left.trim()])?
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .map(str::to_owned)
-            .collect();
+    let left = merge_base(dir, base).map_err(|e| ChangedError {
+        base: base.to_owned(),
+        reason: e.reason,
+    })?;
+    let mut changed: Vec<String> = run(&["diff", "--name-only", "-z", "--no-renames", &left])?
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect();
     changed.extend(untracked(dir).map_err(|e| ChangedError {
         base: base.to_owned(),
         reason: e.reason,
