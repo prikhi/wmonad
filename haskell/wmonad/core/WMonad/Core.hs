@@ -53,7 +53,7 @@ import Data.Traversable (mapAccumM)
 import GHC.Generics (Generic)
 import WMonad.Core.Budget (FaultBudget, StepBudget, defaultFaultBudget, defaultStepBudget)
 import WMonad.Core.Layout (
-    Bordering (Bordering, borderingChoice, borderingFullscreen, borderingOutputs),
+    Bordering (Bordering, borderingChoice, borderingFloats, borderingFullscreen, borderingOutputs),
     Borders,
     Frame (Frame, frameBorder, frameRect),
     Framing (Framing, framingAlone, framingFullscreen, framingOutputs),
@@ -463,9 +463,9 @@ with the layout and the tiling of its first viewed tag in the config's
 'ViewOrder', as if the other viewed tags lent it their windows. Each
 floating window shows where it floats, placed on the output as
 'fitFloat' places it under the config's 'FloatOversize'. The config's
-border choice decides each window's border, a floating window's too,
-which is never alone: a window is alone only when its layout placed no
-other window (ADR 0030).
+border choice decides each window's border, a floating window's too. A
+window is alone only when it is the only window the output shows, tiled
+or floating (ADR 0030).
 -}
 shownOn :: Config -> Model -> OutputId -> Rect -> Shown
 shownOn config model output rect =
@@ -478,10 +478,10 @@ shownOn config model output rect =
     tiled = tiledIn order output model
     floats = floatsIn order output model
     framed = Map.fromList (arrangeFramed bordering layout tiling rect tiled <> map floatFrame floats)
-    floatFrame (window, place) = (window, Frame{frameRect = fitFloat (configFloatOversize config) rect (floatRect place), frameBorder = bordersPick (configBorders config) Framing{framingAlone = False, framingOutputs = outputs, framingFullscreen = False}})
+    floatFrame (window, place) = (window, Frame{frameRect = fitFloat (configFloatOversize config) rect (floatRect place), frameBorder = bordersPick (configBorders config) Framing{framingAlone = null tiled && length floats == 1, framingOutputs = outputs, framingFullscreen = False}})
     outputs = length (outputIds model)
     -- No window can be fullscreen until the model has that state.
-    bordering = Bordering{borderingChoice = configBorders config, borderingOutputs = outputs, borderingFullscreen = const False}
+    bordering = Bordering{borderingChoice = configBorders config, borderingOutputs = outputs, borderingFullscreen = const False, borderingFloats = length floats}
     firstViewed = listToMaybe (viewedIn order output model)
     layout = maybe (NonEmpty.head (configLayouts config)) (\tag -> layoutOn (configLayouts config) tag model) firstViewed
     tiling = maybe (configTiling config) (\tag -> tilingOn (configTiling config) tag model) firstViewed

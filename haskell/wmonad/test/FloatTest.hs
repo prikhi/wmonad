@@ -57,7 +57,7 @@ tests =
         , testCase "a float that moves to another output with the focus goes above its floats, unless the config keeps the stacking" arrivalRaises
         , testCase "when floats take the focus of two outputs at once, the focused output's goes on top" twoOutputsRaise
         , testCase "raising a float puts it above the other floats in the cycle's raises" raiseReorders
-        , testCase "a float has a border by the config's choice, and the tiled window beside it stays alone" floatBorders
+        , testCase "a float has a border by the config's choice, and a window is alone only when it is the only one shown" floatBorders
         , testCase "directional focus reaches a float by its rectangle, and the tiled layer's does not" towardFloat
         , testCase "each float, sink and move of a float to another output makes one debug record" floatRecords
         , testCase "a float of a hidden, a floating, an unknown or a waiting window is refused, and so is a sink of a tiled one" refusals
@@ -435,9 +435,14 @@ floatBorders = do
         bordersOf with m = [(w, shown) | SetBorder w shown <- commands with m]
     -- Positive control: two tiled windows, neither alone, both have a border.
     bordersOf config two @?= [(window 2, True), (window 1, True)]
-    -- The float is not alone, and the tiled window alone on the only output loses its border.
-    bordersOf config (floated config) @?= [(window 2, True), (window 1, False)]
-    bordersOf config{configBorders = noBorderWhenAlone} (floated config) @?= [(window 2, True), (window 1, False)]
+    -- The float shows above the tiled window, so neither is alone and both keep their borders.
+    bordersOf config (floated config) @?= [(window 2, True), (window 1, True)]
+    bordersOf config{configBorders = noBorderWhenAlone} (floated config) @?= [(window 2, True), (window 1, True)]
+    -- Under a layout that stacks, the top tiled window under a float keeps its border too.
+    let stacking = config{configLayouts = full :| []}
+    bordersOf stacking (floated stacking) @?= [(window 2, True), (window 1, True)]
+    -- A float that is the only window the output shows is alone, and loses its border.
+    bordersOf config (valid (unlogged (floatTiled config (window 1) base))) @?= [(window 1, False)]
     -- A layout under noBorders turns off its own windows' borders, not a float's.
     let unbordered = config{configLayouts = noBorders tall :| []}
     bordersOf unbordered (floated unbordered) @?= [(window 2, True), (window 1, False)]

@@ -1684,17 +1684,20 @@ places the windows:
 - `noBorders` on a layout in the config's list: none of its windows has
   a border, whatever the choice.
 
-A window is alone when its layout placed no other window. In a layout
-that stacks, every window counts as alone, because only the top one
-shows. This meaning is fixed: a choice that wants another sees the
-number of outputs and the fullscreen state beside it, and `noBorders`
-turns borders off for a layout.
+A window is alone when it is the only window its output shows, tiled or
+floating. In a layout that stacks, the top tiled window counts as the
+only tiled one, because only it shows. This meaning is fixed: a choice
+that wants another sees the number of outputs and the fullscreen state
+beside it, and `noBorders` turns borders off for a layout.
 
 A float's border follows the config's choice too, as the owner ruled
-on #48: "yes they are subject to the config same border rules". As
-built, a float is never alone, and it takes "alone" from no tiled
-window, because the layout did not place it. `noBorders` on a layout
-turns off its own windows' borders, not a float's.
+on #48: "yes they are subject to the config same border rules". A float
+counts for "alone" too. So a tiled window under a float keeps its
+border, as the
+owner ruled on #48: "wouldn't a border here help so you could tell if
+the floating or sole tiled window was focused?", then "sure" (comment
+8294229668). `noBorders` on a layout turns off its own windows'
+borders, not a float's.
 
 `update` returns a border command, on or off, after each placed
 window's geometry. The compositor draws no border until issue #58,
