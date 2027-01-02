@@ -65,7 +65,7 @@ import WMonad.Core.Keymap (
 import WMonad.Core.Log (Location (Location, locationFile, locationLine))
 import WMonad.Core.Model.Tag (TagId (tagName, tagOutput), outputIdText, tagNameText)
 import WMonad.Protocol.Generated.Diagnostics (
-    Code (CodeConfigValueThrew, CodeFaultBudgetSpent, CodeHelloRefused, CodeKeyBoundTwice, CodeKeyNotAKey, CodeKeyReserved, CodeKeyUnknownName, CodeLogRecordOverBudget, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited),
+    Code (CodeConfigValueRanPast, CodeConfigValueThrew, CodeFaultBudgetSpent, CodeHelloRefused, CodeKeyBoundTwice, CodeKeyNotAKey, CodeKeyReserved, CodeKeyUnknownName, CodeLogRecordOverBudget, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited),
     Diagnostic (Diagnostic, diagnosticCode, diagnosticLocation, diagnosticNext, diagnosticOutput, diagnosticSeverity, diagnosticSubject, diagnosticWhat),
     Severity (SeverityError, SeverityWarning),
  )
@@ -294,13 +294,16 @@ data ValueFailure
 
 {- | The error diagnostic for a value of the config, as @what@ names it,
 that failed when the WM's load forced it, at the place of the binding
-that holds it, if a binding does. An error's text is cut to 'whatCap'
-characters. The config fails to load.
+that holds it, if a binding does. A throw and a run past the step budget
+have codes of their own. An error's text is cut to 'whatCap' characters.
+The config fails to load.
 -}
 configValueFailed :: Text -> Maybe Location -> ValueFailure -> Diagnostic
 configValueFailed what place failure =
     Diagnostic
-        { diagnosticCode = CodeConfigValueThrew
+        { diagnosticCode = case failure of
+            ValueThrew _ -> CodeConfigValueThrew
+            ValueRanPast _ -> CodeConfigValueRanPast
         , diagnosticSeverity = SeverityError
         , diagnosticWhat = case failure of
             ValueThrew err -> capitalized what <> " threw when the WM loaded the config, so the config fails to load: " <> cut err

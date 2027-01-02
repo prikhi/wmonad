@@ -135,12 +135,11 @@ pub enum Code {
     /// binding's place as its location, and the config fails to load as for
     /// a string that is no key, above.
     KeyReserved,
-    /// A value of the config threw when the WM's load forced it, or ran past
-    /// the config's step budget, which the load counts as a throw: the config
-    /// itself, its tags, its layouts and their names, or a binding's key,
-    /// description or group. The WM's load raises it, with what threw as its
-    /// subject and the binding's place as its location when a binding threw.
-    /// The config fails to load as for a string that is no key, above.
+    /// A value of the config threw when the WM's load forced it: the config
+    /// itself, its tags, its layouts and their names, or a binding's action,
+    /// key, description or group. The WM's load raises it, with what threw as
+    /// its subject and the binding's place as its location when a binding
+    /// threw. The config fails to load as for a string that is no key, above.
     ConfigValueThrew,
     /// The new WM's check of its config on mod+q, its --check run, failed and
     /// gave no diagnostic the front door could read: it crashed, exited with
@@ -150,6 +149,13 @@ pub enum Code {
     /// that gives diagnostics raises no code of its own: each of its
     /// diagnostics enters the ring.
     BuildCheckFailed,
+    /// A value of the config ran past the config's step budget when the WM's
+    /// load forced it, so the load stopped it: any value whose throw the code
+    /// for a value that threw, above, names. The WM's load raises it, with
+    /// the value as its subject and the binding's place as its location, as
+    /// for a throw. A throw and a run past the budget count apart. The config
+    /// fails to load as for a string that is no key, above.
+    ConfigValueRanPast,
 }
 
 impl Code {
@@ -178,6 +184,7 @@ impl Code {
             Self::KeyReserved => 18,
             Self::ConfigValueThrew => 19,
             Self::BuildCheckFailed => 20,
+            Self::ConfigValueRanPast => 21,
         }
     }
 
@@ -205,7 +212,8 @@ impl Code {
             | Self::KeyBoundTwice
             | Self::KeyReserved
             | Self::ConfigValueThrew
-            | Self::BuildCheckFailed => 8,
+            | Self::BuildCheckFailed
+            | Self::ConfigValueRanPast => 8,
         }
     }
 }
@@ -238,6 +246,7 @@ impl Wire for Code {
             18 => Ok(Self::KeyReserved),
             19 => Ok(Self::ConfigValueThrew),
             20 => Ok(Self::BuildCheckFailed),
+            21 => Ok(Self::ConfigValueRanPast),
             value => Err(DecodeError::UnknownValue {
                 enumeration: "Code",
                 value,

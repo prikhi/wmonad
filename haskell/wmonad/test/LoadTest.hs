@@ -40,7 +40,7 @@ import WMonad.Protocol.Generated.Log qualified as L
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Runtime.Check (readCheckReport)
 import WMonad.Runtime.Diagnostic (
-    Code (CodeConfigValueThrew, CodeKeyBoundTwice, CodeKeyNotAKey, CodeKeyReserved, CodeKeyUnknownName),
+    Code (CodeConfigValueRanPast, CodeConfigValueThrew, CodeKeyBoundTwice, CodeKeyNotAKey, CodeKeyReserved, CodeKeyUnknownName),
     Diagnostic (diagnosticCode, diagnosticLocation, diagnosticNext, diagnosticSubject, diagnosticWhat),
  )
 import WMonad.Runtime.Load (loadConfig)
@@ -262,7 +262,8 @@ valueRunsPast = do
     -- The config forces, then its tags run past the budget, then the rest forces.
     outcome <- runEff (runStepsScripted [Ended (), PastBudget Nothing] (loadConfig defaultConfig))
     found <- toList <$> assertLeft "the load of tags that run past the budget" (void outcome)
-    map summary found @?= [(CodeConfigValueThrew, Just "the config's tags", Nothing)]
+    -- A run past the budget has a code of its own, apart from a throw.
+    map summary found @?= [(CodeConfigValueRanPast, Just "the config's tags", Nothing)]
     d <- assertOne' found
     assertContains "the diagnostic's text" "The config's tags ran past the step budget of 50ms" (textOf (diagnosticWhat d))
 

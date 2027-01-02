@@ -143,12 +143,11 @@ enum Code {
   // binding's place as its location, and the config fails to load as for
   // a string that is no key, above.
   CODE_KEY_RESERVED = 18 [(wmonad.value_since) = 8];
-  // A value of the config threw when the WM's load forced it, or ran past
-  // the config's step budget, which the load counts as a throw: the config
-  // itself, its tags, its layouts and their names, or a binding's key,
-  // description or group. The WM's load raises it, with what threw as its
-  // subject and the binding's place as its location when a binding threw.
-  // The config fails to load as for a string that is no key, above.
+  // A value of the config threw when the WM's load forced it: the config
+  // itself, its tags, its layouts and their names, or a binding's action,
+  // key, description or group. The WM's load raises it, with what threw as
+  // its subject and the binding's place as its location when a binding
+  // threw. The config fails to load as for a string that is no key, above.
   CODE_CONFIG_VALUE_THREW = 19 [(wmonad.value_since) = 8];
   // The new WM's check of its config on mod+q, its --check run, failed and
   // gave no diagnostic the front door could read: it crashed, exited with
@@ -158,6 +157,13 @@ enum Code {
   // that gives diagnostics raises no code of its own: each of its
   // diagnostics enters the ring.
   CODE_BUILD_CHECK_FAILED = 20 [(wmonad.value_since) = 8];
+  // A value of the config ran past the config's step budget when the WM's
+  // load forced it, so the load stopped it: any value whose throw the code
+  // for a value that threw, above, names. The WM's load raises it, with
+  // the value as its subject and the binding's place as its location, as
+  // for a throw. A throw and a run past the budget count apart. The config
+  // fails to load as for a string that is no key, above.
+  CODE_CONFIG_VALUE_RAN_PAST = 21 [(wmonad.value_since) = 8];
 }
 
 // How severe a diagnostic is.

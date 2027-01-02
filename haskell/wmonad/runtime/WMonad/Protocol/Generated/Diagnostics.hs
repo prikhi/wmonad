@@ -169,12 +169,11 @@ data Code
       a string that is no key, above.
       -}
       CodeKeyReserved
-    | {- | A value of the config threw when the WM\'s load forced it, or ran past
-      the config\'s step budget, which the load counts as a throw: the config
-      itself, its tags, its layouts and their names, or a binding\'s key,
-      description or group. The WM\'s load raises it, with what threw as its
-      subject and the binding\'s place as its location when a binding threw.
-      The config fails to load as for a string that is no key, above.
+    | {- | A value of the config threw when the WM\'s load forced it: the config
+      itself, its tags, its layouts and their names, or a binding\'s action,
+      key, description or group. The WM\'s load raises it, with what threw as
+      its subject and the binding\'s place as its location when a binding
+      threw. The config fails to load as for a string that is no key, above.
       -}
       CodeConfigValueThrew
     | {- | The new WM\'s check of its config on mod+q, its --check run, failed and
@@ -186,6 +185,14 @@ data Code
       diagnostics enters the ring.
       -}
       CodeBuildCheckFailed
+    | {- | A value of the config ran past the config\'s step budget when the WM\'s
+      load forced it, so the load stopped it: any value whose throw the code
+      for a value that threw, above, names. The WM\'s load raises it, with
+      the value as its subject and the binding\'s place as its location, as
+      for a throw. A throw and a run past the budget count apart. The config
+      fails to load as for a string that is no key, above.
+      -}
+      CodeConfigValueRanPast
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
 instance Wire.Numbered Code where
@@ -210,6 +217,7 @@ instance Wire.Numbered Code where
     number CodeKeyReserved = 18
     number CodeConfigValueThrew = 19
     number CodeBuildCheckFailed = 20
+    number CodeConfigValueRanPast = 21
 
 instance Wire.Since Code where
     since CodeStepThrew = 5
@@ -233,6 +241,7 @@ instance Wire.Since Code where
     since CodeKeyReserved = 8
     since CodeConfigValueThrew = 8
     since CodeBuildCheckFailed = 8
+    since CodeConfigValueRanPast = 8
 
 instance Wire.Wire Code where
     encodeWire = Wire.enumValue . Wire.number
@@ -258,6 +267,7 @@ instance Wire.Wire Code where
         18 -> Just CodeKeyReserved
         19 -> Just CodeConfigValueThrew
         20 -> Just CodeBuildCheckFailed
+        21 -> Just CodeConfigValueRanPast
         _ -> Nothing
 
 -- | How severe a diagnostic is.

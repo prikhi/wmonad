@@ -1956,7 +1956,8 @@ live layout makes one key too (planned, #51).
 The load forces the config's values first, each under the config's step
 budget: the config, its tags, its layouts and their names, and each
 binding's key, description and group. A value that throws, or runs past
-the budget, fails to load too. The load reports every error in one pass,
+the budget, fails to load too, and the two have codes of their own. The
+load reports every error in one pass,
 each as a diagnostic that names the binding or the value and its place.
 So a binding whose description, group or action fails still has its key
 checked.
@@ -2604,21 +2605,21 @@ out after its cycle's answer, so its warning rides in the next answer.
 The WM's load raises an error for each error it finds in the config
 (section 5.5). The errors are a key that is no key, a keysym name
 xkbcommon lacks, a key bound twice and a reserved chord. A value that
-throws, or runs past the step budget, when the load forces it is one
-too. A WM whose config fails to load sends them in its first answer. The
-rebuild's check sends them in the build's result, and the compositor
-keeps each in its ring. The compositor raises its own for a hello it
-refuses, and for a WM that does not start or exits by itself while it
-runs. It raises one for a build on mod+q that fails, ends without a
-result or cannot start (section 6.2). It raises one for a build that
-fails at the session's start (section 2.2). It raises one for a new WM
-whose check crashed or gave no report it reads, too. It raises one too
-when it stops a WM for a fault in its session, or after the WM's
-connection closed while it still ran. Such a stop says what the WM did
-in plain words, and the log record of the session's end keeps the
-detail. When the connection closes or fails, the compositor first waits
-the 500 ms an ended WM gets to exit, on its own clock. A WM that exits
-within that time exited by itself.
+throws when the load forces it is one too, and a value that runs past
+the step budget is one with a code of its own. A WM whose config fails
+to load sends them in its first answer. The rebuild's check sends them
+in the build's result, and the compositor keeps each in its ring. The
+compositor raises its own for a hello it refuses, and for a WM that does
+not start or exits by itself while it runs. It raises one for a build on
+mod+q that fails, ends without a result or cannot start (section 6.2).
+It raises one for a build that fails at the session's start (section
+2.2). It raises one for a new WM whose check crashed or gave no report
+it reads, too. It raises one too when it stops a WM for a fault in its
+session, or after the WM's connection closed while it still ran. Such a
+stop says what the WM did in plain words, and the log record of the
+session's end keeps the detail. When the connection closes or fails, the
+compositor first waits the 500 ms an ended WM gets to exit, on its own
+clock. A WM that exits within that time exited by itself.
 
 The compositor keeps every diagnostic in one ring of 256, beside the log
 ring, and drops the oldest when it is full, counting each drop. It cuts
