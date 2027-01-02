@@ -17,7 +17,11 @@ for a while.
 - Coverage: hpc for Haskell and `cargo llvm-cov` for Rust, with the
   change against `master` reported on each pull request. `just coverage`
   measures it, and `just coverage-compare BASE` shows the totals of
-  `BASE` and of the branch.
+  `BASE` and of the branch. For Rust it then lists the lines whose
+  coverage differs: those the diff adds or changes that no test reaches,
+  and those outside the diff covered on one side only. A total can still
+  move with no line listed, since a line counts as reached when any code
+  on it ran.
 - Benchmarks: a manage cycle is the compositor sending a batch of events
   and the WM answering with commands. Use `tasty-bench` in Haskell and `tango-bench` in Rust, with
   the change against `master` reported on each pull request. `just bench`
