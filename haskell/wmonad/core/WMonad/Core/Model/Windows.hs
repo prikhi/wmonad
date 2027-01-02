@@ -140,7 +140,7 @@ openWindow arrival landing order window props model
     | isJust (IndexedMap.lookup window (modelWindows model)) = pure (Left (OpenWindowExists window))
     | otherwise = case land arrival landing order window props model of
         Just (landed, picked) -> do
-            logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (tagOutput (NonEmpty.head picked)))), Field "tags" (TextValue (Text.intercalate ", " (map (tagNameText . tagName) (toList picked))))] "a new window lands on an output"
+            logLanding window picked "a new window lands on an output"
             pure (Right landed)
         Nothing -> do
             logWith Debug (target "wm.core") [Field "window" (WindowValue window)] "a new window waits for an output"
@@ -163,7 +163,7 @@ placeWaiting arrival landing order model = foldM landOne model (waitingInOrder m
         Nothing -> pure made
         Just (landed, picked) -> case waitFloat of
             Nothing -> do
-                logWith Debug (target "wm.core") [Field "window" (WindowValue waitWindow), Field "output" (TextValue (outputIdText (tagOutput (NonEmpty.head picked)))), Field "tags" (TextValue (Text.intercalate ", " (map (tagNameText . tagName) (toList picked))))] "a waiting window lands on an output"
+                logLanding waitWindow picked "a waiting window lands on an output"
                 pure landed
             Just place -> floatLanded Waited waitWindow place landed
 
@@ -188,6 +188,13 @@ data LandedAfter
     | -- | It waited for an output, and may land on the one it floated on.
       Waited
     deriving stock (Eq, Show)
+
+{- | Make the debug record of a window landing on the tags a pick made,
+with the window, the output of the first tag and the tags in the
+pick's order, under @wm.core@.
+-}
+logLanding :: WindowId -> NonEmpty TagId -> Text -> LogW ()
+logLanding window picked = logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (tagOutput (NonEmpty.head picked)))), Field "tags" (TextValue (Text.intercalate ", " (map (tagNameText . tagName) (toList picked))))]
 
 -- | The message of a landing's record.
 landedMessage :: LandedAfter -> Text
