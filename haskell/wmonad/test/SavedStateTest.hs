@@ -14,7 +14,6 @@ import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Ratio ((%))
-import Data.Text (Text)
 import GHC.Stack (HasCallStack)
 import Hedgehog (Property, cover, forAll, property, (===))
 import Numeric.Natural (Natural)
@@ -352,8 +351,6 @@ floatLandsElsewhere = do
         -- The right output is gone after the restart: the snapshot holds the left output and both windows.
         snapshot = foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w floatingOnRight)) (unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel)) [window 1, window 2]
         restoringOnto = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names floatingOnRight)))
-        debugFacts :: LogW Model -> [(Level, Text, [Field])]
-        debugFacts = map recordFacts . snd . runLogW (Filter (Through Debug) [])
     tagsOf (window 2) (unlogged (restoringOnto snapshot)) @?= Just (termTag :| [])
     -- It floats there, its middle at the same part of the left output, with its landing record, then the float's.
     fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto snapshot))) @?= Just rightFloat
@@ -368,13 +365,24 @@ two restarts in a row, so both windows wait. Window 2 floats on the
 output that connects then, its middle at the same part of it, with one
 debug record, as a float moved there does.
 -}
+
+{- | The model whose windows wait after two restarts in a row: window 2
+as a float, window 1 tiled.
+-}
+waitingFloats :: Model
+waitingFloats = restart (restart floatingOnRight)
+  where
+    noOutput = foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w floatingOnRight)) emptyModel [window 1, window 2]
+    restart from = unlogged (restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names from))) noOutput)
+
+-- | The output connecting onto 'waitingFloats'.
+connectingWaiting :: LogW (Model, [Effect])
+connectingWaiting = update defaultConfig{configLayouts = testLayouts, configTags = term :| [www]} (Event (Time 1) (OutputConnected left screen)) waitingFloats
+
 floatWaitsToLand :: Assertion
 floatWaitsToLand = do
-    let noOutput = foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w floatingOnRight)) emptyModel [window 1, window 2]
-        restart from = unlogged (restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names from))) noOutput)
-        -- The second restart saves the state of the model whose windows wait.
-        waiting = restart (restart floatingOnRight)
-        connecting = update defaultConfig{configLayouts = testLayouts, configTags = term :| [www]} (Event (Time 1) (OutputConnected left screen)) waiting
+    let waiting = waitingFloats
+        connecting = connectingWaiting
         landed = fst (unlogged connecting)
         aboutTwo = [facts | facts@(_, _, fields) <- map recordFacts (snd (runLogW (Filter (Through Debug) []) connecting)), Field "window" (WindowValue (window 2)) `elem` fields]
     waitingWindows waiting @?= [window 1, window 2]
@@ -399,11 +407,7 @@ then only 'floatLanded''s record for the waiting float.
 -}
 waitingFloatRecords :: Assertion
 waitingFloatRecords = do
-    let noOutput = foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w floatingOnRight)) emptyModel [window 1, window 2]
-        restart from = unlogged (restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names from))) noOutput)
-        waiting = restart (restart floatingOnRight)
-        connecting = update defaultConfig{configLayouts = testLayouts, configTags = term :| [www]} (Event (Time 1) (OutputConnected left screen)) waiting
-    map recordFacts (snd (runLogW (Filter (Through Debug) []) connecting))
+    map recordFacts (snd (runLogW (Filter (Through Debug) []) connectingWaiting))
         @?= [ (Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "term")])
             , (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])
             , (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])

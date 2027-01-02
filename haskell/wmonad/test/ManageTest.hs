@@ -1658,8 +1658,8 @@ startRecord record = ((L.logRecordLevel record, L.logRecordTarget record, L.logR
 servingStarts :: Assertion
 servingStarts = do
     (_, sent) <- served defaultConfig [infoFilter 1, cycleOf 1 5 [connected]]
-    records <- assertMatch "the frames sent when the WM starts serving" (matching "the answer, then a batch of one record" (\case [Finish _, Batch (L.LogBatch records 0 1)] -> Just records; _ -> Nothing)) sent
-    map startRecord records @?= [((L.LevelInfo, "wm.runtime", [L.LogField "protocol" (L.LogValueText "1.7")]), "serving the session", Just 1)]
+    batch <- assertMatch "the frames sent when the WM starts serving" (matching "the answer, then a batch of one record" (\case [Finish _, Batch (L.LogBatch batch 0 1)] -> Just batch; _ -> Nothing)) sent
+    map startRecord batch @?= [((L.LevelInfo, "wm.runtime", [L.LogField "protocol" (L.LogValueText "1.7")]), "serving the session", Just 1)]
 
 servingStartsUnderFirstFilterOnly :: Assertion
 servingStartsUnderFirstFilterOnly = do

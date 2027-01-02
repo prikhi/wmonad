@@ -774,13 +774,20 @@ connectRecords = do
     -- Positive control: a reconnect only changes the rectangle.
     debugFacts (connectOutput defaultConnection (www :| [ghost]) left (Rect 0 0 800 600) connected) @?= []
 
+{- | The records window 3's departure makes in 'buildThree': @term@'s
+focus, then the output's, both to window 1.
+-}
+passThree :: [(Level, Text.Text, [Field])]
+passThree =
+    [ (Debug, "wm.core", [Field "window" (WindowValue (window 3)), Field "tag" (TextValue "term"), Field "output" (TextValue "left"), Field "to" (WindowValue (window 1))])
+    , (Debug, "wm.core", [Field "output" (TextValue "left"), Field "window" (WindowValue (window 3)), Field "to" (WindowValue (window 1))])
+    ]
+
 passFocusRecords :: IO ()
 passFocusRecords = do
     three <- buildThree
     debugFacts (removeWindow focusNeighbor byShownOrder (window 3) three)
-        @?= [ (Debug, "wm.core", [Field "window" (WindowValue (window 3)), Field "tag" (TextValue "term"), Field "output" (TextValue "left"), Field "to" (WindowValue (window 1))])
-            , (Debug, "wm.core", [Field "output" (TextValue "left"), Field "window" (WindowValue (window 3)), Field "to" (WindowValue (window 1))])
-            ]
+        @?= passThree
     -- Positive controls: a window that had no focus, and an unknown window, pass nothing.
     debugFacts (removeWindow focusNeighbor byShownOrder (window 1) three) @?= []
     debugFacts (removeWindow focusNeighbor byShownOrder (window 9) three) @?= []
@@ -825,9 +832,7 @@ closeHereRecords = do
     debugFacts (closeHere focusNeighbor byShownOrder termTag (window 3) three) @?= []
     -- The pass comes later, through removeWindow.
     debugFacts (removeWindow focusNeighbor byShownOrder (window 3) three)
-        @?= [ (Debug, "wm.core", [Field "window" (WindowValue (window 3)), Field "tag" (TextValue "term"), Field "output" (TextValue "left"), Field "to" (WindowValue (window 1))])
-            , (Debug, "wm.core", [Field "output" (TextValue "left"), Field "window" (WindowValue (window 3)), Field "to" (WindowValue (window 1))])
-            ]
+        @?= passThree
     -- Staying open on @www@ passes @term@'s focus, and only that.
     debugFacts (closeHere focusNeighbor byShownOrder termTag (window 1) windowOnBothFocused)
         @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "tag" (TextValue "term"), Field "output" (TextValue "left"), Field "to" (WindowValue (window 2))])]
@@ -836,9 +841,7 @@ moveToTagRecords :: IO ()
 moveToTagRecords = do
     three <- buildThree
     debugFacts (moveToTag defaultArrival focusNeighbor byShownOrder wwwTag (window 3) three)
-        @?= [ (Debug, "wm.core", [Field "window" (WindowValue (window 3)), Field "tag" (TextValue "term"), Field "output" (TextValue "left"), Field "to" (WindowValue (window 1))])
-            , (Debug, "wm.core", [Field "output" (TextValue "left"), Field "window" (WindowValue (window 3)), Field "to" (WindowValue (window 1))])
-            ]
+        @?= passThree
     -- Positive control: a move onto the tag the window is on passes nothing.
     debugFacts (moveToTag defaultArrival focusNeighbor byShownOrder termTag (window 3) three) @?= []
 

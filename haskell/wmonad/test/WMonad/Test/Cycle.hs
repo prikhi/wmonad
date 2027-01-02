@@ -22,7 +22,7 @@ import Data.Word (Word64)
 import WMonad.Core (Effect (SetGeometry), Event (Event), EventKind (WindowClosed, WindowOpened), Time (Time), defaultConfig, savedState, update)
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect (Rect))
-import WMonad.Core.Log (Filter (Filter), Threshold (Off), runLogW)
+import WMonad.Core.Log (Filter (Filter), LogW, Threshold (Off), runLogW)
 import WMonad.Core.Model (Model, connectOutput, defaultArrival, defaultConnection, emptyModel, insertWindow)
 import WMonad.Core.Model.Base (modelWindows)
 import WMonad.Core.Model.Tag (NameError, OutputId, TagId (TagId), defaultTagNames, mkOutputId)
@@ -30,7 +30,6 @@ import WMonad.Core.Model.Window (WindowProps (WindowProps), windowIdFromWire)
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Runtime.Frame (encodeFrame)
 import WMonad.Runtime.Manage (wireCommand)
-import WMonad.Test (unlogged)
 
 {- | The model: output @DP-1@ showing tag @1@, and windows 1 to 100, window
 @n@ on the stock tag at @n mod 9@, so tag @1@ holds 11 of them.
@@ -63,6 +62,10 @@ cycleStep i model = (stepped, effects, encodeFrame (S.ManageFinish (fromIntegral
   where
     kind = if odd i then WindowOpened (windowIdFromWire churned) (props churned) else WindowClosed (windowIdFromWire churned)
     ((stepped, effects), _) = runLogW (Filter Off []) (update defaultConfig (Event (Time (fromIntegral i)) kind) model)
+
+-- | Pure code run with every record held back.
+unlogged :: LogW a -> a
+unlogged = fst . runLogW (Filter Off [])
 
 -- | The windows the model holds.
 heldWindows :: Model -> Int

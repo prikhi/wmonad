@@ -40,7 +40,6 @@ import Codec.CBOR.Write (toStrictByteString)
 import Control.Monad (foldM, replicateM, when)
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as Lazy
-import Data.Either (fromRight)
 import Data.Foldable (minimumBy, toList)
 import Data.Kind (Type)
 import Data.List (elemIndex)
@@ -389,7 +388,7 @@ restoreSaved arrival landing order names saved model = withLayouts <$> foldM rel
         floatAgain
             w
             ( case opened of
-                Right placed -> placed
+                Right landed -> landed
                 Left _ -> built
             )
     {- A window that floated, on an output that is gone or while it waited,
