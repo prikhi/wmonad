@@ -1025,6 +1025,36 @@ fn waits_check_gives_a_branch_check_its_base() {
 }
 
 #[test]
+fn waits_frozen_vectors_checks_the_branch_in_the_current_folder() {
+    let repo = Repo::init();
+    repo.commit(
+        &[("protocol/vectors/1.0/session/Hello.cbor", "base\n")],
+        "base",
+    );
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    repo.commit(
+        &[("protocol/vectors/1.0/session/Hello.cbor", "edited\n")],
+        "edit",
+    );
+    let out = xtask_in(
+        Some(repo.path()),
+        &["check", "frozen-vectors", "--base", "master"],
+    );
+    assert_exit!("the run against the base before the edit", 1, &out);
+    assert_contains!(
+        "what the run printed as errors",
+        "frozen-vectors: protocol/vectors/1.0/session/Hello.cbor: this vector changed.",
+        &String::from_utf8_lossy(&out.stderr)
+    );
+    // Positive control: against itself the branch changes nothing.
+    let same = xtask_in(
+        Some(repo.path()),
+        &["check", "--base", "topic", "frozen-vectors"],
+    );
+    assert_exit!("the run against the branch itself", 0, &same);
+}
+
+#[test]
 fn waits_check_gives_a_message_check_its_file() {
     let repo = Repo::init();
     write_file(&repo.path().join("good.txt"), "Fix The Crash\n\nWhy.\n");

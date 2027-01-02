@@ -1,0 +1,302 @@
+//! `frozen-vectors`: a vector the merge base holds never changes or goes
+//! (`docs/agents/protocol.md`, "Rules").
+//!
+//! `just gen` writes a missing vector and never rewrites one. A hand edit
+//! both codecs still decode, or a removed vector, passes `gen`. This
+//! check covers what `gen` cannot see: a vector of the merge base,
+//! edited or removed by hand, against the branch this one merges into.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use check_engine::{Place, Refusal};
+use thiserror::Error;
+
+use crate::codegen::vectors::VECTORS;
+use crate::files::{GitError, git_stdout, merge_base};
+
+/// What `frozen-vectors` refuses.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FrozenVectors {
+    /// A vector the merge base holds, with different bytes at `HEAD`.
+    Changed {
+        /// The vector, from the repository root.
+        path: String,
+    },
+    /// A vector the merge base holds, gone at `HEAD`.
+    Removed {
+        /// The vector, from the repository root.
+        path: String,
+    },
+}
+
+impl From<FrozenVectors> for Refusal {
+    fn from(found: FrozenVectors) -> Self {
+        let (path, what) = match found {
+            FrozenVectors::Changed { path } => (path, "this vector changed."),
+            FrozenVectors::Removed { path } => (path, "this vector went."),
+        };
+        Self::new(
+            Place::File(path.into()),
+            what,
+            "Put it back as it was: a vector is never edited or removed. A new message or version gets a new vector, which `just gen` writes.",
+        )
+    }
+}
+
+/// Why the vectors could not be compared with the base's.
+#[derive(Debug, Error)]
+pub(crate) enum FrozenVectorsError {
+    /// Git could not find the merge base or list the vectors.
+    #[error(transparent)]
+    Git(#[from] GitError),
+}
+
+/// Check the vectors at `HEAD` in `dir` against the ones at its merge base
+/// with `base`, the branch it merges into, such as `origin/master`.
+///
+/// # Errors
+///
+/// Fails when git cannot find the merge base or list the vectors.
+pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<FrozenVectors>, FrozenVectorsError> {
+    let merge_base = merge_base(dir, base)?;
+    let before = vectors_at(dir, &merge_base)?;
+    let after = vectors_at(dir, "HEAD")?;
+    Ok(before
+        .into_iter()
+        .filter_map(|(path, oid)| match after.get(&path) {
+            Some(after_oid) if *after_oid == oid => None,
+            Some(_) => Some(FrozenVectors::Changed { path }),
+            None => Some(FrozenVectors::Removed { path }),
+        })
+        .collect())
+}
+
+/// Each vector at `commit`, by its path from the root and its blob id.
+///
+/// # Errors
+///
+/// Fails when git cannot list the vectors at `commit`.
+fn vectors_at(dir: &Path, commit: &str) -> Result<BTreeMap<String, String>, FrozenVectorsError> {
+    let listed = git_stdout(dir, &["ls-tree", "-r", "-z", commit, "--", VECTORS])?;
+    let mut found = BTreeMap::new();
+    for entry in listed.split('\0') {
+        if let Some((header, path)) = entry.split_once('\t') {
+            if let Some(oid) = header.split_whitespace().nth(2) {
+                found.insert(path.to_owned(), oid.to_owned());
+            }
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use test_assert::{assert_len, assert_matches, assert_same_elements};
+
+    use super::*;
+    use crate::support::Repo;
+
+    /// A repository whose master holds `base` and a topic branch that
+    /// commits `topic`.
+    #[track_caller]
+    fn branch(base: &[(&str, &str)], topic: &[(&str, &str)]) -> Repo {
+        let repo = Repo::init();
+        let mut files = vec![("README.md", "base\n")];
+        files.extend_from_slice(base);
+        repo.commit(&files, "base");
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        repo.commit(topic, "change");
+        repo
+    }
+
+    /// What the check refuses on that branch.
+    #[track_caller]
+    fn refusals(base: &[(&str, &str)], topic: &[(&str, &str)]) -> Vec<FrozenVectors> {
+        run(branch(base, topic).path(), "master").unwrap()
+    }
+
+    #[test]
+    fn waits_an_added_vector_passes() {
+        assert_eq!(
+            refusals(
+                &[("protocol/vectors/1.0/session/Hello.cbor", "base\n")],
+                &[("protocol/vectors/1.0/session/Hello.expected.cbor", "new\n")],
+            ),
+            []
+        );
+    }
+
+    #[test]
+    fn waits_an_edited_vector_is_refused() {
+        let found = refusals(
+            &[("protocol/vectors/1.0/session/Hello.cbor", "base\n")],
+            &[("protocol/vectors/1.0/session/Hello.cbor", "edited\n")],
+        );
+        assert_eq!(
+            found,
+            [FrozenVectors::Changed {
+                path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
+            }]
+        );
+        assert_eq!(
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File("protocol/vectors/1.0/session/Hello.cbor".into()),
+                "this vector changed.",
+                "Put it back as it was: a vector is never edited or removed. A new message or version gets a new vector, which `just gen` writes."
+            )
+        );
+    }
+
+    #[test]
+    fn waits_a_vector_with_non_utf8_bytes_edited_is_refused() {
+        let repo = branch(
+            &[("protocol/vectors/1.0/session/Hello.cbor", "base\n")],
+            &[],
+        );
+        std::fs::write(
+            repo.path().join("protocol/vectors/1.0/session/Hello.cbor"),
+            [0, 0xff, 0xfe],
+        )
+        .unwrap();
+        repo.commit(&[], "binary");
+        assert_eq!(
+            run(repo.path(), "master").unwrap(),
+            [FrozenVectors::Changed {
+                path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn waits_a_removed_vector_is_refused() {
+        let repo = branch(
+            &[("protocol/vectors/1.0/session/Hello.cbor", "base\n")],
+            &[],
+        );
+        std::fs::remove_file(repo.path().join("protocol/vectors/1.0/session/Hello.cbor")).unwrap();
+        repo.commit(&[], "remove");
+        let found = run(repo.path(), "master").unwrap();
+        assert_eq!(
+            found,
+            [FrozenVectors::Removed {
+                path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
+            }]
+        );
+        assert_eq!(
+            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::new(
+                Place::File("protocol/vectors/1.0/session/Hello.cbor".into()),
+                "this vector went.",
+                "Put it back as it was: a vector is never edited or removed. A new message or version gets a new vector, which `just gen` writes."
+            )
+        );
+    }
+
+    #[test]
+    fn waits_a_renamed_vector_is_refused_at_its_old_path() {
+        let repo = branch(
+            &[("protocol/vectors/1.0/session/Hello.cbor", "base\n")],
+            &[],
+        );
+        repo.git(&[
+            "mv",
+            "protocol/vectors/1.0/session/Hello.cbor",
+            "protocol/vectors/1.0/session/HelloCopy.cbor",
+        ]);
+        repo.commit(&[], "rename");
+        assert_eq!(
+            run(repo.path(), "master").unwrap(),
+            [FrozenVectors::Removed {
+                path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn waits_an_edited_vector_under_invalid_is_refused() {
+        assert_eq!(
+            refusals(
+                &[("protocol/vectors/invalid/truncated.cbor", "base\n")],
+                &[("protocol/vectors/invalid/truncated.cbor", "edited\n")],
+            ),
+            [FrozenVectors::Changed {
+                path: "protocol/vectors/invalid/truncated.cbor".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn waits_a_mode_only_change_passes() {
+        let repo = branch(
+            &[("protocol/vectors/1.0/session/Hello.cbor", "base\n")],
+            &[],
+        );
+        let path = repo.path().join("protocol/vectors/1.0/session/Hello.cbor");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        repo.commit(&[], "mode");
+        assert_eq!(run(repo.path(), "master").unwrap(), []);
+    }
+
+    #[test]
+    fn waits_two_edited_vectors_give_two_refusals() {
+        let found = refusals(
+            &[
+                ("protocol/vectors/1.0/session/Hello.cbor", "base\n"),
+                ("protocol/vectors/1.0/session/SessionStart.cbor", "base\n"),
+            ],
+            &[
+                ("protocol/vectors/1.0/session/SessionStart.cbor", "edited\n"),
+                ("protocol/vectors/1.0/session/Hello.cbor", "edited\n"),
+            ],
+        );
+        assert_same_elements!(
+            "the refusals of two edited vectors",
+            &[
+                FrozenVectors::Changed {
+                    path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
+                },
+                FrozenVectors::Changed {
+                    path: "protocol/vectors/1.0/session/SessionStart.cbor".to_owned()
+                },
+            ],
+            &found
+        );
+        assert_len!("the refusals of two edited vectors", 2, &found);
+    }
+
+    #[test]
+    fn waits_a_branch_with_no_change_under_vectors_passes() {
+        assert_eq!(
+            refusals(
+                &[("protocol/vectors/1.0/session/Hello.cbor", "base\n")],
+                &[("README.md", "topic\n")],
+            ),
+            []
+        );
+    }
+
+    #[test]
+    fn waits_a_merge_base_with_no_corpus_passes() {
+        assert_eq!(
+            refusals(&[], &[("protocol/vectors/1.0/session/Hello.cbor", "new\n")],),
+            []
+        );
+    }
+
+    #[test]
+    fn waits_an_unknown_base_is_an_error() {
+        let repo = branch(
+            &[("protocol/vectors/1.0/session/Hello.cbor", "base\n")],
+            &[],
+        );
+        assert_matches!(
+            "the run against a base that is not there",
+            run(repo.path(), "no-such-branch"),
+            Err(FrozenVectorsError::Git(_))
+        );
+    }
+}
