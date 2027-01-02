@@ -329,7 +329,8 @@ it. The session never ends because of the WM.
 compositor's diagnostic ring (section 9). Today the ring holds the WM's
 typed diagnostics and the compositor's own: a WM that did not start,
 exited, or that the compositor stopped, a refused hello, and a failed
-build on mod+q (section 6.2). Rollbacks join it with #69. So they show
+build on mod+q (section 6.2) or at the session's start (section 2.2).
+Rollbacks join it with #69. So they show
 even when the WM is dead. The next step of each of the compositor's own
 names the session's restart chord, such as super+alt+q in a nested
 window. A session with no restart chord to show gets the step to restart
@@ -394,7 +395,7 @@ packaged.
 | `wmonad init` | front door | M8 |
 | `<wm binary> --probe` | each built WM binary: prints the version list its `Hello` sends, and exits. The front door calls it | M2 |
 | `<wm binary> --check` | each built WM binary: loads the config values (keymap, rules) and prints diagnostics without connecting. The rebuild runs it before switching | M1 |
-| `wmonad-compositor --nested`, `--headless N`, each with `--build PROGRAM` and `--wm PROGRAM [ARG...]` | compositor flags that the front door and tests pass; `--wm` names the WM the supervisor starts, and `--build` the front door whose `build --json` mod+q runs. Users run `wmonad --nested` | M0 |
+| `wmonad-compositor --nested`, `--headless N`, each with `--build PROGRAM`, `--build-failed JSON` and `--wm PROGRAM [ARG...]` | compositor flags that the front door and tests pass; `--wm` names the WM the supervisor starts, `--build` the front door whose `build --json` mod+q runs, and `--build-failed` the failed result of a build that failed at the session's start. Users run `wmonad --nested` | M0 |
 | `wmonad-compositor --version` | the compositor: its version and the protocol version it speaks, as one line. `wmonad version` shows it | M0 |
 | `wmonad-compositor log [FLAGS]` | the compositor: renders the session file for `wmonad log`, with the renderer its stderr uses | M0 |
 | `wmonad-replay [--shrink]` | developer tool in the repository, not packaged | M1 |
@@ -2555,7 +2556,8 @@ record goes out after its cycle's answer, so its warning rides in the next
 answer. The compositor raises its own for a hello it refuses, and for a WM
 that does not start or exits by itself while it runs. It raises one for a
 build on mod+q that fails, ends without a result or cannot start (section
-6.2). It raises one too when it stops a WM for a fault in its session, or
+6.2). It raises one for a build that fails at the session's start (section
+2.2). It raises one too when it stops a WM for a fault in its session, or
 after the WM's connection closed while it still ran. Such a stop says what
 the WM did in plain words, and the log record of the session's end keeps
 the detail. When the connection closes or fails, the compositor first
