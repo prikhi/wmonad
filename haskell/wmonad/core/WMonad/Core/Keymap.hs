@@ -110,7 +110,7 @@ data ReservedChord
       RestartChord
     | -- | @M-S-q@: end the session.
       QuitChord
-    | -- | @C-M-\<Escape\>@: go back to the last good config.
+    | -- | @M-C-\<Escape\>@: go back to the last good config.
       RevertChord
     deriving stock (Eq, Show, Enum, Bounded)
 

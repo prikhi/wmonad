@@ -230,7 +230,7 @@ the reserved chords before it looks at the WM's bind table:
   with the DRM session (#90, M4a)
 - restart WM: the config chooses the chord, mod+q by default
 - quit: the config chooses the chord, mod+shift+q by default
-- revert generation: always `C-M-Escape`, planned (#654, M1)
+- revert generation: always `M-C-<Escape>`, planned (#654, M1)
 
 Today mod+q and mod+shift+q are the chords, since a config chooses no
 chord until the keymap exists (#51, M1).
@@ -243,7 +243,7 @@ names joined by `+`, such as `alt`. `just nested MOD` sets it.
 
 The WM cannot bind these chords: a keymap that binds one fails to load
 (section 5.5). Until the config chooses them (#51, M1), the load refuses
-their `M-` forms, `M-q`, `M-S-q` and `C-M-<Escape>`, where `M-` is the
+their `M-` forms, `M-q`, `M-S-q` and `M-C-<Escape>`, where `M-` is the
 session's mod. A binding of the same chord through another modifier,
 such as `M4-q` in a session whose mod is Super, loads. It never fires,
 since the compositor matches the reserved chords first. Once the config
@@ -279,7 +279,7 @@ handles.
 Decided: rollback catches a config that crashes or fails to load. It does
 not catch a config that loads fine but binds mod+q away or to nothing.
 That is why one chord stays fixed. The config cannot change or remove
-`C-M-Escape`, which reverts to the last good generation. Before
+`M-C-<Escape>`, which reverts to the last good generation. Before
 generations exist in M2, it restarts the WM with the stock config.
 
 **Deadlines.** One manage cycle is in flight at a time. If the WM has not
