@@ -298,9 +298,12 @@ data CheckFailure
       its order.
       -}
       CheckFound (NonEmpty Diagnostic)
-    | {- | The check gave no report that the front door reads: it exited
-      with this code, or was killed by the signal of its negative, for
-      this reason.
+    | {- | The check exited 1, as a config that fails to load does, but a
+      line of its report cannot be read, for this reason.
+      -}
+      CheckUnreadable String
+    | {- | The check ended without a report: it exited with this code, or
+      was killed by the signal of its negative, for this reason.
       -}
       CheckGaveNoReport Int String
     deriving stock (Eq, Show)
@@ -308,8 +311,9 @@ data CheckFailure
 {- | How the new WM's check went, from its exit code and its report's
 text, or why the report could not be read: nothing for a config that
 loads, which exits 0, and the failure otherwise. A check that exits 1
-reports each error. Any other exit, or a report that is missing or
-cannot be read, is a check that gave no report.
+reports each error, and a line of its report that cannot be read is a
+report that does not read. Any other exit, or a missing report, is a
+check that gave no report.
 -}
 judgeCheck :: ExitCode -> Either String String -> Maybe CheckFailure
 judgeCheck code report = case code of
@@ -317,7 +321,7 @@ judgeCheck code report = case code of
     ExitFailure 1 -> Just $ case readCheckReport <$> report of
         Right (Right (first : rest)) -> CheckFound (first :| rest)
         Right (Right []) -> CheckGaveNoReport 1 "it reported no error"
-        Right (Left unreadable) -> CheckGaveNoReport 1 (unreadableMessage unreadable)
+        Right (Left unreadable) -> CheckUnreadable (unreadableMessage unreadable)
         Left why -> CheckGaveNoReport 1 ("its report could not be read: " <> why)
     ExitFailure n
         | n < 0 -> Just (CheckGaveNoReport n ("it was killed by signal " <> show (negate n)))
@@ -358,7 +362,10 @@ failureWord = \case
     StepFailed{} -> "step-failed"
     NoBinary{} -> "left-no-wm"
     CannotWrite{} -> "cannot-write"
-    CheckFailed{} -> "check-failed"
+    CheckFailed _ failure -> case failure of
+        CheckFound{} -> "check-found-errors"
+        CheckUnreadable{} -> "check-unreadable"
+        CheckGaveNoReport{} -> "check-gave-no-report"
 
 {- | The message for an event. Paths under the home folder, the first
 argument, show as @~@.
@@ -484,9 +491,15 @@ describeFailure home layout Failed{failedWhy, failedLog} =
                 <> errorsWord (length found)
                 <> ", so the WM that built before stays."
                 <> outputIn
+        CheckFailed binary (CheckUnreadable why) ->
+            checkLine (short binary)
+                <> ": the new WM's check of its config wrote a report that wmonad cannot read, because "
+                <> why
+                <> ", so the WM that built before stays."
+                <> outputIn
         CheckFailed binary (CheckGaveNoReport _ why) ->
             checkLine (short binary)
-                <> ": the new WM's check of its config gave no report that wmonad reads, because "
+                <> ": the new WM's check of its config ended without a report, because "
                 <> why
                 <> ", so the WM that built before stays."
                 <> outputIn

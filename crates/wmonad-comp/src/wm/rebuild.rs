@@ -136,9 +136,16 @@ pub enum BuildFailure {
     ToolMissing,
     /// The build could not write a folder it builds in.
     CannotWrite,
-    /// The new WM's check of its config failed: the config fails to load,
-    /// or the check gave no report.
-    CheckFailed,
+    /// The new WM's check of its config found errors in it, which the
+    /// lines before the result list.
+    CheckFoundErrors,
+    /// The new WM's check of its config wrote a report that the front door
+    /// could not read.
+    CheckUnreadable,
+    /// The new WM's check of its config ended without a report: it exited
+    /// with a code other than 0 or 1, was killed, could not start, or
+    /// wrote none.
+    CheckGaveNoReport,
 }
 
 impl BuildFailure {
@@ -150,7 +157,9 @@ impl BuildFailure {
             Self::LeftNoWm => "left-no-wm",
             Self::ToolMissing => "tool-missing",
             Self::CannotWrite => "cannot-write",
-            Self::CheckFailed => "check-failed",
+            Self::CheckFoundErrors => "check-found-errors",
+            Self::CheckUnreadable => "check-unreadable",
+            Self::CheckGaveNoReport => "check-gave-no-report",
         }
     }
 }
@@ -848,7 +857,7 @@ fn check_diagnostics(failure: BuildFailure, counted: Option<usize>, listed: &[St
         found: None,
         unreadable: None,
     };
-    if failure != BuildFailure::CheckFailed {
+    if failure != BuildFailure::CheckFoundErrors {
         return none;
     }
     let counted = counted.unwrap_or(0);
@@ -995,10 +1004,10 @@ mod tests {
     fn a_failed_checks_result_reads_with_its_count_and_each_diagnostic_a_line() {
         assert_eq!(
             read_said(
-                r#"{"result":"failed","failure":"check-failed","message":"broke","log":"/l","diagnostics":2}"#
+                r#"{"result":"failed","failure":"check-found-errors","message":"broke","log":"/l","diagnostics":2}"#
             ),
             Some(Said::Result(Outcome::Failed {
-                failure: BuildFailure::CheckFailed,
+                failure: BuildFailure::CheckFoundErrors,
                 message: "broke".to_owned(),
                 log: Some("/l".to_owned()),
                 diagnostics: Some(2)
@@ -1010,7 +1019,19 @@ mod tests {
                 diagnostic: "a0".to_owned()
             })
         );
-        assert_eq!(BuildFailure::CheckFailed.word(), "check-failed");
+        assert_eq!(
+            [
+                BuildFailure::CheckFoundErrors,
+                BuildFailure::CheckUnreadable,
+                BuildFailure::CheckGaveNoReport
+            ]
+            .map(BuildFailure::word),
+            [
+                "check-found-errors",
+                "check-unreadable",
+                "check-gave-no-report"
+            ]
+        );
     }
 
     #[test]
@@ -1043,7 +1064,7 @@ mod tests {
         let (diagnostic, text) = listed();
         assert_eq!(
             check_diagnostics(
-                BuildFailure::CheckFailed,
+                BuildFailure::CheckFoundErrors,
                 Some(2),
                 &[text.clone(), text.clone()]
             ),
@@ -1054,24 +1075,32 @@ mod tests {
         );
         // One that does not read gives none, with why.
         let not_hex = check_diagnostics(
-            BuildFailure::CheckFailed,
+            BuildFailure::CheckFoundErrors,
             Some(2),
             &[text.clone(), "zz".to_owned()],
         );
         assert_eq!(not_hex.found, None);
         assert_some!("why a listed diagnostic does not read", not_hex.unreadable);
         let not_a_diagnostic =
-            check_diagnostics(BuildFailure::CheckFailed, Some(1), &["a0".to_owned()]);
+            check_diagnostics(BuildFailure::CheckFoundErrors, Some(1), &["a0".to_owned()]);
         assert_some!("why bytes hold no diagnostic", not_a_diagnostic.unreadable);
         // Fewer lines than the result counts, as when one was cut, or more,
         // give none, with why.
-        let missing = check_diagnostics(BuildFailure::CheckFailed, Some(2), &[text.clone()]);
+        let missing = check_diagnostics(
+            BuildFailure::CheckFoundErrors,
+            Some(2),
+            std::slice::from_ref(&text),
+        );
         assert_eq!(missing.found, None);
         assert_eq!(
             missing.unreadable.as_deref(),
             Some("its result counts 2 diagnostics, and 1 came whole")
         );
-        let uncounted = check_diagnostics(BuildFailure::CheckFailed, None, &[text.clone()]);
+        let uncounted = check_diagnostics(
+            BuildFailure::CheckFoundErrors,
+            None,
+            std::slice::from_ref(&text),
+        );
         assert_some!(
             "why lines the result does not count do not read",
             uncounted.unreadable
@@ -1082,11 +1111,11 @@ mod tests {
             unreadable: None,
         };
         assert_eq!(
-            check_diagnostics(BuildFailure::CheckFailed, None, &[]),
+            check_diagnostics(BuildFailure::CheckFoundErrors, None, &[]),
             none
         );
         assert_eq!(
-            check_diagnostics(BuildFailure::CheckFailed, Some(0), &[]),
+            check_diagnostics(BuildFailure::CheckFoundErrors, Some(0), &[]),
             none
         );
         assert_eq!(

@@ -611,7 +611,9 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
         BuildFailure::LeftNoWm,
         BuildFailure::ToolMissing,
         BuildFailure::CannotWrite,
-        BuildFailure::CheckFailed,
+        BuildFailure::CheckFoundErrors,
+        BuildFailure::CheckUnreadable,
+        BuildFailure::CheckGaveNoReport,
     ]
     .into_iter()
     .map(|failure| build_failed(failure, "m", None, None, None, BuildAt::Rebuild).code)
@@ -627,6 +629,8 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
             Code::BuildLeftNoWm,
             Code::BuildToolMissing,
             Code::BuildCannotWrite,
+            Code::BuildCheckFailed,
+            Code::BuildCheckFailed,
             Code::BuildCheckFailed,
             Code::BuildNoResult,
             Code::BuildDidNotStart
@@ -686,7 +690,7 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
         .what
     );
     let unchecked = build_failed(
-        BuildFailure::CheckFailed,
+        BuildFailure::CheckGaveNoReport,
         "it exited with code 3",
         Some("~/build-error.log"),
         None,
@@ -695,7 +699,7 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
     );
     assert_contains!(
         "a failed check's what",
-        "check of its config gave no report, so the WM that runs keeps running: it exited with code 3",
+        "check of its config ended without a report, so the WM that runs keeps running: it exited with code 3",
         &unchecked.what
     );
     assert_contains!(
@@ -724,9 +728,35 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
     );
 }
 
+#[test]
+fn each_kind_of_failed_check_says_what_it_is_apart_from_the_others() {
+    for (at, ending) in [
+        (BuildAt::Rebuild, ", so the WM that runs keeps running: m"),
+        (BuildAt::Start, ", so the last WM that built starts: m"),
+    ] {
+        let whats = [
+            BuildFailure::CheckFoundErrors,
+            BuildFailure::CheckUnreadable,
+            BuildFailure::CheckGaveNoReport,
+        ]
+        .map(|failure| build_failed(failure, "m", None, None, None, at).what);
+        assert_contains!("errors it could not read", "could not read them", &whats[0]);
+        assert_contains!(
+            "a report that does not read",
+            "a report that wmonad could not read",
+            &whats[1]
+        );
+        assert_contains!("no report", "ended without a report", &whats[2]);
+        // Each says what follows from where the build ran.
+        for what in &whats {
+            assert_ends_with!("what a failed check says", ending, what);
+        }
+    }
+}
+
 /// Each diagnostic of a build that failed, of each kind, in a session
 /// whose restart chord is `restart`.
-fn each_failed_build(restart: Option<&str>) -> [Diagnostic; 7] {
+fn each_failed_build(restart: Option<&str>) -> [Diagnostic; 9] {
     [
         build_failed(
             BuildFailure::StepFailed,
@@ -761,7 +791,23 @@ fn each_failed_build(restart: Option<&str>) -> [Diagnostic; 7] {
             BuildAt::Rebuild,
         ),
         build_failed(
-            BuildFailure::CheckFailed,
+            BuildFailure::CheckFoundErrors,
+            "m",
+            None,
+            None,
+            restart,
+            BuildAt::Rebuild,
+        ),
+        build_failed(
+            BuildFailure::CheckUnreadable,
+            "m",
+            None,
+            None,
+            restart,
+            BuildAt::Rebuild,
+        ),
+        build_failed(
+            BuildFailure::CheckGaveNoReport,
             "m",
             None,
             None,

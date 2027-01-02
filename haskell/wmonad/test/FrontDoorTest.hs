@@ -437,9 +437,18 @@ failedStepMessage = do
 
 failureWords :: Assertion
 failureWords = do
-    let failures = [MissingConfig, MissingTool GhcRoute GhcTool, StepFailed (Step GhcTool []) 1 0, NoBinary GhcRoute, CannotWrite "/f" "full", CheckFailed "/wm" (CheckGaveNoReport 3 "it exited with code 3")]
-    map failureWord failures @?= ["missing-config", "tool-missing", "step-failed", "left-no-wm", "cannot-write", "check-failed"]
-    map keepsLog failures @?= [False, False, True, True, False, True]
+    let failures =
+            [ MissingConfig
+            , MissingTool GhcRoute GhcTool
+            , StepFailed (Step GhcTool []) 1 0
+            , NoBinary GhcRoute
+            , CannotWrite "/f" "full"
+            , CheckFailed "/wm" (CheckFound checkErrors)
+            , CheckFailed "/wm" (CheckUnreadable "a line is not hexadecimal")
+            , CheckFailed "/wm" (CheckGaveNoReport 3 "it exited with code 3")
+            ]
+    map failureWord failures @?= ["missing-config", "tool-missing", "step-failed", "left-no-wm", "cannot-write", "check-found-errors", "check-unreadable", "check-gave-no-report"]
+    map keepsLog failures @?= [False, False, True, True, False, True, True, True]
 
 noBinary :: Assertion
 noBinary = withScratch $ \(env, _) -> do
@@ -583,9 +592,9 @@ checkUnreadable = withScratch $ \scratch -> do
     (failure, _, _) <- buildChecking (checkingWm ["zz"] 1) scratch
     assertMatch
         "the failure"
-        (matching "a check that gave no report" (\case CheckFailed _ (CheckGaveNoReport 1 why) -> Just why; _ -> Nothing))
+        (matching "a report that does not read" (\case CheckFailed _ (CheckUnreadable why) -> Just why; _ -> Nothing))
         (failedWhy failure)
-        >>= assertContains "why the check gave no report" "is not hexadecimal"
+        >>= assertContains "why the report does not read" "is not hexadecimal"
 
 checkReportsNothing :: Assertion
 checkReportsNothing = withScratch $ \scratch@(env, _) -> do
@@ -626,7 +635,9 @@ failedCheckMessage = do
         assertContains "the message of an error the check found" fragment (messageText message)
     describeCheckErrors (Failed (NoBinary GhcRoute) kept) @?= []
     let crashed = messageText (describeFailure "/home/u" layout (Failed (CheckFailed binary (CheckGaveNoReport 3 "it exited with code 3")) kept))
-    assertContains "the message of a check that crashed" "gave no report that wmonad reads, because it exited with code 3, so the WM that built before stays." crashed
+    assertContains "the message of a check that crashed" "ended without a report, because it exited with code 3, so the WM that built before stays." crashed
+    let unreadable = messageText (describeFailure "/home/u" layout (Failed (CheckFailed binary (CheckUnreadable "a line is not hexadecimal")) kept))
+    assertContains "the message of a report that does not read" "wrote a report that wmonad cannot read, because a line is not hexadecimal, so the WM that built before stays." unreadable
     messageText (describeEvent "/home/u" layout (CheckStarted binary)) @?= "checking the config's values: /home/u/.local/state/wmonad/generations/new/wmonad --check"
 
 -- | The stand-in role of a WM whose config has 'hundredErrors' as its keys.
@@ -709,7 +720,7 @@ buildJsonCheckFailed = withScratch $ \scratch@(env, bin) -> do
     (code, json) <- runBuildJson scratch
     code @?= ExitFailure 1
     let result = last json
-    field "failure" result @?= textField "check-failed"
+    field "failure" result @?= textField "check-found-errors"
     field "log" result @?= Just (Aeson.String (T.pack (layoutFailedLog (layoutOf (standInEnv env)))))
     -- The result counts the diagnostics, and the lines before it list each.
     field "diagnostics" result @?= Just (Aeson.toJSON (2 :: Int))

@@ -150,12 +150,14 @@ enum Code {
   // threw. The config fails to load as for a string that is no key, above.
   CODE_CONFIG_VALUE_THREW = 19 [(wmonad.value_since) = 8];
   // The new WM's check of its config on mod+q, its --check run, failed and
-  // gave no diagnostic the front door could read: it crashed, exited with
-  // a code other than 0 or 1, or printed what is no diagnostic. The old WM
-  // keeps running. The compositor raises it. Its next step names the kept
-  // build log, which holds what the check wrote on its stderr. A check
-  // that gives diagnostics raises no code of its own: each of its
-  // diagnostics enters the ring.
+  // gave no diagnostic the compositor could read: it ended without a
+  // report, as when it crashed, was killed or could not start, or it wrote
+  // a report that does not read, or the lines of the diagnostics it found
+  // did not come whole. The old WM keeps running. The compositor raises
+  // it, with what says which, and its next step names the kept build log,
+  // which holds what the check wrote on its stdout and stderr. A check
+  // whose diagnostics read raises no code of its own: each of them enters
+  // the ring.
   CODE_BUILD_CHECK_FAILED = 20 [(wmonad.value_since) = 8];
   // A value of the config ran past the config's step budget when the WM's
   // load forced it, so the load stopped it: any value whose throw the code

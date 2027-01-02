@@ -162,10 +162,20 @@ pub fn build_failed(
             "The config could not build",
             "Make room on the disk, or let wmonad write the folder the message names",
         ),
-        BuildFailure::CheckFailed => (
+        BuildFailure::CheckFoundErrors => (
             Code::BuildCheckFailed,
-            "The new WM's check of its config gave no report",
-            "Fix what the check wrote in the build's output",
+            "The new WM's check of its config found errors, but the compositor could not read them",
+            "Run wmonad build in a terminal to see each error, and fix them",
+        ),
+        BuildFailure::CheckUnreadable => (
+            Code::BuildCheckFailed,
+            "The new WM's check of its config wrote a report that wmonad could not read",
+            "Build the config with the same wmonad version as the wmonad command, since another version's report may not read",
+        ),
+        BuildFailure::CheckGaveNoReport => (
+            Code::BuildCheckFailed,
+            "The new WM's check of its config ended without a report",
+            "Run wmonad build in a terminal to see how the check ends, and fix the cause",
         ),
     };
     let what = match at {

@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use smithay::input::keyboard::Keysym;
+use test_assert::{assert_contains, assert_not_contains};
 use wmonad_comp::chords::{BusyPolicy, Chord, Mods, ReservedAction, ReservedChords};
 use wmonad_comp::diag::build_excerpt;
 use wmonad_comp::headless::Headless;
@@ -250,7 +251,7 @@ fn waits_a_failed_check_raises_each_diagnostic_it_lists_and_keeps_the_old_wm() {
         rig.mod_q();
         let failed = rig.until_logged("the new WM's config fails to load; the WM keeps running", 1);
         assert_eq!(failed.level, Level::Warn);
-        assert_eq!(text(&failed, "failure"), Some("check-failed"));
+        assert_eq!(text(&failed, "failure"), Some("check-found-errors"));
         assert_eq!(field(&failed, "diagnostics"), Some(&Value::Uint(2)));
         // One diagnostic for each the check listed, in its order, and no
         // diagnostic of the compositor's own.
@@ -275,13 +276,75 @@ fn waits_a_failed_check_whose_diagnostics_do_not_read_raises_the_compositors_own
 
             rig.mod_q();
             let failed = rig.until_logged("the config's build failed; the WM keeps running", 1);
-            assert_eq!(text(&failed, "failure"), Some("check-failed"));
+            assert_eq!(text(&failed, "failure"), Some("check-found-errors"));
             assert_eq!(
                 text(&failed, "unreadable").is_some(),
                 !listed.is_empty(),
                 "the record says why a listed diagnostic does not read: {listed:?}"
             );
             assert_eq!(diagnostic_codes(&rig), ["WMONAD-0020"]);
+            // It says the check found errors it could not read, and where
+            // to see them.
+            let raised = rig.until_logged("a diagnostic", 1);
+            assert_contains!(
+                "what the diagnostic says",
+                "found errors, but the compositor could not read them",
+                text(&raised, "what").unwrap_or_default()
+            );
+            assert_contains!(
+                "the diagnostic's next step",
+                "Run wmonad build in a terminal to see each error",
+                text(&raised, "next").unwrap_or_default()
+            );
+            assert_eq!(starts(&started.old), 1);
+        });
+    }
+}
+
+#[test]
+fn waits_a_check_that_gave_no_report_or_one_that_does_not_read_says_which() {
+    // What the front door says of each, and what the compositor's
+    // diagnostic must say and must not.
+    for (failure, says, next, never) in [
+        (
+            "check-unreadable",
+            "wrote a report that wmonad could not read",
+            "the same wmonad version",
+            "Run wmonad build",
+        ),
+        (
+            "check-gave-no-report",
+            "ended without a report",
+            "Run wmonad build in a terminal to see how the check ends",
+            "report",
+        ),
+    ] {
+        capturing("info", |hub| {
+            let mut rig = Rig::new(hub);
+            let started = rig.start(|_| {
+                FakeBuild::answering(
+                    &[json!({"result": "failed", "failure": failure, "message": "the check of the new WM", "log": "/build.log"})],
+                    Gate::Open,
+                )
+            });
+
+            rig.mod_q();
+            let failed = rig.until_logged("the config's build failed; the WM keeps running", 1);
+            assert_eq!(text(&failed, "failure"), Some(failure));
+            assert_eq!(diagnostic_codes(&rig), ["WMONAD-0020"]);
+            let raised = rig.until_logged("a diagnostic", 1);
+            let what = text(&raised, "what").unwrap_or_default();
+            let step = text(&raised, "next").unwrap_or_default();
+            assert_contains!("what the diagnostic says", says, &what);
+            assert_contains!("the diagnostic's next step", next, &step);
+            // A check that gave no report gets no next step that points at one.
+            assert_not_contains!(
+                "the next step before the log's path",
+                never,
+                step.split(" The build's whole output")
+                    .next()
+                    .unwrap_or_default()
+            );
             assert_eq!(starts(&started.old), 1);
         });
     }

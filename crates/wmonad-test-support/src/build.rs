@@ -127,7 +127,7 @@ impl FakeBuild {
                 .iter()
                 .map(|diagnostic| json!({"diagnostic": diagnostic})),
         );
-        lines.push(json!({"result": "failed", "failure": "check-failed", "message": "the config fails to load", "log": "/build.log", "diagnostics": listed.len()}));
+        lines.push(json!({"result": "failed", "failure": "check-found-errors", "message": "the config fails to load", "log": "/build.log", "diagnostics": listed.len()}));
         Self::answering(&lines, Gate::Open)
     }
 

@@ -2091,20 +2091,24 @@ Before a new WM binary replaces the slot's, the front door runs it in
 the config folder, as a stage of the build. It runs it with `--check`
 and a report file in the fresh build folder. The check's stdout and
 stderr go in the build log. The front door reads the report, one
-diagnostic in hexadecimal a line, then removes it. A check that fails is
-the kind `check-failed`, and the slot keeps the WM that built before, on
-mod+q and at the session's start alike. A check that finds errors in the
-config lists each diagnostic on a line of its own before the result:
+diagnostic in hexadecimal a line, then removes it. A check that fails
+keeps the WM that built before in the slot, on mod+q and at the
+session's start alike. Its kind says how it failed. The kind
+`check-found-errors` is a config that fails to load. The check lists
+each diagnostic on a line of its own before the result:
 `{"diagnostic":…}`, with its CBOR in hexadecimal. The result counts
 them. So a check with many errors stays under the compositor's cap on a
 line, the log hub's cap on a message of section 4.7. The compositor puts
 each in its ring as the WM made it. Lines that do not match the count,
-or do not read, get the compositor's own diagnostic instead. A check
-that crashes, or gives no report the front door reads, is a failed build
-too. The compositor then raises its own diagnostic, which names the kept
-log. The compositor logs each step. On `built` it ends the old WM and
-starts the new one, and on `no-config` it starts the stock WM with a
-notice that says how to start a config.
+or do not read, get the compositor's own diagnostic instead, which says
+it could not read them. The kind `check-unreadable` is a report that the
+front door cannot read, such as one from another wmonad version. The
+kind `check-gave-no-report` is a check that ended without a report: it
+crashed, was killed, could not start or wrote none. For these two the
+compositor raises its own diagnostic, which says which it was and names
+the kept log. The compositor logs each step. On `built` it ends the old
+WM and starts the new one, and on `no-config` it starts the stock WM
+with a notice that says how to start a config.
 
 On `failed` the compositor keeps the old WM. Its reader thread reads a
 kept log of up to 2 MiB whole. Of a longer one it reads the first MiB up
@@ -2617,13 +2621,14 @@ compositor raises its own for a hello it refuses, and for a WM that does
 not start or exits by itself while it runs. It raises one for a build on
 mod+q that fails, ends without a result or cannot start (section 6.2).
 It raises one for a build that fails at the session's start (section
-2.2). It raises one for a new WM whose check crashed or gave no report
-it reads, too. It raises one too when it stops a WM for a fault in its
-session, or after the WM's connection closed while it still ran. Such a
-stop says what the WM did in plain words, and the log record of the
-session's end keeps the detail. When the connection closes or fails, the
-compositor first waits the 500 ms an ended WM gets to exit, on its own
-clock. A WM that exits within that time exited by itself.
+2.2). It raises one for a new WM whose check ended without a report or
+wrote one that does not read, too. It raises one too when it stops a WM
+for a fault in its session, or after the WM's connection closed while it
+still ran. Such a stop says what the WM did in plain words, and the log
+record of the session's end keeps the detail. When the connection closes
+or fails, the compositor first waits the 500 ms an ended WM gets to
+exit, on its own clock. A WM that exits within that time exited by
+itself.
 
 The compositor keeps every diagnostic in one ring of 256, beside the log
 ring, and drops the oldest when it is full, counting each drop. It cuts
