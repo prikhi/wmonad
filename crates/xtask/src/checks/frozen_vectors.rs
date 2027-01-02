@@ -106,20 +106,7 @@ mod tests {
     use test_assert::{assert_len, assert_matches, assert_same_elements};
 
     use super::*;
-    use crate::support::Repo;
-
-    /// A repository whose master holds `base` and a topic branch that
-    /// commits `topic`.
-    #[track_caller]
-    fn branch(base: &[(&str, &str)], topic: &[(&str, &str)]) -> Repo {
-        let repo = Repo::init();
-        let mut files = vec![("README.md", "base\n")];
-        files.extend_from_slice(base);
-        repo.commit(&files, "base");
-        repo.git(&["checkout", "-q", "-b", "topic"]);
-        repo.commit(topic, "change");
-        repo
-    }
+    use crate::support::{Repo, branch};
 
     /// What the check refuses on that branch.
     #[track_caller]
@@ -136,23 +123,6 @@ mod tests {
         PathBuf::from(OsStr::from_bytes(&bytes))
     }
 
-    /// Stage everything in `repo` and commit it as `message`.
-    #[track_caller]
-    fn commit_raw(repo: &Repo, message: &str) {
-        repo.git(&["add", "-A"]);
-        repo.git(&[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.invalid",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            message,
-        ]);
-    }
-
     /// What the check refuses when a topic branch edits only the vector
     /// named `A<byte>.cbor`, of the two base vectors named with `0xfe`
     /// and `0xff` in that place.
@@ -164,10 +134,10 @@ mod tests {
             std::fs::create_dir_all(repo.path().join(path.parent().unwrap())).unwrap();
             std::fs::write(repo.path().join(&path), text).unwrap();
         }
-        commit_raw(&repo, "base");
+        repo.commit(&[], "base");
         repo.git(&["checkout", "-q", "-b", "topic"]);
         std::fs::write(repo.path().join(raw_path(byte)), "edited\n").unwrap();
-        commit_raw(&repo, "edit");
+        repo.commit(&[], "edit");
         run(repo.path(), "master").unwrap()
     }
 
