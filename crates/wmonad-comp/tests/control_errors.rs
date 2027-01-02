@@ -29,7 +29,7 @@ use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture, ROUNDS};
 use wmonad_test_support::fs::held_fifo;
 use wmonad_test_support::keys::{ENTER, Key, LEFT_ALT, LEFT_META, Q, chord};
-use wmonad_test_support::log::{capturing, field as log_field, with_message};
+use wmonad_test_support::log::{capturing, text, with_message};
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, missing_wm, version};
@@ -1103,14 +1103,6 @@ fn waits_a_failed_build_whose_restart_chord_cannot_be_shown_says_to_restart_the_
     assert_not_contains!("the failed build's next step", "press", next);
 }
 
-/// The text field `name` of a log draft, if it has one.
-fn log_text<'a>(draft: &'a wmonad_comp::log::Draft, name: &str) -> Option<&'a str> {
-    match log_field(draft, name) {
-        Some(wmonad_comp::log::Value::Text(text)) => Some(text),
-        _ => None,
-    }
-}
-
 /// The one diagnostic `wmonad msg errors` lists once a session started
 /// with `failed`, waiting for the start build's log to be read off the
 /// event loop.
@@ -1218,13 +1210,13 @@ fn waits_a_failed_build_at_start_whose_log_cannot_be_read_is_listed_without_an_e
         .collect();
         let [failed] = assert_exactly!("the records of the failed build at the start", logged);
         assert_eq!(failed.level, wmonad_comp::log::Level::Warn);
-        assert_eq!(log_text(&failed, "failure"), Some("step-failed"));
-        assert_eq!(log_text(&failed, "log"), Some(log.as_str()));
+        assert_eq!(text(&failed, "failure"), Some("step-failed"));
+        assert_eq!(text(&failed, "log"), Some(log.as_str()));
         assert!(
-            log_text(&failed, "unread").is_some(),
+            text(&failed, "unread").is_some(),
             "the record says why the log has no output"
         );
-        assert_eq!(log_text(&failed, "output"), None);
+        assert_eq!(text(&failed, "output"), None);
     });
 }
 
@@ -1255,7 +1247,7 @@ fn start_with_bad_line_logs_a_warning(line: &str) {
         .collect();
         let [warning] = assert_exactly!("the warning of the start build line", logged);
         assert_eq!(warning.level, wmonad_comp::log::Level::Warn);
-        assert_eq!(log_text(&warning, "line"), Some(line));
+        assert_eq!(text(&warning, "line"), Some(line));
     });
 }
 

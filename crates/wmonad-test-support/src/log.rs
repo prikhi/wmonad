@@ -82,6 +82,15 @@ pub fn field<'a>(draft: &'a Draft, name: &str) -> Option<&'a Value> {
         .map(|(_, value)| value)
 }
 
+/// The text of `draft`'s field `name`, if it has one and it is text.
+#[must_use]
+pub fn text<'a>(draft: &'a Draft, name: &str) -> Option<&'a str> {
+    match field(draft, name) {
+        Some(Value::Text(text)) => Some(text),
+        _ => None,
+    }
+}
+
 /// The drafts of the records among `records` whose message is
 /// `message`, oldest first.
 #[must_use]
