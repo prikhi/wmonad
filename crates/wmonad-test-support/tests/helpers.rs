@@ -653,6 +653,34 @@ fn assert_clean_exit_failure(binary: &mut Binary, wait: Duration, context: &str)
     })))
 }
 
+/// A `/bin/sh` child that writes `text` to stderr, makes a ready
+/// file in a folder the test owns, then sleeps. The ready file
+/// comes after the write, so waiting for it means the stderr is
+/// in the file `Binary` keeps, with no pause.
+#[track_caller]
+fn still_running(text: &str) -> (Binary, TempDir) {
+    let scratch = assert_ok!("a folder for the ready file", tempfile::tempdir());
+    let ready = scratch.path().join("ready");
+    let watch = watch_folder(scratch.path(), WatchFlags::CREATE);
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command
+            .args([
+                "-c",
+                &format!("echo {text} >&2; : > \"$1\"; exec sleep 60"),
+                "sh",
+            ])
+            .arg(&ready);
+    });
+    binary.wait_on_watch(Duration::from_secs(10), &watch, || {
+        if ready.exists() {
+            Ok(())
+        } else {
+            Err("the child made no ready file yet".to_owned())
+        }
+    });
+    (binary, scratch)
+}
+
 #[test]
 fn waits_binary_assert_exit_with_passes_when_the_child_exits_with_the_checked_status() {
     let mut binary = Binary::spawn("/bin/sh", |command| {
@@ -672,6 +700,11 @@ fn waits_binary_assert_exit_with_names_the_expected_status_context_and_stderr_on
         "echo wrong-status-stderr >&2; exit 3",
         Duration::from_secs(10),
     );
+    assert_contains!(
+        "the failure's message",
+        "the compositor's exit status",
+        &message
+    );
     assert_contains!("the failure's message", "exit code 7", &message);
     assert_contains!("the failure's message", "after the script ends", &message);
     assert_contains!("the failure's message", "wrong-status-stderr", &message);
@@ -679,9 +712,19 @@ fn waits_binary_assert_exit_with_names_the_expected_status_context_and_stderr_on
 
 #[test]
 fn waits_binary_assert_exit_with_names_the_expected_status_context_and_stderr_at_its_deadline() {
-    let message = assert_exit_with_failure(
-        "echo still-running >&2; exec sleep 60",
-        Duration::from_millis(200),
+    let (mut binary, _scratch) = still_running("still-running");
+    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.assert_exit_with(
+            Duration::from_millis(200),
+            "after the script ends",
+            &hint!("exit code 7"),
+            |status| status.code() == Some(7),
+        );
+    })));
+    assert_contains!(
+        "the failure's message",
+        "the compositor's exit within the wait",
+        &message
     );
     assert_contains!("the failure's message", "exit code 7", &message);
     assert_contains!("the failure's message", "after the script ends", &message);
@@ -706,6 +749,11 @@ fn waits_binary_assert_clean_exit_names_success_context_and_stderr_on_a_wrong_st
         Duration::from_secs(10),
         "after the script ends",
     );
+    assert_contains!(
+        "the failure's message",
+        "the compositor's exit status",
+        &message
+    );
     assert_contains!("the failure's message", "success", &message);
     assert_contains!("the failure's message", "after the script ends", &message);
     assert_contains!("the failure's message", "clean-wrong-stderr", &message);
@@ -713,13 +761,16 @@ fn waits_binary_assert_clean_exit_names_success_context_and_stderr_on_a_wrong_st
 
 #[test]
 fn waits_binary_assert_clean_exit_names_success_context_and_stderr_at_its_deadline() {
-    let mut binary = Binary::spawn("/bin/sh", |command| {
-        command.args(["-c", "echo clean-still-running >&2; exec sleep 60"]);
-    });
+    let (mut binary, _scratch) = still_running("clean-still-running");
     let message = assert_clean_exit_failure(
         &mut binary,
         Duration::from_millis(200),
         "after the script ends",
+    );
+    assert_contains!(
+        "the failure's message",
+        "the compositor's exit within the wait",
+        &message
     );
     assert_contains!("the failure's message", "success", &message);
     assert_contains!("the failure's message", "after the script ends", &message);
