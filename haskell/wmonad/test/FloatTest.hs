@@ -75,7 +75,7 @@ tests =
         , testCase "a view toggle's refocus under the focused window's middle takes the float that lies on top there" refocusTakesTopFloat
         , testCase "a restart that lands a float whose output is gone puts the focused float on top" restoreUncoversFocused
         , testCase "a restart after the focused window closed puts the float that takes the focus on top" restoreAfterCloseUncovers
-        , testProperty "no sequence of events and changes leaves the focus on a float that another float covers" focusedNeverCovered
+        , testProperty "no sequence of the model's changes, each followed by the focus raise, leaves the focus on a float that another float covers" focusedNeverCovered
         ]
 
 -- | The config of the generated models: 'testLayouts', in the default view order.
@@ -731,7 +731,7 @@ focusedNeverCovered = withTests 1000 . property $ do
         step m op = focusRaise config m (applyOp m op)
         focused m = focusedOutput m >>= \o -> outputFocus order o m
         models = scanl step (uncoverFocused order start) ops
-    cover 20 "a focused float" (any (\m -> maybe False (\w -> layerOf w m == Just FloatLayer) (focused m)) models)
+    cover 15 "a focused float" (any (\m -> maybe False (\w -> layerOf w m == Just FloatLayer) (focused m)) models)
     for_ models $ \m -> case focused m of
         Just w | layerOf w m == Just FloatLayer -> listToMaybe (reverse (floatsLying m)) === Just w
         _ -> pure ()

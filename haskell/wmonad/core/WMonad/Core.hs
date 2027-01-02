@@ -446,7 +446,7 @@ update config (Event now kind) model = do
     model' <- raised <$> apply config kind stamped
     pure (model', commands config model')
   where
-    -- A restore keeps the stacking the last WM saved, but for the focused float a landed one covers.
+    -- A restore keeps the stacking the last WM saved, but for a focused float another one covers.
     raised = case kind of
         StateRestored _ -> case configFocusRaise config of
             RaiseOnFocus -> uncoverFocused (configViewOrder config)
