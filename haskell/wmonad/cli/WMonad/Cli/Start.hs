@@ -237,7 +237,7 @@ filesystemBytes string = do
             | otherwise -> throwIO err
 
 {- | Whether an @encodeFS@ failure is the filesystem encoding's refusal
-of a character it cannot encode, the only failure it can give.
+of a character it cannot encode.
 -}
 encodingFailure :: IOException -> Bool
 encodingFailure err = ioeGetErrorType err == InvalidArgument && ioeGetLocation err == "recoverEncode"
