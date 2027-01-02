@@ -58,6 +58,7 @@ import GHC.Stack (HasCallStack, callStack, getCallStack, srcLocStartLine)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import WMonad.Core (Config)
 import WMonad.Core.Act (Act, Acted (actedModel), runAct)
 import WMonad.Core.ConfigCode (Blamed, blame)
 import WMonad.Core.Layout
