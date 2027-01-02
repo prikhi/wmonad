@@ -196,6 +196,48 @@ mod tests {
     }
 
     #[test]
+    fn waits_git_stdout_bytes_returns_git_stdout_unchanged_including_non_utf8_bytes() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tree(&[]);
+        run_git(dir.path(), &["init", "-q"]);
+        // A file named with a byte that is not UTF-8: `git ls-tree -z`
+        // prints the name's bytes as they are, ended by a NUL.
+        let path = PathBuf::from(OsStr::from_bytes(b"a\xff.md"));
+        fs::write(dir.path().join(&path), "x\n").unwrap();
+        run_git(dir.path(), &["add", "-A"]);
+        run_git(
+            dir.path(),
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "base",
+            ],
+        );
+        assert_eq!(
+            assert_ok!(
+                "the bytes git printed on stdout",
+                git_stdout_bytes(dir.path(), &["ls-tree", "-z", "--name-only", "HEAD"])
+            ),
+            [b'a', 0xff, b'.', b'm', b'd', 0]
+        );
+        // Plain text keeps its bytes and its final newline.
+        assert_eq!(
+            assert_ok!(
+                "the bytes of a plain git run",
+                git_stdout_bytes(dir.path(), &["rev-parse", "--is-inside-work-tree"])
+            ),
+            b"true\n".to_vec()
+        );
+    }
+
+    #[test]
     fn git_stdout_leaves_out_what_git_printed_on_stderr() {
         let dir = tree(&[("a.md", "")]);
         run_git(dir.path(), &["init", "-q"]);
