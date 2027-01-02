@@ -286,22 +286,24 @@ enum Token {
 /// unterminated string, a bad escape or a number that does not
 /// fit.
 fn tokenize(text: &str) -> Result<Vec<Token>, String> {
-    let mut chars = text.chars().peekable();
+    let chars: Vec<char> = text.chars().collect();
+    let mut pos = 0;
     let mut tokens = Vec::new();
-    while let Some(&ch) = chars.peek() {
+    while pos < chars.len() {
+        let ch = chars[pos];
         match ch {
             ch if ch.is_whitespace() => {
-                chars.next();
+                pos += 1;
             }
             '"' => {
-                chars.next();
-                tokens.push(Token::Str(read_string(&mut chars)?));
+                pos += 1;
+                tokens.push(Token::Str(read_string(&chars, &mut pos)?));
             }
             ch if ch.is_ascii_digit() => {
                 let mut digits = String::new();
-                while let Some(digit) = chars.peek().copied().filter(char::is_ascii_digit) {
-                    digits.push(digit);
-                    chars.next();
+                while pos < chars.len() && chars[pos].is_ascii_digit() {
+                    digits.push(chars[pos]);
+                    pos += 1;
                 }
                 tokens.push(Token::Number(
                     digits
@@ -311,24 +313,19 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             }
             ch if ch.is_alphabetic() || ch == '_' => {
                 let mut name = String::new();
-                // The first character is consumed on its own, so
-                // the loop below only decides what follows it.
-                if let Some(first) = chars.next() {
-                    name.push(first);
-                }
-                while let Some(part) = chars
-                    .peek()
-                    .copied()
-                    .filter(|part| part.is_alphanumeric() || *part == '_' || *part == '\'')
+                name.push(ch);
+                pos += 1;
+                while pos < chars.len()
+                    && (chars[pos].is_alphanumeric() || chars[pos] == '_' || chars[pos] == '\'')
                 {
-                    name.push(part);
-                    chars.next();
+                    name.push(chars[pos]);
+                    pos += 1;
                 }
                 tokens.push(Token::Ident(name));
             }
             '[' | ']' | '(' | ')' | ',' | ':' | '-' | '.' => {
                 tokens.push(Token::Punct(ch));
-                chars.next();
+                pos += 1;
             }
             _ => return Err(format!("unexpected character `{ch}`")),
         }
@@ -336,33 +333,46 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
     Ok(tokens)
 }
 
-/// A string literal from `chars`, past its opening quote.
-fn read_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<String, String> {
+/// A string literal from `chars`, past its opening quote, as GHC
+/// `show` writes it: the one-letter escapes, the named control
+/// escapes, a decimal escape taking every digit that follows it
+/// (`\&` is `show`'s separator before a digit that follows such
+/// an escape), and a hex escape. `pos` is left past the closing
+/// quote.
+fn read_string(chars: &[char], pos: &mut usize) -> Result<String, String> {
     let mut out = String::new();
     loop {
-        let Some(ch) = chars.next() else {
+        let Some(&ch) = chars.get(*pos) else {
             return Err("an unterminated string".to_owned());
         };
+        *pos += 1;
         match ch {
             '"' => return Ok(out),
             '\\' => {
-                let Some(esc) = chars.next() else {
+                let Some(&esc) = chars.get(*pos) else {
                     return Err("an unterminated string".to_owned());
                 };
+                *pos += 1;
                 match esc {
                     'n' => out.push('\n'),
                     'r' => out.push('\r'),
                     't' => out.push('\t'),
+                    'a' => out.push('\u{7}'),
+                    'b' => out.push('\u{8}'),
+                    'v' => out.push('\u{b}'),
+                    'f' => out.push('\u{c}'),
+                    // `show`'s separator: no character of its own.
+                    '&' => {}
                     '\\' => out.push('\\'),
                     '"' => out.push('"'),
                     '\'' => out.push('\''),
                     'x' => {
                         let mut digits = String::new();
-                        while let Some(digit) =
-                            chars.peek().copied().filter(char::is_ascii_hexdigit)
+                        while let Some(&digit) =
+                            chars.get(*pos).filter(|digit| digit.is_ascii_hexdigit())
                         {
                             digits.push(digit);
-                            chars.next();
+                            *pos += 1;
                         }
                         if digits.is_empty() {
                             return Err("a hex escape names no digits".to_owned());
@@ -376,23 +386,46 @@ fn read_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<S
                     }
                     digit if digit.is_ascii_digit() => {
                         let mut value = digit.to_digit(10).ok_or("not a digit")?;
-                        let mut count = 1;
-                        while count < 3 {
-                            let Some(next) = chars.peek().copied().filter(char::is_ascii_digit)
-                            else {
-                                break;
-                            };
+                        while let Some(&next) = chars.get(*pos).filter(|next| next.is_ascii_digit())
+                        {
                             value = value
                                 .checked_mul(10)
                                 .and_then(|value| value.checked_add(next.to_digit(10)?))
                                 .ok_or("a decimal escape does not fit")?;
-                            chars.next();
-                            count += 1;
+                            *pos += 1;
                         }
                         out.push(
                             char::from_u32(value)
                                 .ok_or_else(|| "a decimal escape names no character".to_owned())?,
                         );
+                    }
+                    'A'..='Z' => {
+                        // The longest name that matches wins, so
+                        // `\SOH` is one character and `\SOX` is
+                        // the character for `SO` then `X`. A name
+                        // is two or three letters, so look at at
+                        // most the two letters after the first.
+                        let rest: String = chars[*pos..].iter().take(2).collect();
+                        let mut letters = rest.chars();
+                        let second = letters.next();
+                        let (code, take) = if second.is_some()
+                            && letters.next().is_some()
+                            && let Some(code) = named_escape(&format!("{esc}{rest}"))
+                        {
+                            (code, 2)
+                        } else if second.is_some_and(|second| second.is_ascii_uppercase())
+                            && let Some(code) =
+                                named_escape(&format!("{esc}{}", second.expect("checked above")))
+                        {
+                            (code, 1)
+                        } else {
+                            return Err(format!("unknown escape `\\{esc}`"));
+                        };
+                        out.push(
+                            char::from_u32(code)
+                                .ok_or_else(|| "a named escape names no character".to_owned())?,
+                        );
+                        *pos += take;
                     }
                     _ => return Err(format!("unknown escape `\\{esc}`")),
                 }
@@ -400,6 +433,40 @@ fn read_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<S
             _ => out.push(ch),
         }
     }
+}
+
+/// The code point of a named control escape GHC `show` writes,
+/// such as `NUL` or `DEL`, or none for a name it does not write.
+fn named_escape(name: &str) -> Option<u32> {
+    Some(match name {
+        "NUL" => 0,
+        "SOH" => 1,
+        "STX" => 2,
+        "ETX" => 3,
+        "EOT" => 4,
+        "ENQ" => 5,
+        "ACK" => 6,
+        "SO" => 14,
+        "SI" => 15,
+        "DLE" => 16,
+        "DC1" => 17,
+        "DC2" => 18,
+        "DC3" => 19,
+        "DC4" => 20,
+        "NAK" => 21,
+        "SYN" => 22,
+        "ETB" => 23,
+        "CAN" => 24,
+        "EM" => 25,
+        "SUB" => 26,
+        "ESC" => 27,
+        "FS" => 28,
+        "GS" => 29,
+        "RS" => 30,
+        "US" => 31,
+        "DEL" => 127,
+        _ => return None,
+    })
 }
 
 /// A reader over a tix or mix file's tokens.
@@ -924,13 +991,56 @@ mod tests {
     fn string_escapes_read_as_the_characters_they_name() {
         let tokens = assert_ok!("the escapes", tokenize(r#""\n\r\t\\\"\x41\065\65\'""#));
         assert_eq!(tokens, vec![Token::Str("\n\r\t\\\"AAA'".to_owned())]);
-        // A decimal escape takes at most three digits: the
-        // fourth digit here is a character of its own.
+        // GHC `show` writes the control characters it names, not
+        // decimal escapes for them, and the one-letter escapes
+        // for the rest of the controls.
         assert_eq!(
-            assert_ok!("a three digit decimal escape", tokenize(r#""\0065""#)),
-            vec![Token::Str("\u{6}5".to_owned())]
+            assert_ok!("named escapes", tokenize(r#""\NUL\SOH\ACK\ESC\DEL""#)),
+            vec![Token::Str("\u{0}\u{1}\u{6}\u{1b}\u{7f}".to_owned())]
+        );
+        assert_eq!(
+            assert_ok!("one-letter escapes", tokenize(r#""\a\b\v\f""#)),
+            vec![Token::Str("\u{7}\u{8}\u{b}\u{c}".to_owned())]
+        );
+        // A decimal escape in GHC `show` output takes every
+        // digit that follows it, not three: `\0065` is the one
+        // character 65, and `\20000` is the one character 20000.
+        assert_eq!(
+            assert_ok!("a greedy decimal escape", tokenize(r#""\0065""#)),
+            vec![Token::Str("A".to_owned())]
+        );
+        assert_eq!(
+            assert_ok!("a five digit decimal escape", tokenize(r#""\20000""#)),
+            vec![Token::Str("\u{4e20}".to_owned())]
+        );
+        // `show` puts `\&` between a decimal escape and a digit
+        // that follows it, so the digit is a character of its
+        // own instead of joining the escape.
+        assert_eq!(
+            assert_ok!("a decimal escape before a digit", tokenize(r#""\128\&0""#)),
+            vec![Token::Str("\u{80}0".to_owned())]
+        );
+        assert_eq!(
+            assert_ok!("a decimal escape joining a digit", tokenize(r#""\1280""#)),
+            vec![Token::Str("\u{500}".to_owned())]
+        );
+        // A two-letter name is not eaten by a longer one that
+        // does not match, and a longer name wins over a shorter
+        // one that is its prefix.
+        assert_eq!(
+            assert_ok!("a short named escape", tokenize(r#""\SOX""#)),
+            vec![Token::Str("\u{e}X".to_owned())]
+        );
+        assert_eq!(
+            assert_ok!("a long named escape", tokenize(r#""\SOH1""#)),
+            vec![Token::Str("\u{1}1".to_owned())]
         );
         assert_err!("an unknown escape", tokenize(r#""\q""#));
+        assert_err!("an unknown named escape", tokenize(r#""\XYZ""#));
+        assert_err!(
+            "a decimal escape above the last character",
+            tokenize(r#""\1114112""#)
+        );
         // A decimal escape takes ASCII digits only. A Unicode
         // digit is an unknown escape, not a number, so the
         // error says so rather than naming a digit.
@@ -939,6 +1049,31 @@ mod tests {
         assert_err!("an unterminated string", tokenize("\"abc"));
         assert_err!("a hex escape with no digits", tokenize(r#""\x""#));
         assert_err!("a character the format does not use", tokenize("@"));
+    }
+
+    #[test]
+    fn a_mix_with_ghc_escapes_in_its_path_and_labels_parses() {
+        // A label written by `show` as `\a`, and a path written
+        // as the greedy decimal escape `\20000`, are the
+        // characters they name, not an error or a split escape.
+        let mix = SPIKE_MIX
+            .replacen("\"src/Spike.hs\"", r#""src/\20000.hs""#, 1)
+            .replacen("[\"unused\"]", r#"["\a"]"#, 1);
+        let (dir, tix_path, hpcdirs) =
+            tree_with(SPIKE_TIX, &[("mix", "spike-0.1-inplace/Spike", &mix)]);
+        let output = dir.path().join("coverage/haskell.lcov");
+        assert_ok!(
+            "the report with escaped path and label",
+            run(dir.path(), &tix_path, &hpcdirs, &output)
+        );
+        let report = fs::read_to_string(&output).expect("the report");
+        assert!(
+            report.contains(&format!(
+                "SF:{}/haskell/wmonad/src/\u{4e20}.hs\n",
+                dir.path().display()
+            )),
+            "the report: {report}"
+        );
     }
 
     #[test]
