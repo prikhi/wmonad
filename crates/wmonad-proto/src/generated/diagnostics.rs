@@ -136,36 +136,38 @@ pub enum Code {
     /// such key, with its first binding's place as its location. The config
     /// fails to load as for a string that is no key, above.
     KeyReserved,
-    /// A value of the config threw when the WM's load forced it: the config
-    /// itself, its tags, its layouts and their names, or a binding's action,
-    /// key, description or group. The WM's load raises it, with what threw as
-    /// its subject and the binding's place as its location when a binding
-    /// threw. The config fails to load as for a string that is no key, above.
+    /// A value of the config threw when the WM's load forced it. Such a value
+    /// is the config itself, its tags, its layouts and their names, or a
+    /// binding's action, key, description or group. The WM's load raises it.
+    /// Its subject is what threw, and its location is the binding's place when
+    /// a binding threw. The config fails to load as for a string that is no
+    /// key, above.
     ConfigValueThrew,
-    /// The new WM's check of its config, its --check run on mod+q or at the
-    /// session's start, failed and gave no diagnostic the compositor could
-    /// read: it ended without a report, as when it crashed, was killed or
-    /// could not start, or it wrote a report that does not read, or the lines
-    /// of the diagnostics it found did not come whole. On mod+q the old WM
-    /// keeps running, and at the session's start the last WM that built
-    /// starts. The compositor raises it, with what says which, and its next step names the kept build log,
-    /// which holds what the check wrote on its stdout and stderr. A check
-    /// whose diagnostics read raises no code of its own: each of them enters
-    /// the ring.
+    /// The new WM's check of its config failed and gave no diagnostic the
+    /// compositor could read. The check is its --check run, on mod+q or at the
+    /// session's start. It ended without a report, as when it crashed, was
+    /// killed or could not start. Or it wrote a report that does not read, or
+    /// the lines of its diagnostics did not come whole. On mod+q the old WM
+    /// keeps running. At the session's start the last WM that built starts.
+    /// The compositor raises it, with what says which. Its next step names the
+    /// kept build log, which holds the check's stdout and stderr. A check whose
+    /// diagnostics read raises no code of its own: each of them enters the
+    /// ring.
     BuildCheckFailed,
     /// A value of the config ran past the config's step budget when the WM's
-    /// load forced it, so the load stopped it: any value whose throw the code
-    /// for a value that threw, above, names. The WM's load raises it, with
-    /// the value as its subject and the binding's place as its location, as
-    /// for a throw. A throw and a run past the budget count apart. The config
-    /// fails to load as for a string that is no key, above.
+    /// load forced it, so the load stopped it. It covers each value the code
+    /// for a value that threw, above, names. The WM's load raises it, with the
+    /// value as its subject and the binding's place as its location. A throw
+    /// and a run past the budget count apart. The config fails to load as for
+    /// a string that is no key, above.
     ConfigValueRanPast,
-    /// The new WM's check of its config, its --check run on mod+q or at the
-    /// session's start, did not finish within the front door's time limit, so
-    /// the front door stopped it. On mod+q the old WM keeps running, and at
-    /// the session's start the last WM that built starts. The compositor raises it, with a next
-    /// step that names what to look for: a config value that never ends, or
-    /// a main that waits before it calls wmonad, and the kept build log.
+    /// The new WM's check of its config did not finish within the front door's
+    /// time limit, so the front door stopped it. The check is its --check run,
+    /// on mod+q or at the session's start. On mod+q the old WM keeps running.
+    /// At the session's start the last WM that built starts. The compositor
+    /// raises it, with a next step that names what to look for. That is a
+    /// config value that never ends, or a main that waits before it calls
+    /// wmonad. The next step also names the kept build log.
     BuildCheckTimedOut,
 }
 
