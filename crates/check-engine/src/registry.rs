@@ -838,6 +838,15 @@ mod tests {
         Err(CouldNotRun::from(std::io::Error::other("broken")))
     }
 
+    /// A Branch check that refuses one thing.
+    fn branch_refuses(_: &Input<'_>, _: &str) -> Result<Vec<Refusal>, CouldNotRun> {
+        Ok(vec![Refusal::new(
+            crate::refusal::Place::Nowhere,
+            "bad.",
+            "Fix it.",
+        )])
+    }
+
     #[expect(
         clippy::unnecessary_wraps,
         reason = "it has the signature of a Message check"
@@ -1005,6 +1014,39 @@ mod tests {
             &report.checked()[1].outcome,
             Outcome::Passed
         );
+    }
+
+    #[test]
+    fn a_branch_only_run_goes_on_after_a_check_refuses() {
+        BASES.take();
+        let entries = [
+            crate::testing::with_kind(
+                "refusing",
+                "a branch check",
+                Kind::Branch {
+                    check: branch_refuses,
+                },
+            ),
+            crate::testing::with_kind(
+                "second",
+                "a branch check",
+                Kind::Branch {
+                    check: branch_seen_second,
+                },
+            ),
+        ];
+        let report = branch_only(&entries);
+        assert_matches!(
+            "the outcome of the check that refuses",
+            &report.checked()[0].outcome,
+            Outcome::Refused(found) if found.len() == 1
+        );
+        assert_matches!(
+            "the outcome of the check after it",
+            &report.checked()[1].outcome,
+            Outcome::Passed
+        );
+        assert_eq!(BASES.take(), [("branch-two", Some("HEAD^1".to_owned()))]);
     }
 
     #[test]
