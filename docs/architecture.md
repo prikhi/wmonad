@@ -1435,7 +1435,7 @@ tags, for scratchpads and sticky windows (#112).
   floating window". Floating a hidden window raises it without the
   focus, which is fixed: the focus is only on shown windows. Once its tag
   shows, it lies above the floats raised before it, but under the
-  focused float, which stays on top (section 5.3).
+  focused float, which stays on top by default (section 5.3).
 - The rectangle that a tiled window takes when it floats is a named
   choice (ADR 0015), as #48 states. Its default is the size the window's
   program last asked for, and its other choice keeps the window's tiled
@@ -1692,7 +1692,13 @@ step, directional focus, the pointer and any other action, and for a
 float that arrives with the focus from another output. It holds too
 when the focus moves to another output whose focused window stays the
 same. An example is the pointer going from one output's float to a
-float that reaches onto that output from its own. The WM applies
+float that reaches onto that output from its own. A float that takes
+the focus of an output the focus is not on goes up too, under the
+focused float. A change that moves no focus can still let another float
+lie above the focused one: another output's float raised, or a float
+that a view toggle shows. The focused float then goes back on top. A
+change that neither moves the focus nor lets another float cover it
+raises nothing, so the saved state stays as it was. The WM applies
 the raise after each event and each change an action makes. Whether it
 does is `configFocusRaise`, a config value (ADR 0015). The default is
 `RaiseOnFocus`. `KeepStacking` leaves the floats as they lie, because

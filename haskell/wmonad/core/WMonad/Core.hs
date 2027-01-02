@@ -433,7 +433,8 @@ output the model does not hold, it changes nothing, with a debug record.
 A step asks for no warp: 'answerWarp' gives a whole answer's. The
 records are made under the session's log filter, and the filter never
 changes the model or the commands. A floating window that the event gives
-the focus goes above every other floating window when the config's
+the focus, or a focused one the event lets another floating window
+cover, goes above every other floating window when the config's
 'FocusRaise' says so ('focusRaise').
 -}
 update :: Config -> Event -> Model -> LogW (Model, [Effect])

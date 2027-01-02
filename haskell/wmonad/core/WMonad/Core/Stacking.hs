@@ -63,9 +63,10 @@ stackRaises :: [Layers w] -> [w]
 stackRaises outputs = concatMap (toList . layersTop) outputs <> map fst (sortOn snd (concatMap layersFloats outputs))
 
 {- | Whether a floating window that takes an output's focus goes above
-every other floating window: a config value (ADR 0015). It holds for
-every way the focus reaches a floating window, a move of one to another
-output included.
+every other floating window, and whether the focused one goes back on
+top when a change lets another floating window cover it: a config value
+(ADR 0015). It holds for every way the focus reaches a floating window,
+a move of one to another output included.
 -}
 type FocusRaise :: Type
 data FocusRaise

@@ -104,7 +104,8 @@ getModel :: Act Model
 getModel = Act (\_ done -> (done, doneModel done))
 
 {- | Replace the model. A floating window that takes an output's focus in
-the new model goes above every other floating window when the config's
+the new model, or a focused one that the new model lets another floating
+window cover, goes above every other floating window when the config's
 'WMonad.Core.Stacking.FocusRaise' says so, as 'focusRaise' raises it.
 -}
 putModel :: Model -> Act ()
