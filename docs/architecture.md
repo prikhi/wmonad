@@ -1700,8 +1700,9 @@ lie above the focused one: another output's float raised, or a float
 that a view toggle shows. The focused float then goes back on top. A
 change that neither moves the focus nor lets another float cover it
 raises nothing, so the saved state stays as it was. A restart through
-the state the last WM saved raises nothing either: the floats lie as
-they lay before mod+q. The WM applies
+the state the last WM saved keeps the floats as they lay before mod+q.
+Only a float it lands on another output, whose own output is gone, can
+cover the focused float, which then goes back on top. The WM applies
 the raise after each event and each change an action makes. Whether it
 does is `configFocusRaise`, a config value (ADR 0015). The default is
 `RaiseOnFocus`. `KeepStacking` leaves the floats as they lie, because

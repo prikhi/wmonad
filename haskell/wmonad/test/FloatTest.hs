@@ -14,14 +14,14 @@ import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
 import Data.List (nub, sort, sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Word (Word64)
 import GHC.Stack (HasCallStack)
 import Hedgehog (Gen, Property, PropertyT, assert, cover, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Test.Assert (assertJust, assertLeft, assertRight, assertRight_)
+import Test.Assert (assertJust, assertJust_, assertLeft, assertRight, assertRight_)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -73,6 +73,7 @@ tests =
         , testCase "an event that moves no focus leaves a focused float that another float covered where it lies" unmovedFocusKeepsStacking
         , testCase "a restart through the state the last WM saved keeps every output's floats in the order they lay" restoreKeepsStacking
         , testCase "a view toggle's refocus under the focused window's middle takes the float that lies on top there" refocusTakesTopFloat
+        , testCase "a restart that lands a float whose output is gone puts the focused float on top" restoreUncoversFocused
         ]
 
 -- | The config of the generated models: 'testLayouts', in the default view order.
@@ -672,6 +673,9 @@ restoreKeepsStacking = do
         restored = fst (updateUnlogged config (Event (Time 9) (StateRestored (savedState config live))) snapshot)
     floatsLying live @?= [window 1, window 3, window 2]
     (floatsLying restored, focusedOutput restored, outputFocus byShownOrder right restored) @?= ([window 1, window 3, window 2], Just right, Just (window 2))
+    -- A second restart that changes nothing saves the same state again.
+    let again = fst (updateUnlogged config (Event (Time 9) (StateRestored (savedState config restored))) snapshot)
+    savedState config again @?= savedState config restored
 
 refocusTakesTopFloat :: Assertion
 refocusTakesTopFloat = do
@@ -686,3 +690,21 @@ refocusTakesTopFloat = do
     assertBool "window 2 comes before window 1 in the shown order" (take 1 (filter (`elem` [window 2, window 1]) (visibleIn byShownOrder left floated)) == [window 2])
     -- www leaves the view: all three hold the middle of where window 3 was, and window 1 lies on top there.
     outputFocus byShownOrder left hidden @?= Just (window 1)
+
+restoreUncoversFocused :: Assertion
+restoreUncoversFocused = do
+    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+        floatOn rect tag n m = valid (unlogged (floatWindow byShownOrder (onOutput rect (Rect 0 0 300 300)) (window n) (valid (insertWindow defaultArrival (window n) (plainProps "w") tag m))))
+        -- Window 2 floats on the right output, then window 1 on the left one, which has the focus.
+        live = floatOn (Rect 0 0 1000 800) termTag 1 (floatOn (Rect 1000 0 1000 800) (TagId right term) 2 outputs)
+        -- The right output is gone after the restart: window 2 lands on the left one.
+        snapshot = foldl (\m n -> valid (openWindow defaultArrival landPointed byShownOrder (window n) (plainProps "w") m)) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel) [1, 2]
+        restored with = fst (updateUnlogged with (Event (Time 9) (StateRestored (savedState with live))) snapshot)
+        focused m = focusedOutput m >>= \o -> outputFocus byShownOrder o m
+        onTop m = listToMaybe (reverse (floatsLying m))
+    (focused live, floatsLying live) @?= (Just (window 1), [window 2, window 1])
+    -- Whichever float has the focus after the restart lies on top.
+    assertJust_ "the focus after the restart" (focused (restored config))
+    onTop (restored config) @?= focused (restored config)
+    -- Positive control: a config that keeps the stacking leaves window 1, raised last, on top.
+    (focused (restored config{configFocusRaise = KeepStacking}), onTop (restored config{configFocusRaise = KeepStacking})) @?= (Just (window 2), Just (window 1))

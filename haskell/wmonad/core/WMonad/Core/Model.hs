@@ -104,6 +104,7 @@ import WMonad.Core.Model.Floats (
     raiseWindow,
     sinkWindow,
     tiledIn,
+    uncoverFocused,
     windowBesideIn,
  )
 import WMonad.Core.Model.Layouts (

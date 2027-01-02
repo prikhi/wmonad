@@ -24,6 +24,7 @@ module WMonad.Core.Model.Floats (
     sinkWindow,
     raiseWindow,
     raiseFocused,
+    uncoverFocused,
 
     -- * Stepping through one layer
     windowBesideIn,
@@ -165,6 +166,18 @@ raiseFocused order before after = foldl (flip raiseWindow) othersRaised focused
     focused = [window | Just (_, window) <- [modelFocus after], modelFocus before /= modelFocus after || (covered order window othersRaised && not (covered order window before))]
     -- The focused output and its focused window.
     modelFocus model = focusedOutput model >>= \output -> (output,) <$> outputFocus order output model
+
+{- | Raise the model's focused window above every other floating window
+when another floating window that an output shows covers it. A restore
+after mod+q keeps the stacking the last WM saved, but the floats it lands
+again on another output keep their old raises and may cover the focused
+one: this puts the focus back on a window that can be seen
+(@docs\/architecture.md@, section 5.3).
+-}
+uncoverFocused :: ViewOrder -> Model -> Model
+uncoverFocused order model = case focusedOutput model >>= \output -> outputFocus order output model of
+    Just window | covered order window model -> raiseWindow window model
+    _ -> model
 
 -- | A raise number above every floating window's.
 aboveRaises :: Model -> Integer

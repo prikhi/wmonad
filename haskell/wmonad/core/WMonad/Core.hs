@@ -131,6 +131,7 @@ import WMonad.Core.Model (
     stampTime,
     tiledIn,
     tilingOn,
+    uncoverFocused,
     viewOrderName,
     viewedIn,
     visibleIn,
@@ -435,8 +436,9 @@ records are made under the session's log filter, and the filter never
 changes the model or the commands. A floating window that the event gives
 the focus, or a focused one the event lets another floating window
 cover, goes above every other floating window when the config's
-'FocusRaise' says so ('focusRaise'). A restore raises nothing: the floats
-lie as the saved state has them.
+'FocusRaise' says so ('focusRaise'). A restore keeps the stacking the
+saved state has, and raises only a focused float that a float landed on
+another output covers.
 -}
 update :: Config -> Event -> Model -> LogW (Model, [Effect])
 update config (Event now kind) model = do
@@ -444,9 +446,11 @@ update config (Event now kind) model = do
     model' <- raised <$> apply config kind stamped
     pure (model', commands config model')
   where
-    -- A restore keeps the stacking the last WM saved, so it raises nothing.
+    -- A restore keeps the stacking the last WM saved, but for the focused float a landed one covers.
     raised = case kind of
-        StateRestored _ -> id
+        StateRestored _ -> case configFocusRaise config of
+            RaiseOnFocus -> uncoverFocused (configViewOrder config)
+            KeepStacking -> id
         _ -> focusRaise config (stampTime now model)
 
 apply :: Config -> EventKind -> Model -> LogW Model
