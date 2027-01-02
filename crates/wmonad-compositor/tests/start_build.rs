@@ -57,7 +57,7 @@ fn waits_a_failed_build_flag_raises_its_diagnostic_in_the_binary() {
             .and_then(|path| path.to_str().map(str::to_owned))
     );
     let shown = shown_path(&log, std::env::var_os("HOME").as_deref());
-    let scratch = assert_ok!("a folder for the WM's starts", tempfile::tempdir());
+    let scratch = assert_ok!("a folder for the WM's pids", tempfile::tempdir());
     let wm = FakeWmProgram::this_test(ROLE, &scratch.path().join("pids")).command_under_child();
     let mut compositor = Binary::spawn(env!("CARGO_BIN_EXE_wmonad-compositor"), |command| {
         command
