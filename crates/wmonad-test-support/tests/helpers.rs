@@ -626,21 +626,14 @@ fn waits_binary_ask_waiting_names_a_compositor_that_went_away_and_its_stderr() {
     assert_contains!("the failure's message", "went-away-stderr", &message);
 }
 
-/// What `assert_exit_with` failed with for a `/bin/sh` child running
-/// `script`, waiting `wait` for exit code 7 under
-/// "after the script ends".
+/// What `binary.assert_exit_with` failed with when it waited `wait`
+/// under `context`, checking for exit code 7.
 #[track_caller]
-fn assert_exit_with_failure(script: &str, wait: Duration) -> String {
-    let mut binary = Binary::spawn("/bin/sh", |command| {
-        command.args(["-c", script]);
-    });
+fn assert_exit_with_failure(binary: &mut Binary, wait: Duration, context: &str) -> String {
     panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
-        binary.assert_exit_with(
-            wait,
-            "after the script ends",
-            &hint!("exit code 7"),
-            |status| status.code() == Some(7),
-        );
+        binary.assert_exit_with(wait, context, &hint!("exit code 7"), |status| {
+            status.code() == Some(7)
+        });
     })))
 }
 
@@ -699,9 +692,13 @@ fn waits_binary_assert_exit_with_passes_when_the_child_exits_with_the_checked_st
 
 #[test]
 fn waits_binary_assert_exit_with_names_the_expected_status_context_and_stderr_on_a_wrong_status() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo wrong-status-stderr >&2; exit 3"]);
+    });
     let message = assert_exit_with_failure(
-        "echo wrong-status-stderr >&2; exit 3",
+        &mut binary,
         Duration::from_secs(10),
+        "after the script ends",
     );
     assert_contains!(
         "the failure's message",
@@ -716,14 +713,11 @@ fn waits_binary_assert_exit_with_names_the_expected_status_context_and_stderr_on
 #[test]
 fn waits_binary_assert_exit_with_names_the_expected_status_context_and_stderr_at_its_deadline() {
     let (mut binary, _scratch) = still_running("still-running");
-    let message = panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
-        binary.assert_exit_with(
-            Duration::from_millis(200),
-            "after the script ends",
-            &hint!("exit code 7"),
-            |status| status.code() == Some(7),
-        );
-    })));
+    let message = assert_exit_with_failure(
+        &mut binary,
+        Duration::from_millis(200),
+        "after the script ends",
+    );
     assert_contains!(
         "the failure's message",
         "the compositor's exit within the wait",
