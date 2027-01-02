@@ -1409,7 +1409,9 @@ tags, for scratchpads and sticky windows (#112).
   size. It also
   stores when it was last raised, as a sequence number. It keeps its tags
   and its place in each tag's order, so a window list can show it there,
-  and it sinks back to that place (#48 comment 8291003647). Its layout
+  and it sinks back to that place (#48 comment 8291003647). Sinking a
+  float leaves the focus where it is, which is fixed: the window stays
+  shown, so the focus rule has no reason to move it. Its layout
   leaves it out. So each output's float layer is a derived view: the
   floats it shows.
 - The focus actions come in two sets, as the owner ruled on #48. One
@@ -1430,7 +1432,9 @@ tags, for scratchpads and sticky windows (#112).
 - Floating a window gives it the focus and puts it above every other
   float, as the owner ruled on #48: "yes, new floats appearing behind
   existing floats can be problematic UX, esp stuff like dialogs for a
-  floating window".
+  floating window". Floating a hidden window raises it without the
+  focus, which is fixed: the focus is only on shown windows, and the
+  float is on top once its tag shows.
 - The rectangle that a tiled window takes when it floats is a named
   choice (ADR 0015), as #48 states. Its default is the size the window's
   program last asked for, and its other choice keeps the window's tiled
