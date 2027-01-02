@@ -293,7 +293,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             ch if ch.is_whitespace() => {
                 chars.next();
             }
-            '"' => tokens.push(Token::Str(read_string(&mut chars)?)),
+            '"' => {
+                chars.next();
+                tokens.push(Token::Str(read_string(&mut chars)?));
+            }
             ch if ch.is_ascii_digit() => {
                 let mut digits = String::new();
                 while let Some(digit) = chars.peek().copied().filter(char::is_ascii_digit) {
@@ -308,6 +311,11 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             }
             ch if ch.is_alphabetic() || ch == '_' => {
                 let mut name = String::new();
+                // The first character is consumed on its own, so
+                // the loop below only decides what follows it.
+                if let Some(first) = chars.next() {
+                    name.push(first);
+                }
                 while let Some(part) = chars
                     .peek()
                     .copied()
@@ -330,7 +338,6 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
 
 /// A string literal from `chars`, past its opening quote.
 fn read_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<String, String> {
-    chars.next();
     let mut out = String::new();
     loop {
         let Some(ch) = chars.next() else {
@@ -915,8 +922,8 @@ mod tests {
 
     #[test]
     fn string_escapes_read_as_the_characters_they_name() {
-        let tokens = assert_ok!("the escapes", tokenize(r#""\n\r\t\\\"\x41\065\65""#));
-        assert_eq!(tokens, vec![Token::Str("\n\r\t\\\"AAA".to_owned())]);
+        let tokens = assert_ok!("the escapes", tokenize(r#""\n\r\t\\\"\x41\065\65\'""#));
+        assert_eq!(tokens, vec![Token::Str("\n\r\t\\\"AAA'".to_owned())]);
         // A decimal escape takes at most three digits: the
         // fourth digit here is a character of its own.
         assert_eq!(
@@ -924,9 +931,65 @@ mod tests {
             vec![Token::Str("\u{6}5".to_owned())]
         );
         assert_err!("an unknown escape", tokenize(r#""\q""#));
+        // A decimal escape takes ASCII digits only. A Unicode
+        // digit is an unknown escape, not a number.
+        assert_err!("a unicode digit escape", tokenize("\"\\\u{665}\""));
         assert_err!("an unterminated string", tokenize("\"abc"));
         assert_err!("a hex escape with no digits", tokenize(r#""\x""#));
         assert_err!("a character the format does not use", tokenize("@"));
+    }
+
+    #[test]
+    fn identifiers_keep_underscores_and_primes() {
+        assert_eq!(
+            assert_ok!(
+                "an identifier with an underscore and a prime",
+                tokenize("Foo_bar'")
+            ),
+            vec![Token::Ident("Foo_bar'".to_owned())]
+        );
+        assert_eq!(
+            assert_ok!("an identifier starting with an underscore", tokenize("_x")),
+            vec![Token::Ident("_x".to_owned())]
+        );
+    }
+
+    #[test]
+    fn punctuation_stays_punctuation() {
+        assert_eq!(
+            assert_ok!("punctuation and a number", tokenize("[Tix, 1]")),
+            vec![
+                Token::Punct('['),
+                Token::Ident("Tix".to_owned()),
+                Token::Punct(','),
+                Token::Number(1),
+                Token::Punct(']'),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wrong_punctuation_is_an_error() {
+        // Only the outer brackets are wrong, so a reader that
+        // takes any punctuation for them would accept the file.
+        let mut bad = SPIKE_TIX.replacen('[', "(", 1);
+        bad.pop();
+        bad.push(')');
+        assert_err!("a tix with wrong outer punctuation", parse_tix(&bad));
+    }
+
+    #[test]
+    fn a_flag_that_is_not_true_or_false_is_an_error() {
+        let mix = SPIKE_MIX.replacen("ExpBox False", "ExpBox Maybe", 1);
+        let err = assert_err!("the run with a flag that is no bool", run_from(&mix));
+        assert_contains!("the error", "Spike.mix", &err.to_string());
+    }
+
+    #[test]
+    fn a_time_zone_that_is_not_a_name_is_an_error() {
+        let mix = SPIKE_MIX.replace(" UTC ", " 99 ");
+        let err = assert_err!("the run with a numeric time zone", run_from(&mix));
+        assert_contains!("the error", "Spike.mix", &err.to_string());
     }
 
     #[test]
