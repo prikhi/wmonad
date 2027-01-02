@@ -113,6 +113,43 @@ pub enum Code {
     /// effects. The log guard raises it, with the record's place in the
     /// source as its location, if it has one.
     LogRecordOverBudget,
+    /// A binding's key is a plain string that is no key, such as "M-Q-x". The
+    /// WM's load raises it, with the string and what is wrong with it, and the
+    /// place the config made the binding as its location. The config fails to
+    /// load: the rebuild's check keeps the old WM, and a WM that starts with
+    /// it exits after its first answer.
+    KeyNotAKey,
+    /// A binding's key is a plain string with a keysym name in angle brackets
+    /// that xkbcommon does not have, such as "M-<Rteurn>". The WM's load
+    /// raises it, as for a string that is no key, above, and the config fails
+    /// to load the same way.
+    KeyUnknownName,
+    /// Two bindings have the same key once each is normalized: a keysym with
+    /// a lower case form becomes that form with Shift, so "M-A" and "M-S-a"
+    /// are one key. The WM's load raises it once for each binding after the
+    /// first, with that binding's place as its location, and the config fails
+    /// to load as for a string that is no key, above.
+    KeyBoundTwice,
+    /// A binding's key is a chord the compositor keeps for itself: mod+q,
+    /// mod+shift+q or ctrl+mod+Escape. The WM's load raises it, with the
+    /// binding's place as its location, and the config fails to load as for
+    /// a string that is no key, above.
+    KeyReserved,
+    /// A value of the config threw when the WM's load forced it, or ran past
+    /// the config's step budget, which the load counts as a throw: the config
+    /// itself, its tags, its layouts and their names, or a binding's key,
+    /// description or group. The WM's load raises it, with what threw as its
+    /// subject and the binding's place as its location when a binding threw.
+    /// The config fails to load as for a string that is no key, above.
+    ConfigValueThrew,
+    /// The new WM's check of its config on mod+q, its --check run, failed and
+    /// gave no diagnostic the front door could read: it crashed, exited with
+    /// a code other than 0 or 1, or printed what is no diagnostic. The old WM
+    /// keeps running. The compositor raises it. Its next step names the kept
+    /// build log, which holds what the check wrote on its stderr. A check
+    /// that gives diagnostics raises no code of its own: each of its
+    /// diagnostics enters the ring.
+    BuildCheckFailed,
 }
 
 impl Code {
@@ -135,6 +172,12 @@ impl Code {
             Self::BuildNoResult => 12,
             Self::BuildDidNotStart => 13,
             Self::LogRecordOverBudget => 14,
+            Self::KeyNotAKey => 15,
+            Self::KeyUnknownName => 16,
+            Self::KeyBoundTwice => 17,
+            Self::KeyReserved => 18,
+            Self::ConfigValueThrew => 19,
+            Self::BuildCheckFailed => 20,
         }
     }
 
@@ -157,6 +200,12 @@ impl Code {
             | Self::BuildNoResult
             | Self::BuildDidNotStart
             | Self::LogRecordOverBudget => 7,
+            Self::KeyNotAKey
+            | Self::KeyUnknownName
+            | Self::KeyBoundTwice
+            | Self::KeyReserved
+            | Self::ConfigValueThrew
+            | Self::BuildCheckFailed => 8,
         }
     }
 }
@@ -183,6 +232,12 @@ impl Wire for Code {
             12 => Ok(Self::BuildNoResult),
             13 => Ok(Self::BuildDidNotStart),
             14 => Ok(Self::LogRecordOverBudget),
+            15 => Ok(Self::KeyNotAKey),
+            16 => Ok(Self::KeyUnknownName),
+            17 => Ok(Self::KeyBoundTwice),
+            18 => Ok(Self::KeyReserved),
+            19 => Ok(Self::ConfigValueThrew),
+            20 => Ok(Self::BuildCheckFailed),
             value => Err(DecodeError::UnknownValue {
                 enumeration: "Code",
                 value,

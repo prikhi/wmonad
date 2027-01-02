@@ -143,6 +143,49 @@ data Code
       source as its location, if it has one.
       -}
       CodeLogRecordOverBudget
+    | {- | A binding\'s key is a plain string that is no key, such as \"M-Q-x\". The
+      WM\'s load raises it, with the string and what is wrong with it, and the
+      place the config made the binding as its location. The config fails to
+      load: the rebuild\'s check keeps the old WM, and a WM that starts with
+      it exits after its first answer.
+      -}
+      CodeKeyNotAKey
+    | {- | A binding\'s key is a plain string with a keysym name in angle brackets
+      that xkbcommon does not have, such as \"M-\<Rteurn\>\". The WM\'s load
+      raises it, as for a string that is no key, above, and the config fails
+      to load the same way.
+      -}
+      CodeKeyUnknownName
+    | {- | Two bindings have the same key once each is normalized: a keysym with
+      a lower case form becomes that form with Shift, so \"M-A\" and \"M-S-a\"
+      are one key. The WM\'s load raises it once for each binding after the
+      first, with that binding\'s place as its location, and the config fails
+      to load as for a string that is no key, above.
+      -}
+      CodeKeyBoundTwice
+    | {- | A binding\'s key is a chord the compositor keeps for itself: mod+q,
+      mod+shift+q or ctrl+mod+Escape. The WM\'s load raises it, with the
+      binding\'s place as its location, and the config fails to load as for
+      a string that is no key, above.
+      -}
+      CodeKeyReserved
+    | {- | A value of the config threw when the WM\'s load forced it, or ran past
+      the config\'s step budget, which the load counts as a throw: the config
+      itself, its tags, its layouts and their names, or a binding\'s key,
+      description or group. The WM\'s load raises it, with what threw as its
+      subject and the binding\'s place as its location when a binding threw.
+      The config fails to load as for a string that is no key, above.
+      -}
+      CodeConfigValueThrew
+    | {- | The new WM\'s check of its config on mod+q, its --check run, failed and
+      gave no diagnostic the front door could read: it crashed, exited with
+      a code other than 0 or 1, or printed what is no diagnostic. The old WM
+      keeps running. The compositor raises it. Its next step names the kept
+      build log, which holds what the check wrote on its stderr. A check
+      that gives diagnostics raises no code of its own: each of its
+      diagnostics enters the ring.
+      -}
+      CodeBuildCheckFailed
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
 instance Wire.Numbered Code where
@@ -161,6 +204,12 @@ instance Wire.Numbered Code where
     number CodeBuildNoResult = 12
     number CodeBuildDidNotStart = 13
     number CodeLogRecordOverBudget = 14
+    number CodeKeyNotAKey = 15
+    number CodeKeyUnknownName = 16
+    number CodeKeyBoundTwice = 17
+    number CodeKeyReserved = 18
+    number CodeConfigValueThrew = 19
+    number CodeBuildCheckFailed = 20
 
 instance Wire.Since Code where
     since CodeStepThrew = 5
@@ -178,6 +227,12 @@ instance Wire.Since Code where
     since CodeBuildNoResult = 7
     since CodeBuildDidNotStart = 7
     since CodeLogRecordOverBudget = 7
+    since CodeKeyNotAKey = 8
+    since CodeKeyUnknownName = 8
+    since CodeKeyBoundTwice = 8
+    since CodeKeyReserved = 8
+    since CodeConfigValueThrew = 8
+    since CodeBuildCheckFailed = 8
 
 instance Wire.Wire Code where
     encodeWire = Wire.enumValue . Wire.number
@@ -197,6 +252,12 @@ instance Wire.Wire Code where
         12 -> Just CodeBuildNoResult
         13 -> Just CodeBuildDidNotStart
         14 -> Just CodeLogRecordOverBudget
+        15 -> Just CodeKeyNotAKey
+        16 -> Just CodeKeyUnknownName
+        17 -> Just CodeKeyBoundTwice
+        18 -> Just CodeKeyReserved
+        19 -> Just CodeConfigValueThrew
+        20 -> Just CodeBuildCheckFailed
         _ -> Nothing
 
 -- | How severe a diagnostic is.

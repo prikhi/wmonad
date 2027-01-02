@@ -1665,7 +1665,7 @@ servingStarts = do
     batch <- assertMatch "the frames sent when the WM starts serving" (matching "the answer, then a batch of records" (\case [Finish _, Batch (L.LogBatch batch 0 1)] -> Just batch; _ -> Nothing)) sent
     -- The start record comes first, before the cycle's own records.
     map startRecord batch
-        @?= [ ((L.LevelInfo, "wm.runtime", [L.LogField "protocol" (L.LogValueText "1.7")]), "serving the session", Just 1)
+        @?= [ ((L.LevelInfo, "wm.runtime", [L.LogField "protocol" (L.LogValueText "1.8")]), "serving the session", Just 1)
             , ((L.LevelDebug, "wm.core", [L.LogField "output" (L.LogValueText "DP-1"), L.LogField "tag" (L.LogValueText "1")]), "an output connects and shows its first tag", Just 1)
             ]
 

@@ -121,6 +121,43 @@ enum Code {
   // effects. The log guard raises it, with the record's place in the
   // source as its location, if it has one.
   CODE_LOG_RECORD_OVER_BUDGET = 14 [(wmonad.value_since) = 7];
+  // A binding's key is a plain string that is no key, such as "M-Q-x". The
+  // WM's load raises it, with the string and what is wrong with it, and the
+  // place the config made the binding as its location. The config fails to
+  // load: the rebuild's check keeps the old WM, and a WM that starts with
+  // it exits after its first answer.
+  CODE_KEY_NOT_A_KEY = 15 [(wmonad.value_since) = 8];
+  // A binding's key is a plain string with a keysym name in angle brackets
+  // that xkbcommon does not have, such as "M-<Rteurn>". The WM's load
+  // raises it, as for a string that is no key, above, and the config fails
+  // to load the same way.
+  CODE_KEY_UNKNOWN_NAME = 16 [(wmonad.value_since) = 8];
+  // Two bindings have the same key once each is normalized: a keysym with
+  // a lower case form becomes that form with Shift, so "M-A" and "M-S-a"
+  // are one key. The WM's load raises it once for each binding after the
+  // first, with that binding's place as its location, and the config fails
+  // to load as for a string that is no key, above.
+  CODE_KEY_BOUND_TWICE = 17 [(wmonad.value_since) = 8];
+  // A binding's key is a chord the compositor keeps for itself: mod+q,
+  // mod+shift+q or ctrl+mod+Escape. The WM's load raises it, with the
+  // binding's place as its location, and the config fails to load as for
+  // a string that is no key, above.
+  CODE_KEY_RESERVED = 18 [(wmonad.value_since) = 8];
+  // A value of the config threw when the WM's load forced it, or ran past
+  // the config's step budget, which the load counts as a throw: the config
+  // itself, its tags, its layouts and their names, or a binding's key,
+  // description or group. The WM's load raises it, with what threw as its
+  // subject and the binding's place as its location when a binding threw.
+  // The config fails to load as for a string that is no key, above.
+  CODE_CONFIG_VALUE_THREW = 19 [(wmonad.value_since) = 8];
+  // The new WM's check of its config on mod+q, its --check run, failed and
+  // gave no diagnostic the front door could read: it crashed, exited with
+  // a code other than 0 or 1, or printed what is no diagnostic. The old WM
+  // keeps running. The compositor raises it. Its next step names the kept
+  // build log, which holds what the check wrote on its stderr. A check
+  // that gives diagnostics raises no code of its own: each of its
+  // diagnostics enters the ring.
+  CODE_BUILD_CHECK_FAILED = 20 [(wmonad.value_since) = 8];
 }
 
 // How severe a diagnostic is.

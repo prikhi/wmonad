@@ -70,7 +70,7 @@ depth = 3
 
 -- | Any @Code@.
 genDiagnosticsCode :: Int -> Gen Diagnostics.Code
-genDiagnosticsCode _ = Gen.element [Diagnostics.CodeStepThrew, Diagnostics.CodeWmExited, Diagnostics.CodeHelloRefused, Diagnostics.CodeWmDidNotStart, Diagnostics.CodeWmEnded, Diagnostics.CodeStepOverBudget, Diagnostics.CodeFaultBudgetSpent, Diagnostics.CodeLogRecordThrew, Diagnostics.CodeBuildStepFailed, Diagnostics.CodeBuildLeftNoWm, Diagnostics.CodeBuildToolMissing, Diagnostics.CodeBuildCannotWrite, Diagnostics.CodeBuildNoResult, Diagnostics.CodeBuildDidNotStart, Diagnostics.CodeLogRecordOverBudget]
+genDiagnosticsCode _ = Gen.element [Diagnostics.CodeStepThrew, Diagnostics.CodeWmExited, Diagnostics.CodeHelloRefused, Diagnostics.CodeWmDidNotStart, Diagnostics.CodeWmEnded, Diagnostics.CodeStepOverBudget, Diagnostics.CodeFaultBudgetSpent, Diagnostics.CodeLogRecordThrew, Diagnostics.CodeBuildStepFailed, Diagnostics.CodeBuildLeftNoWm, Diagnostics.CodeBuildToolMissing, Diagnostics.CodeBuildCannotWrite, Diagnostics.CodeBuildNoResult, Diagnostics.CodeBuildDidNotStart, Diagnostics.CodeLogRecordOverBudget, Diagnostics.CodeKeyNotAKey, Diagnostics.CodeKeyUnknownName, Diagnostics.CodeKeyBoundTwice, Diagnostics.CodeKeyReserved, Diagnostics.CodeConfigValueThrew, Diagnostics.CodeBuildCheckFailed]
 
 -- | Any @Severity@.
 genDiagnosticsSeverity :: Int -> Gen Diagnostics.Severity
