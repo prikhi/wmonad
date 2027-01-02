@@ -66,6 +66,7 @@ tests =
         , testCase "a float spilling onto a stacked output lies above its top, and floats of two outputs lie by raise number" raisesAcrossOutputs
         , testCase "the pointer going from a float of one output to a float that spills from another output raises it" pointerRaisesSpilled
         , testCase "under a focused float, the tiled window on top of a stacked output is the one focused last on any tag it shows" stackedTopAcrossTags
+        , testCase "under a focused float, a window leaving a shown tag it is not the output's focus on keeps the tiled window on top" leavingKeepsStackedTop
         , testCase "a move or a swap trades places with a float beside it in the tag's order" movesCrossFloats
         ]
 
@@ -581,6 +582,27 @@ stackedTopAcrossTags = do
     let floatOnTerm = valid (unlogged (floatWindow byShownOrder (onOutput screen (Rect 0 0 300 200)) (window 1) (valid (insertWindow defaultArrival (window 2) (plainProps "w") wwwTag baseShowingWww))))
         unfocused = valid (insertWindow defaultArrival{arrivalFocus = False} (window 4) (plainProps "w") termTag (foldl (\m n -> valid (focusShown byShownOrder (window n) m)) floatOnTerm [2, 1]))
     (outputFocus byShownOrder left unfocused, top unfocused) @?= (Just (window 1), Just (window 2))
+
+{- | The left output shows term, with windows 1 and 2, and www, with
+windows 5, 4 and 3 in that order; window 4 is on ghost too. Focused in
+turn 3, 5, 4 and 1, then window 2 floats with the focus, so window 1 is
+on top of the tiled layer. Window 4, www's focus but not the output's,
+leaves www by a close, a move or a toggle. Window 3, the next in www's
+order, takes www's focus, but the user never focused it, so window 1
+stays on top.
+-}
+leavingKeepsStackedTop :: Assertion
+leavingKeepsStackedTop = do
+    let stacking = config{configLayouts = full :| []}
+        opened = foldl (\m (n, tag) -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag m)) baseShowingWww [(2, termTag), (3, wwwTag), (4, wwwTag), (5, wwwTag)]
+        onGhost = valid (toggleTag defaultArrival{arrivalFocus = False} focusNeighbor byShownOrder ghostTag (window 4) opened)
+        floated = valid (unlogged (floatTiled stacking (window 2) (foldl (\m n -> valid (focusShown byShownOrder (window n) m)) onGhost [3, 5, 4, 1])))
+        seen m = (outputFocus byShownOrder left m, focusOn wwwTag m, layersTop (shownLayers (shownOn stacking m left screen)))
+    windowsOn wwwTag floated @?= Just [window 5, window 4, window 3]
+    seen floated @?= (Just (window 2), Just (window 4), Just (window 1))
+    seen (removeWindow focusNeighbor byShownOrder (window 4) floated) @?= (Just (window 2), Just (window 3), Just (window 1))
+    seen (valid (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder ghostTag (window 4) floated))) @?= (Just (window 2), Just (window 3), Just (window 1))
+    seen (valid (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 4) floated)) @?= (Just (window 2), Just (window 3), Just (window 1))
 
 movesCrossFloats :: Assertion
 movesCrossFloats = do

@@ -1668,7 +1668,9 @@ cannot be seen. An output that shows a window always has a focused
 window, so a stacked output always has one on top. While a float has
 the focus, the tiled window on top is the one that had the focus last
 on any tag the output shows. So the focus numbers of one output's tags
-compare.
+compare. A window that takes a tag's focus because the focused one left
+the tag takes the number of the one that left, since the user did not
+focus it.
 
 A layout places only the tiled windows. The floats always lie above
 them, as the owner ruled on #48: "yes floats always display above the

@@ -235,12 +235,17 @@ passOutputFocus departure order window model changed = foldr passOutput changed 
             focusShownOn order output picked made
 
 {- | Before a window leaves a tag whose focus it has, give the focus to the
-staying window that the 'Departure' picks.
+staying window that the 'Departure' picks. The picked window takes the
+leaving window's focus number there, not a new one: the user did not
+focus it, so it must not become the window focused last on the output's
+tags (@docs\/architecture.md@, section 5.3).
 -}
 passFocus :: Departure -> WindowId -> TagId -> Model -> Model
-passFocus departure window tag model
-    | focusOn tag model /= Just window = model
-    | otherwise = maybe model (\picked -> focusSpot picked tag model) (departing departure model window (tagWindows tag model) (fromMaybe [] (focusHistoryOn tag model)))
+passFocus departure window tag model = case IndexedMap.groupMax (ByFocus tag) (modelWindows model) of
+    Just (focusedAt, focused)
+        | focused == window ->
+            maybe model (\picked -> onSpot picked tag (\spot -> spot{spotFocusedAt = focusedAt}) model) (departing departure model window (tagWindows tag model) (fromMaybe [] (focusHistoryOn tag model)))
+    _ -> model
 
 {- | The window that the 'Departure' picks when a window leaves an order:
 the order's windows, and the same windows by recent focus, most recent
