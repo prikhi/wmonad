@@ -410,7 +410,7 @@ fn relative_to_root(path: &str, root: &str) -> Option<String> {
 
 /// The lines whose coverage differs between `base` and `branch`,
 /// through `diffs`, the diff between them, plus `untracked`, the
-/// Rust files the branch has but git does not know, which count as
+/// files the branch has but git does not know, which count as
 /// wholly added.
 pub(crate) fn compare(
     base: &Coverage,
@@ -1206,6 +1206,31 @@ mod tests {
         assert_contains!(
             "the run's report",
             "== Haskell lines whose coverage differs between",
+            &found
+        );
+    }
+
+    #[test]
+    fn waits_a_run_says_so_when_the_branch_has_no_haskell_report() {
+        let (repo, base) = one_commit_repo();
+        let base_dir = crate::support::empty_base_dir();
+        // Positive control: the Rust report parses on both
+        // sides, so Rust prints its (empty) lists.
+        crate::support::write_file(&base_dir.path().join("coverage/rust.lcov"), "");
+        crate::support::write_file(&repo.path().join("coverage/rust.lcov"), "");
+        crate::support::write_lcov(base_dir.path(), "haskell.lcov", &[]);
+        let found = assert_ok!(
+            "the run with no Haskell report on the branch",
+            run(repo.path(), base_dir.path(), &base)
+        );
+        assert_contains!(
+            "the run's report",
+            "The per-line comparison cannot run: this branch has no coverage/haskell.lcov.\n",
+            &found
+        );
+        assert_contains!(
+            "the run's report",
+            "== Rust lines whose coverage differs between",
             &found
         );
     }
