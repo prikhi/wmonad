@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use test_assert::{assert_contains, assert_exactly, assert_ok, assert_some};
+use test_assert::{assert_contains, assert_exactly, assert_ok, assert_some, assert_that, hint};
 use wmonad_comp::diag::shown_path;
 use wmonad_test_support::binary::{Binary, START_DEADLINE};
 use wmonad_test_support::build::StartBuild;
@@ -153,13 +153,13 @@ fn errors_after_diagnostic(
         Budget::exit(EXIT_WAIT),
         String::new,
     );
-    assert!(
-        reply["diagnostics"]
-            .as_array()
-            .is_some_and(|listed| !listed.is_empty()),
-        "no diagnostic listed after {DIAGNOSTIC_WAIT:?}; last reply: {reply:?}; \
-         its stderr:\n{}",
-        compositor.stderr()
+    assert_that(
+        &hint!("the diagnostics listed")
+            .with(format!("reply: {reply:?}"))
+            .with(compositor.stderr()),
+        &hint!("a non-empty list"),
+        &reply["diagnostics"],
+        |listed| listed.as_array().is_some_and(|entries| !entries.is_empty()),
     );
     reply
 }
