@@ -95,6 +95,20 @@ impl Repo {
     }
 }
 
+/// A repository whose master holds `base` on top of a `README.md`, and a
+/// `topic` branch that commits `topic`. An empty `topic` still commits, so
+/// the topic branch has a commit of its own.
+#[track_caller]
+pub(crate) fn branch(base: &[(&str, &str)], topic: &[(&str, &str)]) -> Repo {
+    let repo = Repo::init();
+    let mut files = vec![("README.md", "base\n")];
+    files.extend_from_slice(base);
+    repo.commit(&files, "base");
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    repo.commit(topic, "change");
+    repo
+}
+
 /// One lcov record for `path` under `root`, with each line as a
 /// `line,hits` pair.
 pub(crate) fn lcov_record(root: &str, path: &str, lines: &[(usize, u64)]) -> String {

@@ -1,10 +1,11 @@
 //! The `check` command, built from the registry.
 //!
 //! `check` runs every Files and Tree check, and the Branch checks too with
-//! `--base`. `check NAME` runs one: each check is a mode of `check`, with
-//! its description as its help and its own options. A Files mode takes
-//! files, and a Message mode takes the message file. `check --write-hooks`
-//! writes the hooks file.
+//! `--base`. `check --branch-only --base REF` runs only the Branch checks.
+//! `check NAME` runs one: each check is a mode of `check`, with its
+//! description as its help and its own options. A Files mode takes files,
+//! and a Message mode takes the message file. `check --write-hooks` writes
+//! the hooks file.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,7 @@ pub const NAME: &str = "check";
 
 const WRITE_HOOKS: &str = "write-hooks";
 const BASE: &str = "base";
+const BRANCH_ONLY: &str = "branch-only";
 const FILES: &str = "files";
 const MESSAGE: &str = "message";
 
@@ -85,6 +87,12 @@ pub fn command(entries: &[Entry]) -> Command {
                 .global(true)
                 .value_name("REF")
                 .help("The branch this one merges into, such as origin/master: it runs the Branch checks, and lets a Tree check skip work when nothing it reads changed"),
+        )
+        .arg(
+            Arg::new(BRANCH_ONLY)
+                .long(BRANCH_ONLY)
+                .action(ArgAction::SetTrue)
+                .help("Run only the Branch checks, against --base. The Files and Tree checks do not run."),
         )
         .disable_help_subcommand(true)
         .subcommands(entries.iter().map(mode))
@@ -146,14 +154,20 @@ pub fn run(config: &Config<'_>, root: &Path, matches: &ArgMatches) -> u8 {
             }
         };
     }
+    if matches.get_flag(BRANCH_ONLY) && matches.subcommand().is_some() {
+        console::report(&format!(
+            "{NAME}: --branch-only runs every Branch check. Leave out the check's name.\n"
+        ));
+        return USAGE;
+    }
     let Some((name, mode)) = matches.subcommand() else {
         let base = matches.get_one::<String>(BASE).map(String::as_str);
-        return run_checks(
-            config.entries,
-            root,
-            Selection::All { base },
-            &Options::default(),
-        );
+        let selection = if matches.get_flag(BRANCH_ONLY) {
+            Selection::BranchOnly { base }
+        } else {
+            Selection::All { base }
+        };
+        return run_checks(config.entries, root, selection, &Options::default());
     };
     // Each kind of mode defines only its own arguments.
     let files: Vec<PathBuf> = mode
@@ -291,6 +305,62 @@ mod tests {
                 "{args:?}"
             );
         }
+    }
+
+    #[test]
+    fn branch_only_comes_before_or_after_the_base() {
+        for args in [
+            &["--branch-only", "--base=HEAD^1"][..],
+            &["--base", "HEAD^1", "--branch-only"][..],
+        ] {
+            let found = assert_ok!("the matches", matches(args));
+            assert_eq!(found.subcommand_name(), None, "{args:?}");
+            assert!(found.get_flag(BRANCH_ONLY), "{args:?}");
+            assert_eq!(
+                found.get_one::<String>(BASE).map(String::as_str),
+                Some("HEAD^1"),
+                "{args:?}"
+            );
+        }
+        let found = assert_ok!("the matches without --branch-only", matches(&[]));
+        assert!(!found.get_flag(BRANCH_ONLY));
+    }
+
+    #[test]
+    fn branch_only_belongs_to_no_mode() {
+        assert_eq!(
+            assert_err!(
+                "a mode with --branch-only",
+                matches(&["one", "--branch-only"])
+            ),
+            USAGE
+        );
+        // --write-hooks takes no other option of `check`.
+        assert_eq!(
+            assert_err!(
+                "--write-hooks with --branch-only",
+                matches(&["--write-hooks", "--branch-only"])
+            ),
+            USAGE
+        );
+        let found = assert_ok!(
+            "the matches with --branch-only and a mode",
+            matches(&["--branch-only", "one"])
+        );
+        assert_eq!(run(&config(), Path::new("/nonexistent"), &found), USAGE);
+    }
+
+    #[test]
+    fn branch_only_without_a_base_ends_with_2() {
+        let found = assert_ok!("the matches", matches(&["--branch-only"]));
+        assert_eq!(run(&config(), Path::new("/nonexistent"), &found), 2);
+        // Positive control: with a base, a run over no Branch checks
+        // passes without listing the root.
+        let with_base = assert_ok!(
+            "the matches with a base",
+            matches(&["--branch-only", "--base", "HEAD^1"])
+        );
+        assert_eq!(run(&config(), Path::new("/nonexistent"), &with_base), 0);
     }
 
     #[test]

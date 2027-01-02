@@ -175,7 +175,14 @@ pub struct Input<'a> {
 
 /// The names `check` itself takes, and the names of a mode's own files and
 /// message file, which no mode's option may repeat.
-pub const RESERVED: [&str; 5] = ["base", "write-hooks", "help", "files", "message"];
+pub const RESERVED: [&str; 6] = [
+    "base",
+    "branch-only",
+    "write-hooks",
+    "help",
+    "files",
+    "message",
+];
 
 /// Stop the build when a mode's option repeats an option of `check` itself
 /// or another option of the same mode. Call it in a `const` item over the
@@ -281,6 +288,9 @@ pub enum NotRun {
     /// A Branch check was named with no base.
     #[error("{0} checks a branch against its base: give it with --base")]
     NoBase(&'static str),
+    /// `--branch-only` was given with no base.
+    #[error("--branch-only needs a --base")]
+    BranchOnly,
     /// A Message check was named with no message file.
     #[error("{0} checks a commit message: give the file it is in")]
     NoMessage(&'static str),
@@ -335,11 +345,21 @@ const fn scope(kind: &Kind) -> Option<Scope> {
 
 /// Which checks a run runs.
 #[derive(Debug, Clone, Copy)]
+#[expect(
+    variant_size_differences,
+    reason = "One carries a Given with files, base and message; the other selections carry only a base"
+)]
 pub enum Selection<'a> {
     /// Every Files and Tree check, in registry order, and every Branch
     /// check too when the run has a base.
     All {
         /// The branch's base, such as `origin/master`.
+        base: Option<&'a str>,
+    },
+    /// Every Branch check, in registry order, and no other kind. Needs a
+    /// base.
+    BranchOnly {
+        /// The branch's base, such as `HEAD^1`.
         base: Option<&'a str>,
     },
     /// The check named `name` alone.
@@ -433,6 +453,21 @@ impl<'a> Registry<'a> {
                     picked,
                     Given {
                         base,
+                        ..Given::default()
+                    },
+                )
+            }
+            Selection::BranchOnly { base } => {
+                let Some(base) = base else {
+                    return Err(NotRun::BranchOnly);
+                };
+                let picked = (0..self.entries.len())
+                    .filter(|&index| matches!(self.entries[index].kind, Kind::Branch { .. }))
+                    .collect();
+                (
+                    picked,
+                    Given {
+                        base: Some(base),
                         ..Given::default()
                     },
                 )
@@ -791,6 +826,33 @@ mod tests {
 
     #[expect(
         clippy::unnecessary_wraps,
+        reason = "it has the signature of a Branch check"
+    )]
+    fn branch_seen_second(_: &Input<'_>, base: &str) -> Result<Vec<Refusal>, CouldNotRun> {
+        BASES.with_borrow_mut(|seen| seen.push(("branch-two", Some(base.to_owned()))));
+        Ok(Vec::new())
+    }
+
+    /// A Branch check that cannot run.
+    fn branch_broken(_: &Input<'_>, _: &str) -> Result<Vec<Refusal>, CouldNotRun> {
+        Err(CouldNotRun::from(std::io::Error::other("broken")))
+    }
+
+    /// A Branch check that refuses one thing.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "it has the signature of a Branch check"
+    )]
+    fn branch_refuses(_: &Input<'_>, _: &str) -> Result<Vec<Refusal>, CouldNotRun> {
+        Ok(vec![Refusal::new(
+            crate::refusal::Place::Nowhere,
+            "bad.",
+            "Fix it.",
+        )])
+    }
+
+    #[expect(
+        clippy::unnecessary_wraps,
         reason = "it has the signature of a Message check"
     )]
     fn message_seen(_: &Input<'_>, message: &Path) -> Result<Vec<Refusal>, CouldNotRun> {
@@ -855,6 +917,158 @@ mod tests {
                 ("branch", Some("origin/master".to_owned()))
             ]
         );
+    }
+
+    /// The report of `entries` run `BranchOnly` against `HEAD^1`, at a
+    /// root with no git: a Branch-only run lists nothing.
+    #[track_caller]
+    fn branch_only(entries: &[Entry]) -> Report {
+        let registry = assert_ok!("the registry", Registry::new(entries));
+        assert_ok!(
+            "the branch-only run",
+            registry.run(
+                &input(Path::new("/nonexistent")),
+                Selection::BranchOnly {
+                    base: Some("HEAD^1")
+                }
+            )
+        )
+    }
+
+    #[test]
+    fn a_branch_only_run_runs_only_the_branch_checks_in_registry_order() {
+        // The Files entry would list the root, which has no git, and the
+        // Tree and Message entries record if they ran: only the two
+        // Branch checks record, in registry order.
+        BASES.take();
+        let entries = [
+            files("md", ".", each_file),
+            crate::testing::with_kind(
+                "tree",
+                "a tree check",
+                Kind::Tree {
+                    hook: Hook::Out("slow"),
+                    check: tree_seen,
+                },
+            ),
+            crate::testing::with_kind(
+                "first",
+                "a branch check",
+                Kind::Branch { check: branch_seen },
+            ),
+            crate::testing::with_kind(
+                "second",
+                "a branch check",
+                Kind::Branch {
+                    check: branch_seen_second,
+                },
+            ),
+            crate::testing::with_kind(
+                "msg",
+                "a message check",
+                Kind::Message {
+                    check: message_seen,
+                },
+            ),
+        ];
+        let report = branch_only(&entries);
+        assert_eq!(
+            BASES.take(),
+            [
+                ("branch", Some("HEAD^1".to_owned())),
+                ("branch-two", Some("HEAD^1".to_owned()))
+            ]
+        );
+        assert_eq!(
+            report
+                .checked()
+                .iter()
+                .map(|checked| checked.name)
+                .collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+    }
+
+    #[test]
+    fn a_branch_only_run_goes_on_after_a_check_cannot_run() {
+        let entries = [
+            crate::testing::with_kind(
+                "broken",
+                "a branch check",
+                Kind::Branch {
+                    check: branch_broken,
+                },
+            ),
+            crate::testing::with_kind(
+                "second",
+                "a branch check",
+                Kind::Branch {
+                    check: branch_seen_second,
+                },
+            ),
+        ];
+        let report = branch_only(&entries);
+        assert_matches!(
+            "the outcome of the check that cannot run",
+            &report.checked()[0].outcome,
+            Outcome::CouldNotRun(_)
+        );
+        assert_matches!(
+            "the outcome of the check after it",
+            &report.checked()[1].outcome,
+            Outcome::Passed
+        );
+    }
+
+    #[test]
+    fn a_branch_only_run_goes_on_after_a_check_refuses() {
+        BASES.take();
+        let entries = [
+            crate::testing::with_kind(
+                "refusing",
+                "a branch check",
+                Kind::Branch {
+                    check: branch_refuses,
+                },
+            ),
+            crate::testing::with_kind(
+                "second",
+                "a branch check",
+                Kind::Branch {
+                    check: branch_seen_second,
+                },
+            ),
+        ];
+        let report = branch_only(&entries);
+        assert_matches!(
+            "the outcome of the check that refuses",
+            &report.checked()[0].outcome,
+            Outcome::Refused(found) if found.len() == 1
+        );
+        assert_matches!(
+            "the outcome of the check after it",
+            &report.checked()[1].outcome,
+            Outcome::Passed
+        );
+        assert_eq!(BASES.take(), [("branch-two", Some("HEAD^1".to_owned()))]);
+    }
+
+    #[test]
+    fn a_branch_only_run_without_a_base_runs_nothing() {
+        let registry = assert_ok!("the registry", Registry::new(&KINDS));
+        let err = assert_err!(
+            "a branch-only run with no base",
+            registry.run(
+                &input(Path::new("/nonexistent")),
+                Selection::BranchOnly { base: None }
+            )
+        );
+        assert_matches!(
+            "the error of a branch-only run with no base",
+            &err,
+            NotRun::BranchOnly
+        );
+        assert_eq!(err.to_string(), "--branch-only needs a --base");
     }
 
     #[test]
@@ -973,6 +1187,15 @@ mod tests {
     )]
     fn an_option_of_check_itself_stops_the_build() {
         const CLASH: &[Opt] = &[opt("reports"), opt("base")];
+        assert_options(&[with_options(CLASH)]);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "check `tree`: its option --branch-only is already an option of `check` itself. Rename the option."
+    )]
+    fn a_branch_only_option_stops_the_build() {
+        const CLASH: &[Opt] = &[opt("reports"), opt("branch-only")];
         assert_options(&[with_options(CLASH)]);
     }
 

@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 
 use std::path::Path;
 
-use support::{Repo, hide, measured_base, measured_out, tree, without_git_env, write_file};
+use support::{Repo, branch, hide, measured_base, measured_out, tree, without_git_env, write_file};
 use test_assert::{
     assert_contains, assert_ends_with, assert_exit, assert_not_contains, assert_starts_with,
 };
@@ -1001,15 +1001,9 @@ fn a_command_line_xtask_cannot_parse_exits_64() {
 
 #[test]
 fn waits_check_gives_a_branch_check_its_base() {
-    let repo = Repo::init();
-    repo.commit(
+    let repo = branch(
         &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000001\n")],
-        "base",
-    );
-    repo.git(&["checkout", "-q", "-b", "topic"]);
-    repo.commit(
         &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000009\n")],
-        "edit",
     );
     let out = xtask_in(
         Some(repo.path()),
@@ -1022,6 +1016,100 @@ fn waits_check_gives_a_branch_check_its_base() {
         &["check", "--base", "topic", "versions-lock"],
     );
     assert_exit!("the run against the branch itself", 0, &same);
+}
+
+#[test]
+fn waits_frozen_vectors_checks_the_branch_in_the_current_folder() {
+    let repo = branch(
+        &[("protocol/vectors/1.0/session/Hello.cbor", "base\n")],
+        &[("protocol/vectors/1.0/session/Hello.cbor", "edited\n")],
+    );
+    let out = xtask_in(
+        Some(repo.path()),
+        &["check", "frozen-vectors", "--base", "master"],
+    );
+    assert_exit!("the run against the base before the edit", 1, &out);
+    assert_contains!(
+        "what the run printed as errors",
+        "frozen-vectors: protocol/vectors/1.0/session/Hello.cbor: this vector changed.",
+        &String::from_utf8_lossy(&out.stderr)
+    );
+    // Positive control: against itself the branch changes nothing.
+    let same = xtask_in(
+        Some(repo.path()),
+        &["check", "--base", "topic", "frozen-vectors"],
+    );
+    assert_exit!("the run against the branch itself", 0, &same);
+}
+
+#[test]
+fn waits_branch_only_runs_only_the_branch_checks() {
+    // A Files check refuses this branch, but no Branch check does: the
+    // versions lock stays as the base has it, and no vector changes.
+    let repo = branch(
+        &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000001\n")],
+        &[("docs/a.md", "A \u{2014} b.\n")],
+    );
+    let files = xtask_in(Some(repo.path()), &["check", "no-em-dash", "docs/a.md"]);
+    assert_exit!("the Files check on the em-dash", 1, &files);
+    assert_exit!(
+        "the branch-only run on a branch only a Files check refuses",
+        0,
+        &xtask_in(
+            Some(repo.path()),
+            &["check", "--base", "master", "--branch-only"],
+        )
+    );
+    // A Branch check refuses this branch, so --branch-only refuses too.
+    let refusing = branch(
+        &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000001\n")],
+        &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000009\n")],
+    );
+    let refused = xtask_in(
+        Some(refusing.path()),
+        &["check", "--base", "master", "--branch-only"],
+    );
+    assert_exit!(
+        "the branch-only run on an edited versions lock",
+        1,
+        &refused
+    );
+    assert_contains!(
+        "what the branch-only run printed as errors",
+        "versions-lock: protocol/versions.lock: the line `1.0 fnv1a64:0000000000000001` changed or went.",
+        &String::from_utf8_lossy(&refused.stderr)
+    );
+    // Positive control: against itself the branch changes nothing.
+    assert_exit!(
+        "the branch-only run against the branch itself",
+        0,
+        &xtask_in(
+            Some(refusing.path()),
+            &["check", "--base", "topic", "--branch-only"],
+        )
+    );
+}
+
+#[test]
+fn waits_branch_only_without_a_base_is_refused() {
+    let repo = Repo::init();
+    repo.commit(&[("README.md", "base\n")], "base");
+    let out = xtask_in(Some(repo.path()), &["check", "--branch-only"]);
+    assert_exit!("the branch-only run with no base", 2, &out);
+    assert_contains!(
+        "what the run printed as errors",
+        "--branch-only needs a --base",
+        &String::from_utf8_lossy(&out.stderr)
+    );
+    // Positive control: with a base, the same run passes.
+    assert_exit!(
+        "the branch-only run with a base",
+        0,
+        &xtask_in(
+            Some(repo.path()),
+            &["check", "--base", "master", "--branch-only"],
+        )
+    );
 }
 
 #[test]

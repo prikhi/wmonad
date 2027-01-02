@@ -12,7 +12,7 @@ use check_engine::{Place, Refusal};
 use thiserror::Error;
 
 use crate::codegen::lock::{self, Entry, LOCK, LockError};
-use crate::files::{GitError, git_stdout};
+use crate::files::{GitError, git_stdout, merge_base};
 
 /// What `versions-lock` refuses.
 #[derive(Debug, PartialEq, Eq)]
@@ -54,8 +54,8 @@ pub(crate) enum VersionsLockError {
 /// Fails when git cannot find the merge base or read a lock, or a lock
 /// holds a line it cannot read.
 pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<VersionsLock>, VersionsLockError> {
-    let merge_base = git_stdout(dir, &["merge-base", base, "HEAD"])?;
-    let before = locked(dir, merge_base.trim())?;
+    let merge_base = merge_base(dir, base)?;
+    let before = locked(dir, &merge_base)?;
     let after = locked(dir, "HEAD")?;
     Ok(before
         .into_iter()
@@ -78,37 +78,29 @@ fn locked(dir: &Path, commit: &str) -> Result<Vec<Entry>, VersionsLockError> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_len, assert_matches};
+    use test_assert::{assert_len, assert_matches, assert_ok};
 
     use super::*;
-    use crate::support::Repo;
+    use crate::support::branch;
 
     const BASE: &str = "# A comment.\n1.0 fnv1a64:0000000000000001\n";
 
-    /// A repository whose master holds `base` as the lock, or no lock, and
-    /// a topic branch that writes `topic`, or removes the lock.
-    #[track_caller]
-    fn branch(base: Option<&str>, topic: Option<&str>) -> Repo {
-        let repo = Repo::init();
-        let mut files = vec![("README.md", "base\n")];
-        if let Some(text) = base {
-            files.push((LOCK, text));
-        }
-        repo.commit(&files, "base");
-        repo.git(&["checkout", "-q", "-b", "topic"]);
-        if let Some(text) = topic {
-            repo.commit(&[(LOCK, text)], "change");
-        } else {
-            std::fs::remove_file(repo.path().join(LOCK)).unwrap();
-            repo.commit(&[], "remove");
-        }
-        repo
-    }
-
-    /// What the check refuses on that branch.
+    /// What the check refuses on a branch whose master holds `base` as
+    /// the lock, or no lock, and whose topic writes `topic`, or removes
+    /// the lock.
     #[track_caller]
     fn refusals(base: Option<&str>, topic: Option<&str>) -> Vec<VersionsLock> {
-        run(branch(base, topic).path(), "master").unwrap()
+        let base: Vec<(&str, &str)> = base.map_or_else(Vec::new, |text| vec![(LOCK, text)]);
+        let repo = topic.map_or_else(
+            || {
+                let repo = branch(&base, &[]);
+                std::fs::remove_file(repo.path().join(LOCK)).unwrap();
+                repo.commit(&[], "remove");
+                repo
+            },
+            |text| branch(&base, &[(LOCK, text)]),
+        );
+        assert_ok!("the run on the topic branch", run(repo.path(), "master"))
     }
 
     #[test]
@@ -158,13 +150,13 @@ mod tests {
 
     #[test]
     fn waits_an_unknown_base_or_an_unreadable_lock_is_an_error() {
-        let repo = branch(Some(BASE), Some(BASE));
+        let repo = branch(&[(LOCK, BASE)], &[(LOCK, BASE)]);
         assert_matches!(
             "the run against a base that is not there",
             run(repo.path(), "no-such-branch"),
             Err(VersionsLockError::Git(_))
         );
-        let broken = branch(Some(BASE), Some("1.0\n"));
+        let broken = branch(&[(LOCK, BASE)], &[(LOCK, "1.0\n")]);
         assert_matches!(
             "the run on a lock whose first line has no hash",
             run(broken.path(), "master"),
