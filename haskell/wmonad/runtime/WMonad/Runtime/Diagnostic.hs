@@ -48,6 +48,7 @@ module WMonad.Runtime.Diagnostic (
 ) where
 
 import Data.Char (toUpper)
+import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (mapAccumL)
 import Data.Text (Text)
@@ -61,6 +62,7 @@ import WMonad.Core.Keymap (
     ReservedBinding (ReservedBinding, reservedBinding, reservedChord),
     ReservedChord (QuitChord, RestartChord, RevertChord),
     TwiceBound (TwiceBound, twiceAgain, twiceFirst, twiceKey),
+    reservedChordOf,
  )
 import WMonad.Core.Log (Location (Location, locationFile, locationLine))
 import WMonad.Core.Model.Tag (TagId (tagName, tagOutput), outputIdText, tagNameText)
@@ -333,28 +335,44 @@ keyNotAKey description place err =
         , diagnosticOutput = Nothing
         }
 
-{- | The error diagnostic for a binding of a key that an earlier binding
-binds, at the later binding's place. The config fails to load.
+{- | The error diagnostic for a key that more than one binding binds, at
+the first binding's place. A diagnostic has one place, so its text names
+the place of each binding. It also names the key of each later binding
+that the config wrote in another way. When the key is a reserved chord,
+the next step says to give every binding another key. The config fails to
+load.
 -}
 keyBoundTwice :: TwiceBound -> Diagnostic
 keyBoundTwice TwiceBound{twiceFirst, twiceAgain, twiceKey} =
     Diagnostic
         { diagnosticCode = CodeKeyBoundTwice
         , diagnosticSeverity = SeverityError
-        , diagnosticWhat = "The key " <> written <> normalized <> " of " <> bindingAt (placeOf twiceAgain) <> " is bound already, by " <> bindingAt (placeOf twiceFirst) <> ", so the config fails to load."
-        , diagnosticNext = "Keep one of the two bindings, or give one of them another key, then rebuild the config."
-        , diagnosticLocation = wireLocation <$> placeOf twiceAgain
-        , diagnosticSubject = Just (bindingSubject twiceAgain)
+        , diagnosticWhat = "The key " <> written <> normalized <> " is bound more than once, so the config fails to load: by " <> bindingAt (placeOf twiceFirst) <> ", then by " <> listed (map later (toList twiceAgain)) <> "."
+        , diagnosticNext = case reservedChordOf twiceKey of
+            -- Any binding of a reserved chord fails the load, so none of them can stay.
+            Just _ -> "Give every binding of the key another key, since the compositor keeps this chord for itself, then rebuild the config."
+            Nothing -> "Keep one of the key's bindings, and give each other one another key, then rebuild the config."
+        , diagnosticLocation = wireLocation <$> placeOf twiceFirst
+        , diagnosticSubject = Just (bindingSubject twiceFirst)
         , diagnosticOutput = Nothing
         }
   where
-    written = keyText (bindingKey twiceAgain)
+    written = keyText (bindingKey twiceFirst)
     normalized
         | keyText twiceKey == written = ""
         | otherwise = ", which is " <> keyText twiceKey <> ","
+    later binding
+        | keyText (bindingKey binding) == written = bindingAt (placeOf binding)
+        | otherwise = bindingAt (placeOf binding) <> " as " <> keyText (bindingKey binding)
 
-{- | The error diagnostic for a binding of a chord the compositor keeps for
-itself, at the binding's place. The config fails to load.
+-- | The texts as a list in a sentence: joined with commas, and "and" before the last.
+listed :: [Text] -> Text
+listed texts = case reverse texts of
+    lastText : earlier@(_ : _) -> Text.intercalate ", " (reverse earlier) <> " and " <> lastText
+    _ -> mconcat texts
+
+{- | The error diagnostic for a chord the compositor keeps for itself, at
+the place of its first binding. The config fails to load.
 -}
 keyReserved :: ReservedBinding -> Diagnostic
 keyReserved ReservedBinding{reservedBinding, reservedChord} =

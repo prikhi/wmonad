@@ -156,17 +156,18 @@ data Code
       to load the same way.
       -}
       CodeKeyUnknownName
-    | {- | Two bindings have the same key once each is normalized: a keysym with
-      a lower case form becomes that form with Shift, so \"M-A\" and \"M-S-a\"
-      are one key. The WM\'s load raises it once for each binding after the
-      first, with that binding\'s place as its location, and the config fails
-      to load as for a string that is no key, above.
+    | {- | More than one binding has the same key once each is normalized: a
+      keysym with a lower case form becomes that form with Shift, so \"M-A\"
+      and \"M-S-a\" are one key. The WM\'s load raises it once for each such
+      key, with the first binding\'s place as its location. A diagnostic has
+      one location, so its text names the place of each later binding.
+      The config fails to load as for a string that is no key, above.
       -}
       CodeKeyBoundTwice
     | {- | A binding\'s key is a chord the compositor keeps for itself: mod+q,
-      mod+shift+q or ctrl+mod+Escape. The WM\'s load raises it, with the
-      binding\'s place as its location, and the config fails to load as for
-      a string that is no key, above.
+      mod+shift+q or ctrl+mod+Escape. The WM\'s load raises it once for each
+      such key, with its first binding\'s place as its location, and the
+      config fails to load as for a string that is no key, above.
       -}
       CodeKeyReserved
     | {- | A value of the config threw when the WM\'s load forced it: the config

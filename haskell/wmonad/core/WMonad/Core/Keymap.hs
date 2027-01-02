@@ -3,9 +3,9 @@ config (@docs\/architecture.md@, section 5.5).
 
 A config makes each binding with 'bind', which records where the config
 called it. 'keymap' checks the bindings in one pass and gives every error
-it finds: two bindings of one key, and a binding of a chord the
-compositor keeps for itself. A keymap that fails the check is a config
-that fails to load.
+it finds, one of each kind for each key: a key with more than one
+binding, and a key that is a chord the compositor keeps for itself. A
+keymap that fails the check is a config that fails to load.
 
 Two keys are one key when 'normalKey' makes them equal: a keysym with a
 lower case form becomes that form with Shift, as xkbcommon's normalizing
@@ -32,11 +32,14 @@ module WMonad.Core.Keymap (
     ReservedChord (..),
     reservedChords,
     reservedKey,
+    reservedChordOf,
 ) where
 
 import Data.Bits ((.|.))
 import Data.Kind (Type)
-import Data.List.NonEmpty (NonEmpty, nonEmpty)
+import Data.List (find, sortOn)
+import Data.List.NonEmpty (NonEmpty ((:|)), nonEmpty)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import GHC.Stack (HasCallStack, callStack)
@@ -73,29 +76,29 @@ keymapBindings (Keymap bindings) = bindings
 -- | Why a keymap fails its check.
 type KeymapError :: Type
 data KeymapError
-    = -- | A binding binds a key that an earlier binding binds.
+    = -- | More than one binding binds a key.
       BoundTwice !TwiceBound
-    | -- | A binding binds a chord the compositor keeps for itself.
+    | -- | A key that bindings bind is a chord the compositor keeps for itself.
       Reserved !ReservedBinding
     deriving stock (Show)
 
--- | A binding of a key that an earlier binding binds.
+-- | The bindings of a key that more than one binding binds.
 type TwiceBound :: Type
 data TwiceBound = TwiceBound
     { twiceFirst :: Binding
     -- ^ The first binding of the key.
-    , twiceAgain :: Binding
-    -- ^ The later binding of it.
+    , twiceAgain :: NonEmpty Binding
+    -- ^ Each later binding of it, in the config's order.
     , twiceKey :: Key
-    -- ^ The key both bind, as 'normalKey' gives it.
+    -- ^ The key they bind, as 'normalKey' gives it.
     }
     deriving stock (Show)
 
--- | A binding of a reserved chord.
+-- | The first binding of a reserved chord.
 type ReservedBinding :: Type
 data ReservedBinding = ReservedBinding
     { reservedBinding :: Binding
-    -- ^ The binding.
+    -- ^ The first binding of the chord.
     , reservedChord :: ReservedChord
     -- ^ The chord it binds.
     }
@@ -127,6 +130,10 @@ reservedKey = \case
     QuitChord -> modKey .|. shift # xK_q
     RevertChord -> ctrl .|. modKey # xK_Escape
 
+-- | The reserved chord whose key is the key, as 'normalKey' gives it, if there is one.
+reservedChordOf :: Key -> Maybe ReservedChord
+reservedChordOf normal = find ((== normal) . reservedKey) reservedChords
+
 {- | The key as the check compares it: a keysym with a lower case form
 becomes that form, with Shift added, as xkbcommon's @xkb_keysym_to_lower@
 gives it. Any other key stays as it is.
@@ -136,20 +143,22 @@ normalKey bound = case lowerKeysym (keyKeysym bound) of
     Just lower -> keyModifiers bound .|. shift # lower
     Nothing -> bound
 
-{- | The bindings as a keymap, or every error the check finds, in the
-order of the bindings: each binding of a reserved chord, and each
-binding after the first of a key. A binding of a reserved chord counts
-as no binding of its key, so it is never the first of two.
+{- | The bindings as a keymap, or every error the check finds. Each key,
+as 'normalKey' gives it, has at most one error of each kind: 'Reserved'
+at its first binding when it is a reserved chord, then 'BoundTwice' with
+all of its bindings when more than one binds it. The errors come in the
+order of each key's first binding.
 -}
 keymap :: [Binding] -> Either (NonEmpty KeymapError) Keymap
-keymap bindings = maybe (Right (Keymap bindings)) Left (nonEmpty (check Map.empty bindings))
+keymap bindings = maybe (Right (Keymap bindings)) Left (nonEmpty (concatMap keyErrors byKey))
   where
-    reserved = Map.fromList [(reservedKey chord, chord) | chord <- reservedChords]
-    check _ [] = []
-    check seen (binding : rest) = case Map.lookup normal reserved of
-        Just chord -> Reserved ReservedBinding{reservedBinding = binding, reservedChord = chord} : check seen rest
-        Nothing -> case Map.lookup normal seen of
-            Just first -> BoundTwice TwiceBound{twiceFirst = first, twiceAgain = binding, twiceKey = normal} : check seen rest
-            Nothing -> check (Map.insert normal binding seen) rest
+    -- Each key with its bindings, in the order of its first binding.
+    byKey =
+        sortOn (fst . NonEmpty.head . snd) . Map.toList $
+            Map.fromListWith (flip (<>)) [(normalKey (bindingKey binding), pure (index, binding)) | (index, binding) <- zip [0 :: Int ..] bindings]
+    keyErrors :: (Key, NonEmpty (Int, Binding)) -> [KeymapError]
+    keyErrors (normal, indexed) =
+        [Reserved ReservedBinding{reservedBinding = first, reservedChord = chord} | Just chord <- [reservedChordOf normal]]
+            <> [BoundTwice TwiceBound{twiceFirst = first, twiceAgain = again, twiceKey = normal} | Just again <- [nonEmpty later]]
       where
-        normal = normalKey (bindingKey binding)
+        first :| later = fmap snd indexed

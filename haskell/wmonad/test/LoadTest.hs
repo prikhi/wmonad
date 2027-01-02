@@ -62,7 +62,10 @@ tests =
         [ testCase "a config with distinct keys loads" cleanLoads
         , testCase "a plain string that is no key fails to load, naming the string and its binding's place" notAKey
         , testCase "a keysym name xkbcommon does not have has a code of its own" unknownName
-        , testCase "a key bound twice fails to load at its later binding" boundTwice
+        , testCase "a key bound twice fails to load once, at its first binding, naming the other" boundTwice
+        , testCase "a key bound three times fails to load once, naming each binding's place" boundThrice
+        , testCase "a reserved chord bound twice fails to load as reserved and as bound twice, at its first binding" reservedTwice
+        , testCase "a reserved chord bound twice says to give every binding another key" reservedTwiceNext
         , testCase "a reserved chord fails to load" reserved
         , testCase "every error of the keys comes in one pass" onePass
         , testCase "a value of the config that throws fails to load, naming the value" valueThrows
@@ -193,13 +196,47 @@ unknownName = do
 
 boundTwice :: Assertion
 boundTwice = do
-    let (first, firstLine) = madeAt (bind (modKey .|. shift # xK_b) "first b" "a group" (pure ()))
-        (again, againLine) = madeAt (bind "M-B" "capital b" "a group" (pure ()))
+    let (first, firstLine) = madeAt (bind "M-B" "capital b" "a group" (pure ()))
+        (again, againLine) = madeAt (bind (modKey .|. shift # xK_b) "shifted b" "a group" (pure ()))
     found <- failures defaultConfig{configKeys = [first, again]}
-    map summary found @?= [(CodeKeyBoundTwice, Just "\"M-B\" (capital b)", at againLine)]
+    map summary found @?= [(CodeKeyBoundTwice, Just "\"M-B\" (capital b)", at firstLine)]
     d <- assertOne' found
-    assertContains "the diagnostic's text" ("The key M-B, which is M-S-b, of the binding at test/LoadTest.hs:" <> show againLine <> " is bound already, by the binding at test/LoadTest.hs:" <> show firstLine) (textOf (diagnosticWhat d))
-    assertContains "the diagnostic's next step" "Keep one of the two bindings" (textOf (diagnosticNext d))
+    -- The text names the key as the first binding wrote it, then as the check compares it,
+    -- and the key of a later binding that wrote it in another way.
+    assertContains "the diagnostic's text" ("The key M-B, which is M-S-b, is bound more than once, so the config fails to load: by the binding at test/LoadTest.hs:" <> show firstLine <> ", then by the binding at test/LoadTest.hs:" <> show againLine <> " as M-S-b.") (textOf (diagnosticWhat d))
+    assertContains "the diagnostic's next step" "Keep one of the key's bindings" (textOf (diagnosticNext d))
+
+boundThrice :: Assertion
+boundThrice = do
+    let (one, oneLine) = madeAt (bind (modKey # xK_b) "one" "a group" (pure ()))
+        (two, twoLine) = madeAt (bind "M-b" "two" "a group" (pure ()))
+        (three, threeLine) = madeAt (bind (modKey # xK_b) "three" "a group" (pure ()))
+    found <- failures defaultConfig{configKeys = [one, two, three]}
+    map summary found @?= [(CodeKeyBoundTwice, Just "\"M-b\" (one)", at oneLine)]
+    d <- assertOne' found
+    assertContains "the diagnostic's text" ("by the binding at test/LoadTest.hs:" <> show oneLine <> ", then by the binding at test/LoadTest.hs:" <> show twoLine <> " and the binding at test/LoadTest.hs:" <> show threeLine <> ".") (textOf (diagnosticWhat d))
+
+reservedTwice :: Assertion
+reservedTwice = do
+    let (restart, restartLine) = madeAt (bind (modKey # xK_q) "restart" "a group" (pure ()))
+        (again, againLine) = madeAt (bind "M-q" "restart again" "a group" (pure ()))
+    found <- failures defaultConfig{configKeys = [restart, again]}
+    map summary found
+        @?= [ (CodeKeyReserved, Just "\"M-q\" (restart)", at restartLine)
+            , (CodeKeyBoundTwice, Just "\"M-q\" (restart)", at restartLine)
+            ]
+    twice <- assertOne "the bound-twice error" [d | d <- found, diagnosticCode d == CodeKeyBoundTwice]
+    assertContains "the bound-twice text" ("then by the binding at test/LoadTest.hs:" <> show againLine) (textOf (diagnosticWhat twice))
+
+reservedTwiceNext :: Assertion
+reservedTwiceNext = do
+    let restart = bind (modKey # xK_q) "restart" "a group" (pure ())
+        again = bind "M-q" "restart again" "a group" (pure ())
+    found <- failures defaultConfig{configKeys = [restart, again]}
+    twice <- assertOne "the bound-twice error" [d | d <- found, diagnosticCode d == CodeKeyBoundTwice]
+    -- Keeping any binding of a reserved chord still fails the load.
+    assertContains "the bound-twice next step" "Give every binding of the key another key" (textOf (diagnosticNext twice))
+    assertNotContains "the bound-twice next step" "Keep one" (textOf (diagnosticNext twice))
 
 reserved :: Assertion
 reserved = do
@@ -222,16 +259,16 @@ onePass = do
             (\(code, subject) line -> (code, Just subject, at line))
             [ (CodeKeyNotAKey, "\"M-Q-x\" (bad string)")
             , (CodeKeyUnknownName, "\"M-<Rteurn>\" (misspelt name)")
-            , (CodeKeyBoundTwice, "\"M-b\" (second b)")
+            , (CodeKeyBoundTwice, "\"M-b\" (first b)")
             , (CodeKeyReserved, "\"M-C-<Escape>\" (revert)")
             ]
             failingLines
 
-{- | The lines of the bindings of 'badKeys' that fail: each but the first
-of the two bindings of one key.
+{- | The lines of the bindings of 'badKeys' that fail: each but the second
+of the two bindings of one key, whose error is at the first.
 -}
 failingLines :: [Word32]
-failingLines = [line | (index, line) <- zip [0 :: Int ..] badKeyLines, index /= 2]
+failingLines = [line | (index, line) <- zip [0 :: Int ..] badKeyLines, index /= 3]
 
 valueThrows :: Assertion
 valueThrows = do
@@ -266,11 +303,11 @@ failedFieldKeyChecked = do
             , (CodeConfigValueThrew, Just "the group of the binding", at firstLine)
             , (CodeConfigValueThrew, Just "a binding of the config's keys", Nothing)
             , (CodeKeyReserved, Just "\"M-q\"", at restartLine)
-            , (CodeKeyBoundTwice, Just "\"M-b\" (second b)", at againLine)
+            , (CodeKeyBoundTwice, Just "\"M-b\" (first b)", at firstLine)
             , (CodeKeyReserved, Just "\"M-S-q\" (quit)", Nothing)
             ]
     twice <- assertOne "the bound-twice error" [d | d <- found, diagnosticCode d == CodeKeyBoundTwice]
-    assertContains "the bound-twice text" ("is bound already, by the binding at test/LoadTest.hs:" <> show firstLine) (textOf (diagnosticWhat twice))
+    assertContains "the bound-twice text" ("then by the binding at test/LoadTest.hs:" <> show againLine) (textOf (diagnosticWhat twice))
 
 layoutThrows :: Assertion
 layoutThrows = do

@@ -9,7 +9,7 @@ module KeymapTest (tests) where
 import Data.Bits ((.|.))
 import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List (nubBy)
+import Data.List (nub, nubBy)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Stack (HasCallStack)
@@ -32,10 +32,11 @@ tests :: TestTree
 tests =
     testGroup
         "Keymap"
-        [ testCase "a key bound twice fails at its later binding, naming the first" boundTwice
+        [ testCase "a key bound twice fails once, naming both bindings" boundTwice
         , testCase "keys that differ only in case are one key" caseTwice
-        , testCase "a key bound three times fails at each binding after the first" boundThrice
+        , testCase "a key bound three times fails once, naming each binding" boundThrice
         , testCase "each reserved chord fails to bind" reserved
+        , testCase "a reserved chord bound twice fails once as reserved and once as bound twice" reservedTwice
         , testCase "a reserved chord written in the other case is reserved too" reservedInCase
         , testCase "the check gives every error in one pass, in the order of the bindings" onePass
         , testCase "a shifted symbol loads as written, apart from its key with Shift" shiftedSymbol
@@ -44,13 +45,14 @@ tests =
         , testCase "the default config's keymap loads" defaultLoads
         , testCase "normalKey gives a cased keysym its lower case form with Shift" normalizes
         , testProperty "distinct, normalized keys that are no reserved chord always load" distinctLoad
+        , testProperty "each key fails at most once as reserved and once as bound twice" oneErrorOfEachKind
         ]
 
 -- | What an error says, by the descriptions of its bindings.
 type Found :: Type
 data Found
-    = -- | The first binding's description, the later one's, and the key both bind.
-      Twice Text Text Key
+    = -- | The first binding's description, each later one's, and the key they bind.
+      Twice Text [Text] Key
     | -- | The binding's description, and the chord it binds.
       ReservedAt Text ReservedChord
     deriving stock (Eq, Show)
@@ -62,7 +64,7 @@ found bindings = do
     pure (map summary (toList errors))
   where
     summary = \case
-        BoundTwice TwiceBound{twiceFirst, twiceAgain, twiceKey} -> Twice (bindingDescription twiceFirst) (bindingDescription twiceAgain) twiceKey
+        BoundTwice TwiceBound{twiceFirst, twiceAgain, twiceKey} -> Twice (bindingDescription twiceFirst) (map bindingDescription (toList twiceAgain)) twiceKey
         Reserved ReservedBinding{reservedBinding, reservedChord} -> ReservedAt (bindingDescription reservedBinding) reservedChord
 
 -- | A binding of the key, described as the text, which does nothing.
@@ -72,21 +74,21 @@ binding bound description = bind bound description "a group" (pure ())
 boundTwice :: Assertion
 boundTwice = do
     found [binding (modKey # xK_x) "first", binding (modKey # xK_b) "other", binding (modKey # xK_x) "again"]
-        >>= (@?= [Twice "first" "again" (modKey # xK_x)])
+        >>= (@?= [Twice "first" ["again"] (modKey # xK_x)])
 
 caseTwice :: Assertion
 caseTwice = do
     -- M-S-a, then M-A and M-S-A, which are M-S-a once normalized.
     found [binding (modKey .|. shift # xK_a) "first", binding (modKey # xK_A) "capital", binding (modKey .|. shift # xK_A) "capital with shift"]
-        >>= (@?= [Twice "first" "capital" (modKey .|. shift # xK_a), Twice "first" "capital with shift" (modKey .|. shift # xK_a)])
-    -- The capital first: the later lower case key with Shift is the one that fails.
+        >>= (@?= [Twice "first" ["capital", "capital with shift"] (modKey .|. shift # xK_a)])
+    -- The capital first: M-A and M-S-a are one key, with one error.
     found [binding (modKey # xK_A) "capital", binding (modKey .|. shift # xK_a) "shifted"]
-        >>= (@?= [Twice "capital" "shifted" (modKey .|. shift # xK_a)])
+        >>= (@?= [Twice "capital" ["shifted"] (modKey .|. shift # xK_a)])
 
 boundThrice :: Assertion
 boundThrice =
-    found [binding (ctrl # xK_b) "one", binding (ctrl # xK_b) "two", binding (ctrl # xK_b) "three"]
-        >>= (@?= [Twice "one" "two" (ctrl # xK_b), Twice "one" "three" (ctrl # xK_b)])
+    found [binding (modKey # xK_b) "one", binding (modKey # xK_b) "two", binding (modKey # xK_b) "three"]
+        >>= (@?= [Twice "one" ["two", "three"] (modKey # xK_b)])
 
 reserved :: Assertion
 reserved = do
@@ -94,6 +96,11 @@ reserved = do
         >>= (@?= [ReservedAt "restart" RestartChord, ReservedAt "quit" QuitChord, ReservedAt "revert" RevertChord])
     -- Positive control: the same keys on another modifier load.
     assertRight_ "the check of keys beside the reserved chords" (keymap [binding (mod4 # xK_q) "a", binding (mod1 .|. shift # xK_q) "b", binding (ctrl .|. mod1 # xK_Escape) "c"])
+
+reservedTwice :: Assertion
+reservedTwice =
+    found [binding (modKey # xK_q) "restart", binding (modKey # xK_q) "restart again"]
+        >>= (@?= [ReservedAt "restart" RestartChord, Twice "restart" ["restart again"] (modKey # xK_q)])
 
 reservedInCase :: Assertion
 reservedInCase =
@@ -108,8 +115,8 @@ onePass =
         , binding (modKey # xK_x) "x again"
         , binding (modKey # xK_q) "restart again"
         ]
-        -- A reserved chord is never the first of two.
-        >>= (@?= [ReservedAt "restart" RestartChord, Twice "x" "x again" (modKey # xK_x), ReservedAt "restart again" RestartChord])
+        -- Each key's errors come at its first binding: its reserved chord, then its other bindings.
+        >>= (@?= [Twice "x" ["x again"] (modKey # xK_x), ReservedAt "restart" RestartChord, Twice "restart" ["restart again"] (modKey # xK_q)])
 
 {- | @M-:@ and @M-S-;@ are one key only on a layout that types the colon
 with Shift, which the WM does not know when it loads: both load as
@@ -167,3 +174,20 @@ distinctLoad = property $ do
     map normalKey keys === keys
     loaded <- assertRight "the check of distinct keys" (keymap [binding bound (Text.pack (show (keyModifiers bound))) | bound <- keys])
     map bindingKey (keymapBindings loaded) === keys
+
+{- | Drawn keys, some bound more than once and some reserved: the check
+fails once as reserved for each reserved key bound, and once as bound
+twice for each key bound more than once.
+-}
+oneErrorOfEachKind :: Property
+oneErrorOfEachKind = property $ do
+    let few = [modKey # xK_q, modKey .|. shift # xK_q, modKey # xK_Q, ctrl .|. modKey # xK_Escape, modKey # xK_a, modKey # xK_A, modKey .|. shift # xK_a, ctrl # xK_x]
+    drawn <- forAll (Gen.list (Range.linear 1 20) (Gen.element few))
+    let normal = map normalKey drawn
+        keys = nub normal
+        bindings = [binding bound (Text.pack (show index)) | (index, bound) <- zip [0 :: Int ..] drawn]
+        reservedKeys = map reservedKey reservedChords
+        countOf bound = length (filter (== bound) normal)
+        errors = either toList (const []) (keymap bindings)
+    length [() | Reserved _ <- errors] === length (filter (`elem` reservedKeys) keys)
+    length [() | BoundTwice _ <- errors] === length (filter (\bound -> countOf bound > 1) keys)

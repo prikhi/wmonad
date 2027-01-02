@@ -1961,7 +1961,12 @@ binding's key, description and group. A value that throws, or runs past
 the budget, fails to load too, and the two have codes of their own. The
 load reports every error in one pass, each as a diagnostic that names
 the binding or the value and its place. So a binding whose description,
-group or action fails still has its key checked. A config that fails to
+group or action fails still has its key checked. A key has one error of
+each kind at most, at the place of its first binding. A key bound more
+than once is one error, and its text names the place of every other
+binding of it, since a diagnostic has one place. A reserved chord is one
+error too. So a config that binds `M-q` twice gets two errors: the
+reserved chord, and the key bound more than once. A config that fails to
 load is a failed start: the WM joins, answers its first cycle with the
 diagnostics and no other command, and exits with 1, and the fallback
 chain of section 2.4 follows. No stock keymap stands in.
