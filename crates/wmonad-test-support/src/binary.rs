@@ -259,11 +259,12 @@ impl Binary {
         expected: &Hint,
         check: impl FnOnce(&ExitStatus) -> bool,
     ) {
+        let exited = self.exited_within(wait);
         let status = assert_some(
             &hint!("the compositor's exit within the wait")
                 .with(context)
                 .with(self.stderr()),
-            self.exited_within(wait),
+            exited,
         );
         assert_that(
             &hint!("the compositor's exit status")
