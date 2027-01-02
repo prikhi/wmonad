@@ -54,8 +54,8 @@ Outside contributors claim an issue with a draft pull request that has
 - **Give each behavior a source.** A behavior is something a user sees,
   such as what a key does, where a window lands, a default or a policy.
   Its source is an ADR, a line of `docs/architecture.md` or a rule file,
-  an issue that states the behavior outright, or the owner's ruling. A behavior with no source is a question for the
-  owner, as below.
+  an issue that states the behavior outright, or the owner's ruling. A
+  behavior with no source is a question for the owner, as below.
 - **Read what wmonad replaces.** Before you pick a default, read how
   xmonad and awesome behave today, in their source. Read the owner's
   public configs of both as well. An ADR or a ruling wins where they
