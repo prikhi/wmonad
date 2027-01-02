@@ -3,6 +3,7 @@ and the test parses it and compares the value, never the text.
 -}
 module WMonad.Test.Golden (
     typedGolden,
+    typedGoldenIO,
     differs,
 ) where
 
@@ -24,8 +25,25 @@ typedGolden ::
     -- | The value the code gives now.
     a ->
     TestTree
-typedGolden name file parse render actual =
-    goldenTest name (parse <$> readFile file) (pure (Just actual)) (\golden new -> pure (differs file golden new)) (writeFile file . maybe "" render)
+typedGolden name file parse render actual = typedGoldenIO name file parse render (pure actual)
+
+{- | 'typedGolden' for a value that the test gets by running @actual@, such
+as the output of a program, with what it asserts on the way.
+-}
+typedGoldenIO ::
+    (Eq a) =>
+    TestName ->
+    -- | The golden file, from the package's directory.
+    FilePath ->
+    -- | Read the file's text. Nothing if it is not a value.
+    (String -> Maybe a) ->
+    -- | Write a value as the file's text.
+    (a -> String) ->
+    -- | Get the value the code gives now.
+    IO a ->
+    TestTree
+typedGoldenIO name file parse render actual =
+    goldenTest name (parse <$> readFile file) (Just <$> actual) (\golden new -> pure (differs file golden new)) (writeFile file . maybe "" render)
 
 -- | Why the test fails: the file did not parse, or its value is another. Nothing if the values are equal.
 differs :: (Eq a) => FilePath -> Maybe a -> Maybe a -> Maybe String

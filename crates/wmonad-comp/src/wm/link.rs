@@ -645,6 +645,7 @@ fn raise_start_build(comp: &mut Comp, handle: &LoopHandle<'static, Session>, lin
     let Some(path) = failed.log.clone() else {
         comp.diagnostics.raise_each(failed_diagnostics(
             &failed,
+            &[],
             None,
             home.as_deref(),
             restart.as_deref(),
@@ -665,6 +666,7 @@ fn raise_start_build(comp: &mut Comp, handle: &LoopHandle<'static, Session>, lin
                 if let smithay::reexports::calloop::channel::Event::Msg(read) = event {
                     session.comp.diagnostics.raise_each(failed_diagnostics(
                         &loop_failed,
+                        &[],
                         Some(read),
                         loop_home.as_deref(),
                         loop_restart.as_deref(),
@@ -681,6 +683,7 @@ fn raise_start_build(comp: &mut Comp, handle: &LoopHandle<'static, Session>, lin
         // and the reason goes in the record's `unread` field.
         comp.diagnostics.raise_each(failed_diagnostics(
             &failed,
+            &[],
             Some(Err(std::io::Error::other(format!(
                 "the start build's log could not be read off the event loop: {err}"
             )))),

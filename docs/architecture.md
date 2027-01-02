@@ -1957,13 +1957,12 @@ The load forces the config's values first, each under the config's step
 budget: the config, its tags, its layouts and their names, and each
 binding's key, description and group. A value that throws, or runs past
 the budget, fails to load too, and the two have codes of their own. The
-load reports every error in one pass,
-each as a diagnostic that names the binding or the value and its place.
-So a binding whose description, group or action fails still has its key
-checked.
-A config that fails to load is a failed start: the WM joins, answers its
-first cycle with the diagnostics and no other command, and exits with 1,
-and the fallback chain of section 2.4 follows. No stock keymap stands in.
+load reports every error in one pass, each as a diagnostic that names
+the binding or the value and its place. So a binding whose description,
+group or action fails still has its key checked. A config that fails to
+load is a failed start: the WM joins, answers its first cycle with the
+diagnostics and no other command, and exits with 1, and the fallback
+chain of section 2.4 follows. No stock keymap stands in.
 
 So a bad keymap blocks the new generation: the rebuild's `--check` run
 fails, and the old WM keeps running (section 6.2). xmonad instead
@@ -2093,8 +2092,12 @@ Before a new WM binary replaces the slot's, the front door runs it with
 stderr goes in the build log. A check that fails is the kind
 `check-failed`, and the slot keeps the WM that built before, on mod+q
 and at the session's start alike. A check that finds errors in the
-config lists each diagnostic in the result, as its CBOR in hexadecimal.
-The compositor puts each in its ring as the WM made it. A check that
+config lists each diagnostic on a line of its own before the result:
+`{"diagnostic":…}`, with its CBOR in hexadecimal. The result counts
+them. So a check with many errors stays under the compositor's cap on a
+line, the log hub's cap on a message of section 4.7. The compositor puts
+each in its ring as the WM made it. Lines that do not match the count,
+or do not read, get the compositor's own diagnostic instead. A check that
 crashes, or gives no report the front door reads, is a failed build
 too. The compositor then raises its own diagnostic, which names the
 kept log.

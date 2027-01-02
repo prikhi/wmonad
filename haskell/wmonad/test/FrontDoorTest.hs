@@ -10,16 +10,18 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as BS
+import Data.ByteString.Lazy qualified as BL
 import Data.ByteString.Lazy.Char8 qualified as BLC
 import Data.Char (chr, ord)
 import Data.Foldable (for_)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.String (fromString)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Word (Word8)
-import GHC.Stack (HasCallStack)
+import GHC.Stack (HasCallStack, SrcLoc (SrcLoc), fromCallSiteList)
 import System.Directory (createDirectoryIfMissing, createFileLink, doesDirectoryExist, doesFileExist, findExecutable, getPermissions, removeFile, setOwnerWritable, setPermissions)
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -29,7 +31,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (createNamedPipe)
 import System.Posix.IO (OpenMode (WriteOnly), closeFd, defaultFileFlags, fdWrite, openFd)
 import System.Process.Typed (createPipe, getStdout, readProcessStdout, setStdout, setWorkingDir, waitExitCode, withProcessTerm)
-import Test.Assert (assertAll, assertContains, assertJust, assertLeft, assertLeft_, assertMatch, assertNotContains, assertOne, assertRight, assertRight_, matching, satisfying)
+import Test.Assert (assertAll, assertContains, assertJust, assertLeft, assertLeft_, assertLength, assertMatch, assertNotContains, assertOne, assertRight, assertRight_, matching, satisfying)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Cli (Backend (Nested), Command (Start), parseCommand, stockWmRole)
@@ -37,16 +39,23 @@ import WMonad.Cli.Build
 import WMonad.Cli.Build.Run (Environment (..), build, configDirVariable, layoutOf)
 import WMonad.Cli.Main qualified as Cli
 import WMonad.Cli.Start (asciiLine, buildResult, compositorName, messageObject, start)
+import WMonad.Core (Config (configKeys, configStepBudget), defaultConfig)
+import WMonad.Core.Budget (stepBudget)
+import WMonad.Core.ConfigCode (configCode)
 import WMonad.Core.Key (KeyError (KeyError), KeyProblem (NotOneKey, UnknownName))
+import WMonad.Core.Keymap (Binding (Binding, bindingAction, bindingDescription, bindingGroup, bindingKey))
 import WMonad.Core.Log (Location (Location))
 import WMonad.Protocol.Wire (toBytes)
 import WMonad.Runtime.Check (reportLine)
 import WMonad.Runtime.Diagnostic (Diagnostic, keyNotAKey)
 import WMonad.Runtime.Hello (helloBytes)
 import WMonad.Runtime.Hex (hex)
+import WMonad.Runtime.Run (runWm)
+import WMonad.Test (valid)
 import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeTool (Call (Call, callArgs, callFolder), fakeToolCalls, writeFakeTool, writesFakeAfterFlag, writesFakeToFirstArgument)
+import WMonad.Test.Golden (typedGoldenIO)
 import WMonad.Test.Socket (recvExactly)
 import WMonad.Test.StandIn (roleProcess, runRole, withStandIn)
 
@@ -109,6 +118,7 @@ tests =
                 , testCase "wmonad build --json reports each step, then the WM that built" buildJsonBuilt
                 , testCase "wmonad build --json reports a failed build with its log, and exits 1" buildJsonFailed
                 , testCase "wmonad build --json reports a failed check with each diagnostic, and exits 1" buildJsonCheckFailed
+                , buildJsonHundredErrors
                 , testCase "a failed check at the session's start starts the last WM that built" startsLastGoodAfterCheck
                 , testCase "wmonad build --json with no config says so, names the stock WM, and exits 1" buildJsonNoConfig
                 , testCase "wmonad build --json writes each step as it happens" buildJsonStreams
@@ -583,17 +593,91 @@ failedCheckMessage = do
     let layout = layoutFor "/home/u/.config/wmonad" "/home/u/.local/state/wmonad"
         kept = Just (layoutFailedLog layout)
         binary = slotBinary (layoutFresh layout)
-        found = messageText (describeFailure "/home/u" layout (Failed (CheckFailed binary (CheckFound checkErrors)) kept))
-    for_
-        [ "~/.local/state/wmonad/generations/new/wmonad --check: the config fails to load, with 2 errors, so the WM that built before stays."
-        , "WMONAD-0015 at wmonad.hs:3: The key of the binding at wmonad.hs:3 is not a key: \"M-Q-x\""
-        , "WMONAD-0016 at wmonad.hs:4: "
-        , "Its output is in ~/.local/state/wmonad/logs/build-error.log."
-        ]
-        $ \fragment -> assertContains "the message of a check that found errors" fragment found
+        failed = Failed (CheckFailed binary (CheckFound checkErrors)) kept
+        found = messageText (describeFailure "/home/u" layout failed)
+    found @?= "~/.local/state/wmonad/generations/new/wmonad --check: the config fails to load, with 2 errors, so the WM that built before stays. Its output is in ~/.local/state/wmonad/logs/build-error.log."
+    -- Each error is a message of its own, in its order.
+    let errors = describeCheckErrors failed
+    assertLength "the messages of the check's errors" 2 errors
+    for_ (zip errors ["WMONAD-0015 at wmonad.hs:3: The key of the binding at wmonad.hs:3 is not a key: \"M-Q-x\"", "WMONAD-0016 at wmonad.hs:4: "]) $ \(message, fragment) -> do
+        messageSeverity message @?= Failure
+        assertContains "the message of an error the check found" fragment (messageText message)
+    describeCheckErrors (Failed (NoBinary GhcRoute) kept) @?= []
     let crashed = messageText (describeFailure "/home/u" layout (Failed (CheckFailed binary (CheckGaveNoReport 3 "it exited with code 3")) kept))
     assertContains "the message of a check that crashed" "gave no report that wmonad reads, because it exited with code 3, so the WM that built before stays." crashed
     messageText (describeEvent "/home/u" layout (CheckStarted binary)) @?= "checking the config's values: /home/u/.local/state/wmonad/generations/new/wmonad --check"
+
+-- | The stand-in role of a WM whose config has 'hundredErrors' as its keys.
+hundredErrorsRole :: String
+hundredErrorsRole = "check-hundred-errors"
+
+{- | A config with a hundred bindings whose keys are no keys, each at a
+line of its own in @wmonad.hs@, with a description of its own. The ring
+keeps each of their diagnostics apart, and the places do not move when
+this module does.
+-}
+hundredErrors :: Config
+hundredErrors = defaultConfig{configKeys = map badBinding [1 .. 100], configStepBudget = valid (stepBudget 3_600_000)}
+  where
+    badBinding :: Int -> Binding
+    badBinding n =
+        Binding
+            { bindingKey = fromString ("M-bad" <> show n)
+            , bindingDescription = T.pack ("binding " <> show n)
+            , bindingGroup = T.pack "a group"
+            , bindingAction = configCode (fromCallSiteList [("bind", SrcLoc "main" "Main" "wmonad.hs" n 5 n 40)]) (pure ())
+            }
+
+{- | The body of a fake WM that runs this test program as the stand-in of
+@role@, with its arguments.
+-}
+standInWm :: FilePath -> String -> String
+standInWm exe role = unlines ["export WMONAD_TEST_ROLE=" <> role <> " HPCTIXFILE=/dev/null", "exec '" <> exe <> "' \"$@\""]
+
+{- | The output of @wmonad build --json@ for a new WM whose check finds the
+hundred errors of 'hundredErrors'. The compositor's tests read the same
+file (`crates/wmonad-comp/tests/control_errors.rs`), so it is the real
+front door's output that they read.
+-}
+buildJsonHundredErrors :: TestTree
+buildJsonHundredErrors =
+    typedGoldenIO "wmonad build --json lists each of a hundred errors that a check finds" hundredErrorsGolden parseJsonLines renderJsonLines $
+        withScratch $ \scratch@(env, bin) -> do
+            standInConfigFile env
+            _ <- earlierWm (standInEnv env)
+            exe <- getExecutablePath
+            _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" (standInWm exe hundredErrorsRole))
+            (code, json) <- runBuildJson scratch
+            code @?= ExitFailure 1
+            pure (map (withoutScratch (envHome env)) json)
+
+-- | The golden file of 'buildJsonHundredErrors'.
+hundredErrorsGolden :: FilePath
+hundredErrorsGolden = "test/golden/build-json-check-found-errors.txt"
+
+-- | Lines of JSON, one value each, or nothing when one is no JSON.
+parseJsonLines :: String -> Maybe [Aeson.Value]
+parseJsonLines = traverse (Aeson.decodeStrict . TE.encodeUtf8 . T.pack) . lines
+
+-- | Values as lines of JSON, one each.
+renderJsonLines :: [Aeson.Value] -> String
+renderJsonLines = unlines . map (T.unpack . TE.decodeUtf8 . BL.toStrict . Aeson.encode)
+
+{- | A value of @wmonad build --json@ as it would be for any scratch home:
+the home as @\/home\/u@, and each time a step took as @0ms@.
+-}
+withoutScratch :: FilePath -> Aeson.Value -> Aeson.Value
+withoutScratch home = \case
+    Aeson.String text -> Aeson.String (zeroTimes (T.replace (T.pack home) (T.pack "/home/u") text))
+    Aeson.Object object -> Aeson.Object (fmap (withoutScratch home) object)
+    Aeson.Array values -> Aeson.Array (fmap (withoutScratch home) values)
+    other -> other
+  where
+    zeroTimes text = case T.breakOn done text of
+        (before, rest)
+            | T.null rest -> before
+            | otherwise -> before <> done <> T.pack "0ms" <> zeroTimes (T.dropWhile (/= ' ') (T.drop (T.length done) rest))
+    done = T.pack "done in "
 
 buildJsonCheckFailed :: Assertion
 buildJsonCheckFailed = withScratch $ \scratch@(env, bin) -> do
@@ -605,7 +689,9 @@ buildJsonCheckFailed = withScratch $ \scratch@(env, bin) -> do
     let result = last json
     field "failure" result @?= textField "check-failed"
     field "log" result @?= Just (Aeson.String (T.pack (layoutFailedLog (layoutOf (standInEnv env)))))
-    field "diagnostics" result @?= Just (Aeson.toJSON [hex (toBytes d) | d <- NonEmpty.toList checkErrors])
+    -- The result counts the diagnostics, and the lines before it list each.
+    field "diagnostics" result @?= Just (Aeson.toJSON (2 :: Int))
+    map (field "diagnostic") (drop (length json - 3) (init json)) @?= [Just (Aeson.String (T.pack (hex (toBytes d)))) | d <- NonEmpty.toList checkErrors]
     readFile old >>= (@?= "old wm")
 
 startsLastGoodAfterCheck :: Assertion
@@ -626,6 +712,7 @@ standIns :: [(String, IO ())]
 standIns =
     [ ("front-door-nested", start Nested)
     , ("front-door-build-result", buildResultLines)
+    , (hundredErrorsRole, runWm hundredErrors)
     , ("front-door-build-json", withArgs ["build", "--json"] Cli.main)
     , ("front-door-stock-wm", withArgs [stockWmRole] Cli.main)
     , ("front-door-log", withArgs ("log" : logFlags) Cli.main)

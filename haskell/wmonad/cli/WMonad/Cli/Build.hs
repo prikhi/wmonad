@@ -38,6 +38,7 @@ module WMonad.Cli.Build (
     failureWord,
     describeEvent,
     describeFailure,
+    describeCheckErrors,
     framedOutput,
     shortPath,
 ) where
@@ -429,7 +430,9 @@ describeEvent home layout = \case
         GhcRoute -> "with ghc, because it has no build script and no stack.yaml"
 
 {- | The message for a failed build: what failed, where, and what to do
-next. Paths under the home folder, the first argument, show as @~@.
+next. Paths under the home folder, the first argument, show as @~@. For
+a check that found errors in the config, it says how many, and
+'describeCheckErrors' gives each.
 -}
 describeFailure :: FilePath -> Layout -> Failed -> Message
 describeFailure home layout Failed{failedWhy, failedLog} =
@@ -470,8 +473,7 @@ describeFailure home layout Failed{failedWhy, failedLog} =
             checkLine (short binary)
                 <> ": the config fails to load, with "
                 <> errorsWord (length found)
-                <> ", so the WM that built before stays. "
-                <> unwords (map diagnosticWords (NonEmpty.toList found))
+                <> ", so the WM that built before stays."
                 <> outputIn
         CheckFailed binary (CheckGaveNoReport _ why) ->
             checkLine (short binary)
@@ -503,6 +505,15 @@ framedOutput home logPath =
     ( "--- build log, " <> shortPath home logPath <> " ---"
     , "--- end of the build log ---"
     )
+
+{- | A message for each error of the config that a failed check found,
+in its order: its code, its place in the config, what is wrong and what
+to do next. A failure of another kind has none.
+-}
+describeCheckErrors :: Failed -> [Message]
+describeCheckErrors Failed{failedWhy} = case failedWhy of
+    CheckFailed _ (CheckFound found) -> map (Message Failure . diagnosticWords) (NonEmpty.toList found)
+    _ -> []
 
 -- | The check of the WM binary at the path, as a person would type it.
 checkLine :: FilePath -> String

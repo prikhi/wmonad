@@ -24,7 +24,7 @@ const MAX_BACKLOG: usize = 1024 * 1024;
 use smithay::input::keyboard::Keysym;
 use wmonad_comp::chords::{BusyPolicy, Chord, Mods, ReservedAction, ReservedChords};
 use wmonad_comp::wm::supervisor::WmCommand;
-use wmonad_test_support::build::{FakeBuild, StartBuild};
+use wmonad_test_support::build::{FakeBuild, Gate, StartBuild};
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, ERRORS, Fixture, ROUNDS};
 use wmonad_test_support::fs::held_fifo;
@@ -928,6 +928,45 @@ fn waits_a_failed_check_on_mod_q_lists_each_diagnostic_of_the_new_wm() {
         assert_eq!(
             (&entry["file"], &entry["line"]),
             (&json!("wmonad.hs"), &json!(line))
+        );
+    }
+}
+
+/// The real front door's `wmonad build --json` output for a new WM whose
+/// check found a hundred errors, as the Haskell tests write it from a run
+/// of the front door and a WM.
+const HUNDRED_ERRORS: &str =
+    include_str!("../../../haskell/wmonad/test/golden/build-json-check-found-errors.txt");
+
+#[test]
+fn waits_a_check_that_finds_a_hundred_errors_lists_each_whole() {
+    let lines: Vec<Value> = HUNDRED_ERRORS
+        .lines()
+        .map(|line| {
+            assert_ok!(
+                "a line of the real front door's output",
+                serde_json::from_str(line)
+            )
+        })
+        .collect();
+    let build = FakeBuild::answering(&lines, Gate::Open);
+    let listed = all_listed_after_build(&Session::default(), build.program());
+    assert_eq!(listed.len(), 100, "each error of the check is listed");
+    for (entry, line) in listed.iter().zip(1..) {
+        assert_eq!(entry["code"], "WMONAD-0015");
+        assert_eq!(
+            entry["subject"],
+            json!(format!("\"M-bad{line}\" (binding {line})"))
+        );
+        assert_eq!(
+            (&entry["file"], &entry["line"]),
+            (&json!("wmonad.hs"), &json!(line))
+        );
+        // Whole: the ring cut no text of it.
+        assert_ends_with!(
+            "what the diagnostic says",
+            "So the config fails to load.",
+            entry["what"].as_str().unwrap_or_default()
         );
     }
 }

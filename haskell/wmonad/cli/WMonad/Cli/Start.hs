@@ -42,6 +42,7 @@ import WMonad.Cli.Build (
     Layout (layoutSlot),
     Message (Message, messageSeverity, messageText),
     Severity (Failure, Notice, Success, Warning),
+    describeCheckErrors,
     describeEvent,
     describeFailure,
     failureWord,
@@ -93,7 +94,7 @@ start backend = do
         Left failure -> do
             showLogOf env failure
             let message = describeFailure home layout failure
-            showMessage message
+            mapM_ showMessage (message : describeCheckErrors failure)
             let lastGood = slotBinary (layoutSlot layout)
             hasLastGood <- doesFileExist lastGood
             if hasLastGood
@@ -156,8 +157,9 @@ buildOnly output = do
             Right _ -> pure ()
             Left failure -> do
                 showLogOf env failure
-                say (describeFailure home layout failure)
+                mapM_ say (describeFailure home layout failure : describeCheckErrors failure)
         BuildJson -> do
+            mapM_ (showReply . Aeson.encode) (either diagnosticLines (const []) built)
             let described = either (\failure -> Left (failure, describeFailure home layout failure)) Right built
             result <- buildResult [self, stockWmRole] described
             showReply (Aeson.encode result)
@@ -168,8 +170,8 @@ is the WM that built, as the compositor's `--wm` takes it. For a failed
 build, it is the kind of the failure as 'failureWord' names it, and its
 message. When the step failed, the steps left no WM binary or the new
 WM's check failed, it also names the build log's path. A check that
-found errors in the config gives each as a diagnostic, its CBOR in
-hexadecimal, in its order. With no config, it names @stock@, the stock
+found errors in the config gives how many, as 'diagnosticLines' lists
+them before it. With no config, it names @stock@, the stock
 WM's program and arguments, for the compositor to start in its place.
 The paths it names are read as UTF-8, whatever the filesystem
 encoding, so a home past ASCII gives the path as written. A literal
@@ -192,7 +194,7 @@ buildResult stock = \case
             ( Aeson.object
                 ( ["result" .= ("failed" :: String), "failure" .= failureWord failedWhy, "message" .= text]
                     <> ["log" .= logPath | Just logPath <- [logText]]
-                    <> ["diagnostics" .= map (hex . toBytes) (toList found) | CheckFailed _ (CheckFound found) <- [failedWhy]]
+                    <> ["diagnostics" .= length found | CheckFailed _ (CheckFound found) <- [failedWhy]]
                 )
             )
 
@@ -259,6 +261,16 @@ perCharacterBytes = BS.concat . map characterByte
     characterByte c
         | 0xDC80 <= ord c && ord c <= 0xDCFF = BS.singleton (fromIntegral (ord c - 0xDC00))
         | otherwise = TE.encodeUtf8 (T.singleton c)
+
+{- | The lines of @wmonad build --json@ before the result of a check that
+found errors in the config: one for each diagnostic, in its order, with
+its CBOR in hexadecimal. Each diagnostic is a line of its own, so a
+check with many errors passes the compositor's cap on a line.
+-}
+diagnosticLines :: Failed -> [Aeson.Value]
+diagnosticLines Failed{failedWhy} = case failedWhy of
+    CheckFailed _ (CheckFound found) -> [Aeson.object ["diagnostic" .= hex (toBytes diagnostic)] | diagnostic <- toList found]
+    _ -> []
 
 {- | A build message as one JSON object, with its severity. Its
 @message@ is read as UTF-8, as @buildResult@ reads its paths, so a

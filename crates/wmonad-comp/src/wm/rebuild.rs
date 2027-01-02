@@ -80,6 +80,12 @@ enum Said {
         /// What the front door says of it.
         message: String,
     },
+    /// A diagnostic of a failed check of the new WM's config, its CBOR
+    /// in hexadecimal, one line each, before the result.
+    Diagnostic {
+        /// The diagnostic.
+        diagnostic: String,
+    },
     /// How the build ended.
     Result(Outcome),
 }
@@ -105,15 +111,15 @@ enum Outcome {
     NoConfig { message: String, wm: Vec<String> },
     /// The build failed: its kind, why, and its kept log, when its step
     /// failed, its steps left no WM binary or the new WM's check failed. A
-    /// check that found errors in the config lists each as a diagnostic,
-    /// its CBOR in hexadecimal.
+    /// check that found errors in the config gives how many diagnostics
+    /// the lines before it listed.
     Failed {
         failure: BuildFailure,
         message: String,
         #[serde(default)]
         log: Option<String>,
         #[serde(default)]
-        diagnostics: Vec<String>,
+        diagnostics: Option<usize>,
     },
 }
 
@@ -334,6 +340,9 @@ struct Running {
     aborted: bool,
     /// The last result it wrote.
     outcome: Option<Outcome>,
+    /// Each diagnostic that its lines before the result listed, in its
+    /// order, as written.
+    listed: Vec<String>,
     /// The build log that its `failed` result named, once the reader read
     /// it.
     output: Option<io::Result<BuildOutput>>,
@@ -527,6 +536,7 @@ fn try_start<D: 'static>(shared: &Rc<Shared<D>>) -> Result<(), StartError> {
         pid,
         aborted: false,
         outcome: None,
+        listed: Vec::new(),
         output: None,
         reap: Reap::Waiting,
         closed: false,
@@ -614,6 +624,9 @@ fn heard<D: 'static>(shared: &Rc<Shared<D>>, id: u64, line: &str) {
             Severity::Notice | Severity::Success => info!(said = %message, "the config's build"),
             Severity::Warning | Severity::Failure => warn!(said = %message, "the config's build"),
         },
+        Some(Said::Diagnostic { diagnostic }) => with_running(shared, id, |running| {
+            running.listed.push(diagnostic);
+        }),
         Some(Said::Result(outcome)) => with_running(shared, id, |running| {
             running.outcome = Some(outcome);
         }),
@@ -664,17 +677,17 @@ pub(crate) struct FailedResult {
     pub(crate) message: String,
     /// The kept build log, when the result names one.
     pub(crate) log: Option<String>,
-    /// Each diagnostic that a check that found errors in the config
-    /// lists, its CBOR in hexadecimal.
-    pub(crate) diagnostics: Vec<String>,
+    /// How many diagnostics a check that found errors in the config
+    /// listed on the lines before the result.
+    pub(crate) diagnostics: Option<usize>,
 }
 
 /// The diagnostics and the log record of a build that failed, from its
 /// `failed` result and the read of the log it names.
 ///
-/// A failed check whose listed diagnostics each read gives each of them,
-/// as the new WM made them. Any other failed build gives one diagnostic
-/// of its kind. `read` is what [`read_log`] gave of the log: `None`
+/// A failed check whose `listed` diagnostics, the lines before its
+/// result, each came and read gives each of them, as the new WM made
+/// them. Any other failed build gives one diagnostic of its kind. `read` is what [`read_log`] gave of the log: `None`
 /// when the result named no log, `Some(Ok)` with what it read, or
 /// `Some(Err)` when the log could not be read. A path under `home` shows
 /// with `~`, and the diagnostic names `restart`, the session's restart
@@ -683,6 +696,7 @@ pub(crate) struct FailedResult {
 /// this one, so a failed build is worded once.
 pub(crate) fn failed_diagnostics(
     failed: &FailedResult,
+    listed: &[String],
     read: Option<io::Result<BuildOutput>>,
     home: Option<&std::ffi::OsStr>,
     restart: Option<&str>,
@@ -695,7 +709,7 @@ pub(crate) fn failed_diagnostics(
         diagnostics,
     } = failed;
     let (failure, log) = (*failure, log.as_deref());
-    let checked = check_diagnostics(failure, diagnostics);
+    let checked = check_diagnostics(failure, *diagnostics, listed);
     if let Some(found) = checked.found {
         match at {
             BuildAt::Rebuild => warn!(
@@ -799,6 +813,7 @@ fn end_of(
                 log,
                 diagnostics,
             },
+            &ended.listed,
             ended.output,
             home,
             restart,
@@ -817,20 +832,36 @@ fn end_of(
 #[derive(Debug, PartialEq)]
 struct Checked {
     /// Each diagnostic of a failed check that lists one or more, when
-    /// every one of them reads.
+    /// every one of them came and reads.
     found: Option<Vec<Diagnostic>>,
-    /// Why a listed diagnostic does not read, if one does not.
+    /// Why the listed diagnostics do not read, if they do not.
     unreadable: Option<String>,
 }
 
 /// The diagnostics a failed build lists: each, when the failure is a
-/// failed check that lists one or more and each reads, or none with why
-/// one does not read. A build of another kind lists none.
-fn check_diagnostics(failure: BuildFailure, listed: &[String]) -> Checked {
-    if failure != BuildFailure::CheckFailed || listed.is_empty() {
+/// failed check whose result counts one or more, and each of the
+/// `listed` lines before it came and reads. Otherwise none, with why,
+/// such as a line that did not come whole. A build of another kind lists
+/// none.
+fn check_diagnostics(failure: BuildFailure, counted: Option<usize>, listed: &[String]) -> Checked {
+    let none = Checked {
+        found: None,
+        unreadable: None,
+    };
+    if failure != BuildFailure::CheckFailed {
+        return none;
+    }
+    let counted = counted.unwrap_or(0);
+    if counted == 0 && listed.is_empty() {
+        return none;
+    }
+    if listed.len() != counted {
         return Checked {
             found: None,
-            unreadable: None,
+            unreadable: Some(format!(
+                "its result counts {counted} diagnostics, and {} came whole",
+                listed.len()
+            )),
         };
     }
     match listed
@@ -944,7 +975,7 @@ mod tests {
                 failure: BuildFailure::ToolMissing,
                 message: "broke".to_owned(),
                 log: None,
-                diagnostics: Vec::new()
+                diagnostics: None
             }))
         );
         assert_eq!(
@@ -955,23 +986,29 @@ mod tests {
                 failure: BuildFailure::StepFailed,
                 message: "broke".to_owned(),
                 log: Some("/l".to_owned()),
-                diagnostics: Vec::new()
+                diagnostics: None
             }))
         );
     }
 
     #[test]
-    fn a_failed_checks_result_reads_with_its_diagnostics() {
+    fn a_failed_checks_result_reads_with_its_count_and_each_diagnostic_a_line() {
         assert_eq!(
             read_said(
-                r#"{"result":"failed","failure":"check-failed","message":"broke","log":"/l","diagnostics":["a0","a1"]}"#
+                r#"{"result":"failed","failure":"check-failed","message":"broke","log":"/l","diagnostics":2}"#
             ),
             Some(Said::Result(Outcome::Failed {
                 failure: BuildFailure::CheckFailed,
                 message: "broke".to_owned(),
                 log: Some("/l".to_owned()),
-                diagnostics: vec!["a0".to_owned(), "a1".to_owned()]
+                diagnostics: Some(2)
             }))
+        );
+        assert_eq!(
+            read_said(r#"{"diagnostic":"a0"}"#),
+            Some(Said::Diagnostic {
+                diagnostic: "a0".to_owned()
+            })
         );
         assert_eq!(BuildFailure::CheckFailed.word(), "check-failed");
     }
@@ -1005,26 +1042,57 @@ mod tests {
     fn a_failed_check_gives_each_diagnostic_it_lists_when_each_reads() {
         let (diagnostic, text) = listed();
         assert_eq!(
-            check_diagnostics(BuildFailure::CheckFailed, &[text.clone(), text.clone()]),
+            check_diagnostics(
+                BuildFailure::CheckFailed,
+                Some(2),
+                &[text.clone(), text.clone()]
+            ),
             Checked {
                 found: Some(vec![diagnostic.clone(), diagnostic]),
                 unreadable: None
             }
         );
         // One that does not read gives none, with why.
-        let not_hex =
-            check_diagnostics(BuildFailure::CheckFailed, &[text.clone(), "zz".to_owned()]);
+        let not_hex = check_diagnostics(
+            BuildFailure::CheckFailed,
+            Some(2),
+            &[text.clone(), "zz".to_owned()],
+        );
         assert_eq!(not_hex.found, None);
         assert_some!("why a listed diagnostic does not read", not_hex.unreadable);
-        let not_a_diagnostic = check_diagnostics(BuildFailure::CheckFailed, &["a0".to_owned()]);
+        let not_a_diagnostic =
+            check_diagnostics(BuildFailure::CheckFailed, Some(1), &["a0".to_owned()]);
         assert_some!("why bytes hold no diagnostic", not_a_diagnostic.unreadable);
+        // Fewer lines than the result counts, as when one was cut, or more,
+        // give none, with why.
+        let missing = check_diagnostics(BuildFailure::CheckFailed, Some(2), &[text.clone()]);
+        assert_eq!(missing.found, None);
+        assert_eq!(
+            missing.unreadable.as_deref(),
+            Some("its result counts 2 diagnostics, and 1 came whole")
+        );
+        let uncounted = check_diagnostics(BuildFailure::CheckFailed, None, &[text.clone()]);
+        assert_some!(
+            "why lines the result does not count do not read",
+            uncounted.unreadable
+        );
         // A check that lists none, and a build of another kind, give none.
         let none = Checked {
             found: None,
             unreadable: None,
         };
-        assert_eq!(check_diagnostics(BuildFailure::CheckFailed, &[]), none);
-        assert_eq!(check_diagnostics(BuildFailure::StepFailed, &[text]), none);
+        assert_eq!(
+            check_diagnostics(BuildFailure::CheckFailed, None, &[]),
+            none
+        );
+        assert_eq!(
+            check_diagnostics(BuildFailure::CheckFailed, Some(0), &[]),
+            none
+        );
+        assert_eq!(
+            check_diagnostics(BuildFailure::StepFailed, Some(1), &[text]),
+            none
+        );
     }
 
     #[test]

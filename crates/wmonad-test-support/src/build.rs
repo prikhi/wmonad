@@ -99,8 +99,8 @@ impl FakeBuild {
     }
 
     /// Says that the new WM's check of its config failed, and lists
-    /// `diagnostics`, each as its CBOR in hexadecimal, as the front door
-    /// lists those of a check that found errors.
+    /// `diagnostics`, each as its CBOR in hexadecimal on a line of its
+    /// own, as the front door lists those of a check that found errors.
     ///
     /// # Panics
     ///
@@ -116,17 +116,19 @@ impl FakeBuild {
     }
 
     /// Says that the new WM's check of its config failed, and lists
-    /// `listed` as its diagnostics, as they are.
+    /// `listed` as its diagnostics, as they are, a line each, with a
+    /// result that counts as many.
     #[must_use]
     #[track_caller]
     pub fn check_failed_listing(listed: &[String]) -> Self {
-        Self::answering(
-            &[
-                json!({"event": "notice", "message": "checking the config's values"}),
-                json!({"result": "failed", "failure": "check-failed", "message": "the config fails to load", "log": "/build.log", "diagnostics": listed}),
-            ],
-            Gate::Open,
-        )
+        let mut lines = vec![json!({"event": "notice", "message": "checking the config's values"})];
+        lines.extend(
+            listed
+                .iter()
+                .map(|diagnostic| json!({"diagnostic": diagnostic})),
+        );
+        lines.push(json!({"result": "failed", "failure": "check-failed", "message": "the config fails to load", "log": "/build.log", "diagnostics": listed.len()}));
+        Self::answering(&lines, Gate::Open)
     }
 
     /// The build log the fake's result names, if the fake wrote one.
