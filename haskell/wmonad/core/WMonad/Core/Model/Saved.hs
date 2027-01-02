@@ -73,7 +73,7 @@ import WMonad.Core.Model.Stored (
     unchangedLayout,
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, mkOutputId, mkTagName, outputIdText, tagNameText)
-import WMonad.Core.Model.Window (WindowId, windowIdFromWire, windowIdToWire)
+import WMonad.Core.Model.Window (WindowId, WindowProps, windowIdFromWire, windowIdToWire)
 import WMonad.Core.Model.Windows (LandedAfter (OutputGone, Waited), floatLanded, logLanding, openWindowAs, propsOf, windowIds)
 import WMonad.Core.NonEmptyMap (NonEmptyMap)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
@@ -381,23 +381,18 @@ restoreSaved arrival landing order names saved model = do
     below kept lower = case (NonEmpty.nonEmpty kept, NonEmpty.nonEmpty lower) of
         (Just k, Just l) -> max 0 (maximum l - minimum k + 1)
         _ -> 0
-    -- The windows the state places on a connected output, which the snapshot holds.
-    restored = Map.filterWithKey (\w placement -> isJust (propsOf w model) && placedOnConnected placement) (savedWindows saved)
-    placedOnConnected = \case
-        Placed home -> connected (homeOutput home)
-        Waiting _ _ -> False
+    -- The windows the state places on a connected output, which the snapshot holds,
+    -- with each one's home and props from the snapshot.
+    restored :: Map WindowId (Home, WindowProps)
+    restored = Map.fromList [(w, (home, props)) | (w, Placed home) <- Map.toList (savedWindows saved), connected (homeOutput home), Just props <- [propsOf w model]]
     -- The others, which land again after the restored ones.
     others = [(w, props) | w <- windowIds model, Map.notMember w restored, Just props <- [propsOf w model]]
     restorePlaced :: Model -> LogW Model
     restorePlaced outputs = foldM restoreWindow (foldl (flip deleteWindow) outputs (map fst others)) (Map.toList restored)
-    restoreWindow :: Model -> (WindowId, Placement) -> LogW Model
-    restoreWindow built (w, placement) = case propsOf w model of
-        Just props -> case placement of
-            Placed home -> do
-                logLanding w (fmap (TagId (homeOutput home) . fst) (NonEmptyMap.toList (homeSpots home))) "a window returns to its place from before the restart"
-                pure (putWindow w Window{windowProps = props, windowPlacement = placement} built)
-            Waiting _ _ -> pure (putWindow w Window{windowProps = props, windowPlacement = placement} built)
-        Nothing -> pure built
+    restoreWindow :: Model -> (WindowId, (Home, WindowProps)) -> LogW Model
+    restoreWindow built (w, (home, props)) = do
+        logLanding w (fmap (TagId (homeOutput home) . fst) (NonEmptyMap.toList (homeSpots home))) "a window returns to its place from before the restart"
+        pure (putWindow w Window{windowProps = props, windowPlacement = Placed home} built)
     reland built (w, props) = do
         opened <- openWindowAs "a window lands again after the restart" arrival landing order w props built
         floatAgain
