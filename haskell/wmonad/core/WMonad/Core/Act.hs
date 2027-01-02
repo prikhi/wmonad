@@ -21,58 +21,10 @@ module WMonad.Core.Act (
 ) where
 
 import Data.Kind (Type)
-import WMonad.Core (Config, Effect, focusRaise)
-import WMonad.Core.Log (Filter, LogRecord, Logs (emit, thresholdOf), thresholdFor)
+import WMonad.Core (focusRaise)
+import WMonad.Core.Internal (Act (Act), Config, Done (Done, doneEffects, doneModel, doneRecords), Effect, Seen (Seen, seenConfig, seenFilter))
+import WMonad.Core.Log (Filter, LogRecord)
 import WMonad.Core.Model (Model)
-
-{- | A config action that gives @a@. It sees the config and the log
-filter, and keeps the model, the commands it queued and its records,
-newest first.
--}
-type Act :: Type -> Type
-
-type role Act representational
-newtype Act a = Act (Seen -> Done -> (Done, a))
-
--- | What an action sees and never changes.
-type Seen :: Type
-data Seen = Seen
-    { seenConfig :: Config
-    -- ^ The config the WM runs.
-    , seenFilter :: !Filter
-    -- ^ The session's log filter.
-    }
-
--- | What an action has done so far.
-type Done :: Type
-data Done = Done
-    { doneModel :: Model
-    -- ^ Lazy, so reading only the commands or the records forces no model.
-    , doneEffects :: [Effect]
-    -- ^ Newest first.
-    , doneRecords :: [LogRecord]
-    -- ^ Newest first.
-    }
-
-instance Functor Act where
-    fmap f (Act run) = Act (\seen done -> fmap f (run seen done))
-
-instance Applicative Act where
-    pure x = Act (\_ done -> (done, x))
-    Act runF <*> Act runX = Act $ \seen done ->
-        let (afterF, f) = runF seen done
-            (afterX, x) = runX seen afterF
-         in (afterX, f x)
-
-instance Monad Act where
-    Act run >>= next = Act $ \seen done ->
-        let (after, x) = run seen done
-            Act runNext = next x
-         in runNext seen after
-
-instance Logs Act where
-    thresholdOf from = Act (\seen done -> (done, thresholdFor (seenFilter seen) from))
-    emit record = Act (\_ done -> (done{doneRecords = record : doneRecords done}, ()))
 
 -- | What running an action gave.
 type Acted :: Type -> Type

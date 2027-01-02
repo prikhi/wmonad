@@ -79,6 +79,7 @@ library core
     WMonad.Core.ConfigCode
     WMonad.Core.Focus
     WMonad.Core.IndexedMap
+    WMonad.Core.Internal
     WMonad.Core.Key
     WMonad.Core.Keysym
     WMonad.Core.KeysymCase

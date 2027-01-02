@@ -284,7 +284,7 @@ hlintbans "printing outside a Console module" "$root/.hlint.yaml" "$printing" \
 hlinttrace=$'module Console where\n\nimport Debug.Trace (trace)\n\na = trace "x" 1\n'
 hlintbans "Debug.Trace anywhere, even in a Console module" "$root/.hlint.yaml" "$hlinttrace" \
     'import Debug.Trace ( trace )'
-for fenced in WMonad.Core.Log WMonad.Cli.Control WMonad.Core.Model.Base; do
+for fenced in WMonad.Core WMonad.Core.Log WMonad.Cli.Control WMonad.Core.Model.Base; do
     hlintbans "$fenced.Internal outside its tree" "$root/.hlint.yaml" \
         $'module Fixture where\n\nimport '"$fenced"$'.Internal (x)\n\na = x\n' \
         "import $fenced.Internal ( x )"
