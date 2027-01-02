@@ -23,7 +23,7 @@ use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
 use wmonad_test_support::client::{Client, DrawnWindow};
 use wmonad_test_support::clock::Budget;
 use wmonad_test_support::control::Control;
-use wmonad_test_support::log::{at_level, field, read_session_log, session_log_file};
+use wmonad_test_support::log::{at_level, field, read_session_log, session_log_file, with_message};
 use wmonad_test_support::wm::FakeWmProgram;
 use wmonad_test_support::wm::modes::serve_as_wm;
 use wmonad_test_support::xvfb::{Xvfb, is_clipboard_error};
@@ -94,9 +94,8 @@ fn host_note(host: &Host) -> String {
 /// The `took_us` of each record among `records` that says `message`, in
 /// microseconds, sorted.
 fn took_us(records: &[Draft], message: &str) -> Vec<u64> {
-    let mut times: Vec<u64> = records
-        .iter()
-        .filter(|draft| draft.message == message)
+    let mut times: Vec<u64> = with_message(records, message)
+        .into_iter()
         .filter_map(|draft| match field(draft, "took_us") {
             Some(Value::Uint(took)) => Some(*took),
             _ => None,
