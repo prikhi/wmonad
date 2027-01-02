@@ -12,13 +12,10 @@ use wmonad_comp::diag::shown_path;
 use wmonad_test_support::binary::{Binary, START_DEADLINE};
 use wmonad_test_support::build::StartBuild;
 use wmonad_test_support::clock::{Budget, RealDeadline};
-use wmonad_test_support::control::Control;
+use wmonad_test_support::control::{Control, ERRORS};
 use wmonad_test_support::process::readable;
 use wmonad_test_support::wm::FakeWmProgram;
 use wmonad_test_support::wm::modes::serve_as_wm;
-
-/// The `errors` request, as `wmonad msg errors` sends it.
-const ERRORS: &str = r#"{"request":"errors"}"#;
 
 /// How long the failed build's diagnostic may take to appear, far above
 /// a normal start. It and the start's wait come from one [`Budget`], so

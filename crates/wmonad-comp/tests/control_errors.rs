@@ -26,16 +26,13 @@ use wmonad_comp::chords::{BusyPolicy, Chord, Mods, ReservedAction, ReservedChord
 use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_test_support::build::{FakeBuild, StartBuild};
 use wmonad_test_support::clock::FakeClock;
-use wmonad_test_support::control::{Control, Fixture, ROUNDS};
+use wmonad_test_support::control::{Control, ERRORS, Fixture, ROUNDS};
 use wmonad_test_support::fs::held_fifo;
 use wmonad_test_support::keys::{ENTER, Key, LEFT_ALT, LEFT_META, Q, chord};
 use wmonad_test_support::log::{capturing, text, with_message};
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, missing_wm, version};
-
-/// The `errors` request.
-const ERRORS: &str = r#"{"request":"errors"}"#;
 
 /// A diagnostic a WM sends, about `subject`.
 fn from_wm(subject: &str) -> Diagnostic {
