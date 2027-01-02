@@ -51,6 +51,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Ord (Down (Down))
 import Data.Set qualified as Set
+import Data.Text (Text)
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue, WindowValue), logWith, target)
 import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, deleteWindow, focusOn, focusSpot, modelOutputs, modelWindows, nextFocus, onSpot, pointedOn, putWindow, tagWindows, unfocusedAt, viewedOn, windowsOn)
@@ -146,18 +147,18 @@ placeWaiting arrival landing order model = foldM landOne model (waitingInOrder m
   where
     landOne made Waits{waitWindow, waitProps, waitFloat} = case land arrival landing order waitWindow waitProps made of
         Nothing -> pure made
-        Just landed -> maybe (pure landed) (\place -> floatLanded waitWindow place landed) waitFloat
+        Just landed -> maybe (pure landed) (\place -> floatLanded "a floating window that waited for an output lands on one and keeps its middle at the same part of it" waitWindow place landed) waitFloat
 
 {- | Make a window that landed on an output after a restart float there, as
 it floated before. It keeps its middle at the same part of the output it
 landed on, as a float moved to another output does, and its size. Each
-makes one debug record under @wm.core@. A window that is not placed stays
-as it is.
+makes one debug record under @wm.core@ with the message, which says why it
+landed. A window that is not placed stays as it is.
 -}
-floatLanded :: WindowId -> FloatPlace -> Model -> LogW Model
-floatLanded window place model = case IndexedMap.lookup window (modelWindows model) of
+floatLanded :: Text -> WindowId -> FloatPlace -> Model -> LogW Model
+floatLanded message window place model = case IndexedMap.lookup window (modelWindows model) of
     Just known@Window{windowPlacement = Placed landed} -> do
-        logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (homeOutput landed)))] "a floating window whose output is gone lands on another output and keeps its middle at the same part of it"
+        logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (homeOutput landed)))] message
         pure (putWindow window known{windowPlacement = Placed landed{homeFloat = Just place}} model)
     _ -> pure model
 

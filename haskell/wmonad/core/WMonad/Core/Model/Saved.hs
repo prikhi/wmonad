@@ -389,7 +389,7 @@ restoreSaved arrival landing order names saved model = withLayouts <$> foldM rel
     floats again where it landed, or waits on with its float. -}
     floatAgain w built = case (savedFloat =<< Map.lookup w (savedWindows saved), IndexedMap.lookup w (modelWindows built)) of
         (Just place, Just known@Window{windowPlacement = Waiting n _}) -> pure (putWindow w known{windowPlacement = Waiting n (Just place)} built)
-        (Just place, Just _) -> floatLanded w place built
+        (Just place, Just _) -> floatLanded "a floating window whose output is gone lands on another output and keeps its middle at the same part of it" w place built
         _ -> pure built
     savedFloat = \case
         Placed Home{homeFloat} -> homeFloat

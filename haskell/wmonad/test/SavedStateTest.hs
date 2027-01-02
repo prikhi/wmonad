@@ -24,7 +24,7 @@ import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core
 import WMonad.Core.Layout
-import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (recordLevel, recordTarget), LogW, Threshold (Through), Value (TextValue, WindowValue), runLogW, targetText)
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (recordFields, recordLevel, recordMessage, recordTarget), LogW, Threshold (Through), Value (TextValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Model
 import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
 import WMonad.Core.Model.Stored (FloatPlace (FloatPlace, floatRaisedAt, floatRect))
@@ -346,6 +346,7 @@ floatLandsElsewhere = do
     -- It floats there, its middle at the same part of the left output, with one debug record.
     fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto snapshot))) @?= Just rightFloat
     debugFacts (restoringOnto snapshot) @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])]
+    map recordMessage (snd (runLogW (Filter (Through Debug) []) (restoringOnto snapshot))) @?= ["a floating window whose output is gone lands on another output and keeps its middle at the same part of it"]
     -- Positive control: a float whose output is still connected comes back where it was, with no record.
     fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto (snapshotOf floatingOnRight)))) @?= Just rightFloat
     debugFacts (restoringOnto (snapshotOf floatingOnRight)) @?= []
@@ -368,6 +369,8 @@ floatWaitsToLand = do
     tagsOf (window 2) landed @?= Just (termTag :| [])
     fmap floatRect (floatPlaceOf (window 2) landed) @?= Just rightFloat
     aboutTwo @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])]
+    -- It may land on the output it floated on, so its record says it waited, not that its output is gone.
+    [recordMessage r | r <- snd (runLogW (Filter (Through Debug) []) connecting), Field "window" (WindowValue (window 2)) `elem` recordFields r] @?= ["a floating window that waited for an output lands on one and keeps its middle at the same part of it"]
     -- Positive control: window 1, which never floated, lands tiled.
     layerOf (window 1) landed @?= Just TiledLayer
     -- A move to a tag of a connected output places it too, and it floats there.
