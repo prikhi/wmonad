@@ -78,7 +78,7 @@ fn locked(dir: &Path, commit: &str) -> Result<Vec<Entry>, VersionsLockError> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_len, assert_matches};
+    use test_assert::{assert_len, assert_matches, assert_ok};
 
     use super::*;
     use crate::support::branch;
@@ -100,7 +100,7 @@ mod tests {
             },
             |text| branch(&base, &[(LOCK, text)]),
         );
-        run(repo.path(), "master").unwrap()
+        assert_ok!("the run on the topic branch", run(repo.path(), "master"))
     }
 
     #[test]
