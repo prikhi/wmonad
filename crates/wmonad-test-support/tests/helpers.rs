@@ -626,6 +626,106 @@ fn waits_binary_ask_waiting_names_a_compositor_that_went_away_and_its_stderr() {
     assert_contains!("the failure's message", "went-away-stderr", &message);
 }
 
+/// What `assert_exit_with` failed with for a `/bin/sh` child running
+/// `script`, waiting `wait` for exit code 7 under
+/// "after the script ends".
+#[track_caller]
+fn assert_exit_with_failure(script: &str, wait: Duration) -> String {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", script]);
+    });
+    panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.assert_exit_with(
+            wait,
+            "after the script ends",
+            &hint!("exit code 7"),
+            |status| status.code() == Some(7),
+        );
+    })))
+}
+
+/// What `binary.assert_clean_exit` failed with when it waited `wait`
+/// under `context`.
+#[track_caller]
+fn assert_clean_exit_failure(binary: &mut Binary, wait: Duration, context: &str) -> String {
+    panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.assert_clean_exit(wait, context);
+    })))
+}
+
+#[test]
+fn waits_binary_assert_exit_with_passes_when_the_child_exits_with_the_checked_status() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo checked-ok >&2; exit 7"]);
+    });
+    binary.assert_exit_with(
+        Duration::from_secs(10),
+        "after the script ends",
+        &hint!("exit code 7"),
+        |status| status.code() == Some(7),
+    );
+}
+
+#[test]
+fn waits_binary_assert_exit_with_names_the_expected_status_context_and_stderr_on_a_wrong_status() {
+    let message = assert_exit_with_failure(
+        "echo wrong-status-stderr >&2; exit 3",
+        Duration::from_secs(10),
+    );
+    assert_contains!("the failure's message", "exit code 7", &message);
+    assert_contains!("the failure's message", "after the script ends", &message);
+    assert_contains!("the failure's message", "wrong-status-stderr", &message);
+}
+
+#[test]
+fn waits_binary_assert_exit_with_names_the_expected_status_context_and_stderr_at_its_deadline() {
+    let message = assert_exit_with_failure(
+        "echo still-running >&2; exec sleep 60",
+        Duration::from_millis(200),
+    );
+    assert_contains!("the failure's message", "exit code 7", &message);
+    assert_contains!("the failure's message", "after the script ends", &message);
+    assert_contains!("the failure's message", "still-running", &message);
+}
+
+#[test]
+fn waits_binary_assert_clean_exit_passes_when_the_child_exits_successfully() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo clean-ok >&2; exit 0"]);
+    });
+    binary.assert_clean_exit(Duration::from_secs(10), "after the script ends");
+}
+
+#[test]
+fn waits_binary_assert_clean_exit_names_success_context_and_stderr_on_a_wrong_status() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo clean-wrong-stderr >&2; exit 3"]);
+    });
+    let message = assert_clean_exit_failure(
+        &mut binary,
+        Duration::from_secs(10),
+        "after the script ends",
+    );
+    assert_contains!("the failure's message", "success", &message);
+    assert_contains!("the failure's message", "after the script ends", &message);
+    assert_contains!("the failure's message", "clean-wrong-stderr", &message);
+}
+
+#[test]
+fn waits_binary_assert_clean_exit_names_success_context_and_stderr_at_its_deadline() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo clean-still-running >&2; exec sleep 60"]);
+    });
+    let message = assert_clean_exit_failure(
+        &mut binary,
+        Duration::from_millis(200),
+        "after the script ends",
+    );
+    assert_contains!("the failure's message", "success", &message);
+    assert_contains!("the failure's message", "after the script ends", &message);
+    assert_contains!("the failure's message", "clean-still-running", &message);
+}
+
 /// What `binary.connect_waiting` failed with against a socket that
 /// never answers, waiting `wait` for the connect and `exit_wait` for
 /// the binary to exit.

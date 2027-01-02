@@ -249,8 +249,8 @@ impl Binary {
     ///
     /// # Panics
     ///
-    /// At the deadline, or when the status fails `check`, with the
-    /// compositor's stderr.
+    /// At the deadline, or when the status fails `check`, with
+    /// `context`, `expected` and the compositor's stderr.
     #[track_caller]
     pub fn assert_exit_with(
         &mut self,
@@ -263,6 +263,7 @@ impl Binary {
         let status = assert_some(
             &hint!("the compositor's exit within the wait")
                 .with(context)
+                .with(expected)
                 .with(self.stderr()),
             exited,
         );
