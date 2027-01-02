@@ -45,19 +45,28 @@ after-success step, and the Decision says why.
 
 **A generator is a declaration.** Each generator is one entry of a list
 in `crates/xtask/src/codegen/mod.rs`. An entry holds the generator's
-name, its inputs, its outputs' places and a transform. A transform is
-the only code a generator writes. It takes the contents of the declared
+name, its inputs, the places it owns and a transform. A transform is the
+only code a generator writes. It takes the contents of the declared
 inputs and returns a description of every file the generator owns. It
 reads and writes nothing itself.
+
+The protocol generator is one entry, with both schemas, the real one
+and the fixture, as its inputs. One folder of hedgehog generators holds
+a module from each schema, so two entries would claim one folder. The
+keysym generator is a second entry.
 
 **Inputs.** An input is a file or a folder of the repository, or a file
 that an environment variable names, as `WMONAD_XKB_KEYSYMS` names the
 keysym header. The harness reads each input and hands the transform its
-contents. A missing variable fails with a message that names the
-variable and the dev shell, as today. A generator's own earlier output
-may be an input, which is how the lock and the vectors fit.
+contents. An input is required or optional. A missing required input
+fails the run, and its message names the path, or the variable and the
+dev shell, as today. A missing optional input reaches the transform as
+absent. A generator's own earlier output may be an optional input,
+which is how the lock and the vectors fit.
 
-**Outputs.** The transform returns parts of three kinds:
+**Places and parts.** An entry declares the places it owns: folders and
+files, fixed in the entry. The transform returns parts of three kinds,
+each inside one of those places:
 
 | Part | What the harness does |
 | --- | --- |
@@ -66,15 +75,21 @@ may be an input, which is how the lock and the vectors fit.
 | Kept file | writes the file only when it is missing, and never changes it |
 
 Each file of a part declares its formatter, `rustfmt` or `fourmolu` with
-its arguments, or none. The harness formats only the files that declare
-one, after every file of the run exists, since rustfmt follows a
-module's `mod` lines. Two entries that claim the same path fail the run
-before anything is written.
+its arguments, or none. Three claims fail the run before it writes
+anything: a part outside its entry's places, two parts that name one
+file, and a place of one entry inside or over a place of another.
 
-**The harness alone runs the pipeline.** For every entry, in list order,
-it reads the inputs, calls the transform, then writes, removes and
-formats what the parts describe. `just gen` runs `xtask gen`, which runs
-every entry. A failed transform writes nothing of its own parts.
+**The harness alone runs the pipeline**, in three steps:
+
+1. For every entry, it reads the inputs and calls the transform. If any
+   input or transform fails, the run stops and writes nothing at all, as
+   `gen` does today with no keysym header.
+2. It writes, creates and removes what every part describes.
+3. It formats the files it wrote in step 2 that declare a formatter.
+   Every file exists by then, since rustfmt follows a module's `mod`
+   lines. A kept file that already existed is not formatted.
+
+`just gen` runs `xtask gen`, which runs every entry.
 
 **No after-success step.** The owner's words give the protocol
 generator a step after the write for the lock and the vectors. Both fit
@@ -87,11 +102,17 @@ after the write would come too late for them. A step that no part can
 describe is the tripwire that adds an after-success step to the
 harness.
 
+**Schemas in memory.** protox, the `.proto` compiler the protocol
+generator uses, loads files through a resolver it is given, so the
+harness hands it the schema's contents and not a folder to read.
+
 **Tests.** The harness's own tests cover the pipeline once: reading
-inputs, the three kinds of part, opt-in formatting, the claim check and
-a failed transform. A generator's tests call its transform on inputs in
+inputs, required and optional ones, the three kinds of part, the
+refused claims, the order of the three steps, opt-in formatting and a
+failed transform. A generator's tests call its transform on inputs in
 memory and check the parts it returns. They need no scratch folder and
-no scripted formatter.
+no scripted formatter. The committed tree is a further check: `just gen`
+on it changes no file.
 
 **The generated-files check.** The flake check `wmonad-gen` runs
 `xtask gen` in a copy of the tracked tree and compares the whole tree
@@ -119,10 +140,22 @@ list of its own, so it stays as it is.
 - Not every output is formatted. The vectors are binary CBOR, and the
   lock is a plain list. The Rust and Haskell modules go through rustfmt
   and fourmolu (`mod.rs`, lines 178 to 237).
-- Not checked: whether protox can load the schema from contents in
-  memory rather than from a folder. If it cannot, the harness hands the
-  protocol generator the declared folder's path, and the declaration
-  still names it. The pull request that builds the harness says which.
+- The lock may be missing, and then starts from its header
+  (`lock.rs`, line 133). The vectors' folder may be missing too
+  (`vectors.rs`, lines 468 to 473). So some inputs must be optional.
+- Today no file is written when the keysym header is missing: the header
+  is read before any write (`mod.rs`, lines 172 to 173), and the test
+  `waits_gen_with_no_header_writes_nothing` (`mod.rs`, line 567) holds
+  it. The three steps keep that.
+- One folder collects a module from each schema, written once after
+  both: `mod.rs`, lines 238 to 246.
+- protox 0.10.0, the version in `Cargo.lock`, has
+  `Compiler::with_file_resolver` (`src/compile/mod.rs`, line 80), the
+  public `FileResolver` trait (`src/file/mod.rs`, line 34) and
+  `File::from_source` (`src/file/mod.rs`, line 189), read in its source
+  on 2027-01-02. No spike has loaded the schema this way yet: the pull
+  request that builds the harness does, and if it cannot, this record
+  goes back to the owner.
 
 ## Alternatives
 
@@ -130,10 +163,11 @@ list of its own, so it stays as it is.
 modules through `write_folder`, or a `write_file` beside it, and stop.
 It is a small change, and two generators are few. It loses because the
 order of the steps, the formatting and the stale-file removal stay in
-one function that each new generator edits. Every generator's tests
-still need a scratch folder and a scripted formatter to test its own
-text. The owner asked that generators "can't drift", and the keysym loop
-shows a drift that the current shape allowed.
+one function that each new generator edits. The lock and the vectors
+keep their own writes, so their tests and the whole-run tests in
+`mod.rs` still need a scratch folder, and the whole-run tests a
+scripted formatter. The owner asked that generators "can't drift",
+and the keysym loop shows a drift that the current shape allowed.
 
 **A build system in the manner of Shake**, tracking each output's
 inputs and rebuilding only what changed. It loses because nothing is
@@ -155,15 +189,20 @@ the parts cannot see them.
 ## Consequences
 
 - A new generator is one entry and one transform. Its tests test only
-  its transform.
+  its transform. A generator may read a new environment variable or
+  need a formatter the harness lacks. It then also edits the dev shell
+  and the `wmonad-gen` check, which set the variables and provide the
+  tools.
 - `lock::update` and `vectors::update` become transforms of their
   files' old contents. Their errors stay theirs, in the generator's
   error type.
 - The tests in `codegen/mod.rs` that run a whole generation with
   scripted formatters move to the harness's tests.
-- `xtask gen --check`, which would compare the parts with the tree
-  without writing, becomes cheap to add. It is not built here, because
-  the flake check already covers it.
+- No `xtask gen --check` is built. It would still need to format the
+  parts somewhere before it compares them, and the flake check already
+  covers it.
 - The work is one pull request: the harness, both generators on it, and
   `docs/architecture.md` sections 3 and 4.3 updated, with no change to
-  any generated file. An unchanged tree after `just gen` is its test.
+  any generated file. The harness's tests test the pipeline, and an
+  unchanged tree after `just gen` shows that both generators still
+  write what they wrote before.
