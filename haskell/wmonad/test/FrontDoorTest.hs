@@ -82,6 +82,7 @@ tests =
                 , testCase "bare wmonad under Wayland starts nested" (bareStartsNested "BARE_WAYLAND_DISPLAY" "wayland-7")
                 , testCase "bare wmonad on a bare terminal exits 1 before any build" bareRefusesTerminal
                 , testCase "a failed build starts the last WM that built" startsLastGood
+                , testCase "a failed build from a home past ASCII starts the last WM, with its log uncorrupted" startsLastGoodUtf8Home
                 , testCase "a missing config starts the stock WM, with no build" startsStock
                 , testCase "wmonad stock-wm runs the stock WM, which says its hello" runsStock
                 , testCase "a failed build with no WM before exits 1" exitsWithoutWm
@@ -783,6 +784,25 @@ startsLastGood = withScratch $ \scratch@(env, bin) -> do
     startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv env)))
     assertContains "the stderr" "wmonad.hs: parse error" err
     assertContains "the stderr" "wmonad: error: ghc --make" err
+    assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
+
+{- | A failed build from a home past ASCII starts the last WM that
+built, with the failed result's log as written: the @--build-failed@
+line is a @String@ for @executeFile@, so its JSON bytes must decode as
+UTF-8, not as Latin-1, or every non-ASCII byte doubles on the way out.
+-}
+startsLastGoodUtf8Home :: Assertion
+startsLastGoodUtf8Home = withScratch $ \(env, bin) -> do
+    let home = envHome env </> "café"
+        homeEnv = env{envHome = home}
+    createDirectoryIfMissing True home
+    standInConfigFile homeEnv
+    old <- earlierWm (standInEnv homeEnv)
+    _ <- writeFakeTool bin "ghc" "echo 'wmonad.hs: parse error'\nexit 1"
+    compositor <- fakeCompositor bin
+    (code, err) <- runFrontDoor (homeEnv, bin)
+    code @?= ExitSuccess
+    startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv homeEnv)))
     assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
 
 startsStock :: Assertion

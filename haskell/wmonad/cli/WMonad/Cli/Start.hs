@@ -19,7 +19,7 @@ module WMonad.Cli.Start (
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as BS
-import Data.ByteString.Lazy.Char8 qualified as BLC
+import Data.ByteString.Lazy qualified as BL
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import System.Directory (doesFileExist, findExecutablesInDirectories)
@@ -86,7 +86,7 @@ start backend = do
             let lastGood = slotBinary (layoutSlot layout)
             hasLastGood <- doesFileExist lastGood
             if hasLastGood
-                then ([lastGood], Just (BLC.unpack (Aeson.encode (buildResult [self, stockWmRole] (Left (failure, message)))))) <$ say StartingLastGood
+                then ([lastGood], Just (T.unpack (TE.decodeUtf8 (BL.toStrict (Aeson.encode (buildResult [self, stockWmRole] (Left (failure, message)))))))) <$ say StartingLastGood
                 else exitWith (ExitFailure 1)
     executeFile compositor False (compositorArgs backend self failed wm) (Just (envVariables env))
 
