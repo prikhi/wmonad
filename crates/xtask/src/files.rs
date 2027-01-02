@@ -21,7 +21,7 @@ pub(crate) struct ChangedError {
 
 pub(crate) use check_engine::files::ReadError;
 
-pub(crate) use check_engine::files::{GitError, git, git_stdout};
+pub(crate) use check_engine::files::{GitError, git, git_stdout, git_stdout_bytes};
 
 /// The commit where `base` and `HEAD` in `dir` last shared history, as a
 /// hash.

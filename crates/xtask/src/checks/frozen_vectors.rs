@@ -7,13 +7,15 @@
 //! edited or removed by hand, against the branch this one merges into.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 use check_engine::{Place, Refusal};
 use thiserror::Error;
 
 use crate::codegen::vectors::VECTORS;
-use crate::files::{GitError, git_stdout, merge_base};
+use crate::files::{GitError, git_stdout_bytes, merge_base};
 
 /// What `frozen-vectors` refuses.
 #[derive(Debug, PartialEq, Eq)]
@@ -21,12 +23,12 @@ pub(crate) enum FrozenVectors {
     /// A vector the merge base holds, with different bytes at `HEAD`.
     Changed {
         /// The vector, from the repository root.
-        path: String,
+        path: PathBuf,
     },
     /// A vector the merge base holds, gone at `HEAD`.
     Removed {
         /// The vector, from the repository root.
-        path: String,
+        path: PathBuf,
     },
 }
 
@@ -37,7 +39,7 @@ impl From<FrozenVectors> for Refusal {
             FrozenVectors::Removed { path } => (path, "this vector went."),
         };
         Self::new(
-            Place::File(path.into()),
+            Place::File(path),
             what,
             "Put it back as it was: a vector is never edited or removed. A new message or version gets a new vector, which `just gen` writes.",
         )
@@ -77,14 +79,18 @@ pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<FrozenVectors>, FrozenVe
 /// # Errors
 ///
 /// Fails when git cannot list the vectors at `commit`.
-fn vectors_at(dir: &Path, commit: &str) -> Result<BTreeMap<String, String>, FrozenVectorsError> {
-    let listed = git_stdout(dir, &["ls-tree", "-r", "-z", commit, "--", VECTORS])?;
+fn vectors_at(dir: &Path, commit: &str) -> Result<BTreeMap<PathBuf, String>, FrozenVectorsError> {
+    let listed = git_stdout_bytes(dir, &["ls-tree", "-r", "-z", commit, "--", VECTORS])?;
     let mut found = BTreeMap::new();
-    for entry in listed.split('\0') {
-        if let Some((header, path)) = entry.split_once('\t')
-            && let Some(oid) = header.split_whitespace().nth(2)
+    for entry in listed.split(|&byte| byte == 0) {
+        let Some(tab) = entry.iter().position(|&byte| byte == b'\t') else {
+            continue;
+        };
+        let (header, path) = entry.split_at(tab);
+        if let Some(oid) = header.split(u8::is_ascii_whitespace).nth(2)
+            && let Ok(oid) = std::str::from_utf8(oid)
         {
-            found.insert(path.to_owned(), oid.to_owned());
+            found.insert(PathBuf::from(OsStr::from_bytes(&path[1..])), oid.to_owned());
         }
     }
     Ok(found)
@@ -92,7 +98,10 @@ fn vectors_at(dir: &Path, commit: &str) -> Result<BTreeMap<String, String>, Froz
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
 
     use test_assert::{assert_len, assert_matches, assert_same_elements};
 
@@ -118,9 +127,53 @@ mod tests {
         run(branch(base, topic).path(), "master").unwrap()
     }
 
+    /// A vector's path under `protocol/vectors/1.0/session/`, named
+    /// `A<byte>.cbor`, so a name that is not UTF-8 stays as its bytes.
+    fn raw_path(byte: u8) -> PathBuf {
+        let mut bytes = b"protocol/vectors/1.0/session/A".to_vec();
+        bytes.push(byte);
+        bytes.extend_from_slice(b".cbor");
+        PathBuf::from(OsStr::from_bytes(&bytes))
+    }
+
+    /// Stage everything in `repo` and commit it as `message`.
+    #[track_caller]
+    fn commit_raw(repo: &Repo, message: &str) {
+        repo.git(&["add", "-A"]);
+        repo.git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            message,
+        ]);
+    }
+
+    /// What the check refuses when a topic branch edits only the vector
+    /// named `A<byte>.cbor`, of the two base vectors named with `0xfe`
+    /// and `0xff` in that place.
+    #[track_caller]
+    fn refusals_editing_one_non_utf8_name(byte: u8) -> Vec<FrozenVectors> {
+        let repo = Repo::init();
+        for (name, text) in [(0xfe, "base-fe\n"), (0xff, "base-ff\n")] {
+            let path = raw_path(name);
+            std::fs::create_dir_all(repo.path().join(path.parent().unwrap())).unwrap();
+            std::fs::write(repo.path().join(&path), text).unwrap();
+        }
+        commit_raw(&repo, "base");
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        std::fs::write(repo.path().join(raw_path(byte)), "edited\n").unwrap();
+        commit_raw(&repo, "edit");
+        run(repo.path(), "master").unwrap()
+    }
+
     /// The one refusal of `found`, at `path` and saying `what`.
     #[track_caller]
-    fn assert_refusal(found: Vec<FrozenVectors>, path: &str, what: &str) {
+    fn assert_refusal(found: Vec<FrozenVectors>, path: impl Into<PathBuf>, what: &str) {
         assert_eq!(
             Refusal::from(found.into_iter().next().unwrap()),
             Refusal::new(
@@ -151,7 +204,7 @@ mod tests {
         assert_eq!(
             found,
             [FrozenVectors::Changed {
-                path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
+                path: PathBuf::from("protocol/vectors/1.0/session/Hello.cbor")
             }]
         );
         assert_refusal(
@@ -176,7 +229,7 @@ mod tests {
         assert_eq!(
             run(repo.path(), "master").unwrap(),
             [FrozenVectors::Changed {
-                path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
+                path: PathBuf::from("protocol/vectors/1.0/session/Hello.cbor")
             }]
         );
     }
@@ -189,7 +242,23 @@ mod tests {
                 &[("protocol/vectors/1.0/session/Caf\u{e9}.cbor", "edited\n")],
             ),
             [FrozenVectors::Changed {
-                path: "protocol/vectors/1.0/session/Caf\u{e9}.cbor".to_owned()
+                path: PathBuf::from("protocol/vectors/1.0/session/Caf\u{e9}.cbor")
+            }]
+        );
+    }
+
+    #[test]
+    fn waits_vectors_whose_names_differ_only_in_a_non_utf8_byte_are_kept_apart() {
+        assert_eq!(
+            refusals_editing_one_non_utf8_name(0xfe),
+            [FrozenVectors::Changed {
+                path: raw_path(0xfe)
+            }]
+        );
+        assert_eq!(
+            refusals_editing_one_non_utf8_name(0xff),
+            [FrozenVectors::Changed {
+                path: raw_path(0xff)
             }]
         );
     }
@@ -206,7 +275,7 @@ mod tests {
         assert_eq!(
             found,
             [FrozenVectors::Removed {
-                path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
+                path: PathBuf::from("protocol/vectors/1.0/session/Hello.cbor")
             }]
         );
         assert_refusal(
@@ -231,7 +300,7 @@ mod tests {
         assert_eq!(
             run(repo.path(), "master").unwrap(),
             [FrozenVectors::Removed {
-                path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
+                path: PathBuf::from("protocol/vectors/1.0/session/Hello.cbor")
             }]
         );
     }
@@ -244,7 +313,7 @@ mod tests {
                 &[("protocol/vectors/invalid/truncated.cbor", "edited\n")],
             ),
             [FrozenVectors::Changed {
-                path: "protocol/vectors/invalid/truncated.cbor".to_owned()
+                path: PathBuf::from("protocol/vectors/invalid/truncated.cbor")
             }]
         );
     }
@@ -277,10 +346,10 @@ mod tests {
             "the refusals of two edited vectors",
             &[
                 FrozenVectors::Changed {
-                    path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
+                    path: PathBuf::from("protocol/vectors/1.0/session/Hello.cbor")
                 },
                 FrozenVectors::Changed {
-                    path: "protocol/vectors/1.0/session/SessionStart.cbor".to_owned()
+                    path: PathBuf::from("protocol/vectors/1.0/session/SessionStart.cbor")
                 },
             ],
             &found

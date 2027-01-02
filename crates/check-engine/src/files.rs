@@ -3,7 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use thiserror::Error;
 
@@ -59,6 +59,26 @@ pub fn git(dir: &Path) -> Command {
 ///
 /// Fails when git cannot start or exits with a failure.
 pub fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, GitError> {
+    Ok(String::from_utf8_lossy(&git_output(dir, args)?.stdout).into_owned())
+}
+
+/// Git, run in `dir` with `args` as [`git`] runs it: what it printed on
+/// stdout, as bytes, so a path that is not UTF-8 keeps its bytes.
+///
+/// # Errors
+///
+/// Fails when git cannot start or exits with a failure.
+pub fn git_stdout_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    Ok(git_output(dir, args)?.stdout)
+}
+
+/// Git, run in `dir` with `args` as [`git`] runs it: its output.
+///
+/// # Errors
+///
+/// Fails when git cannot start, or exits with a failure, with its
+/// stderr, trimmed, as the reason.
+fn git_output(dir: &Path, args: &[&str]) -> Result<Output, GitError> {
     let failed = |reason: String| GitError {
         args: args.join(" "),
         reason,
@@ -68,7 +88,7 @@ pub fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, GitError> {
         .output()
         .map_err(|err| failed(err.to_string()))?;
     if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        Ok(out)
     } else {
         Err(failed(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
