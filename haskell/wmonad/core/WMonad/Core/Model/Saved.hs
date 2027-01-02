@@ -74,7 +74,7 @@ import WMonad.Core.Model.Stored (
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, mkOutputId, mkTagName, outputIdText, tagNameText)
 import WMonad.Core.Model.Window (WindowId, WindowProps, windowIdFromWire, windowIdToWire)
-import WMonad.Core.Model.Windows (LandedAfter (OutputGone, Waited), floatLanded, logLanding, openWindowAs, propsOf, windowIds)
+import WMonad.Core.Model.Windows (LandedAfter (OutputGone, Waited), floatLanded, logLanding, openWindow, openWindowAs, propsOf, windowIds)
 import WMonad.Core.NonEmptyMap (NonEmptyMap)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Core.PointedMap (PointedMap)
@@ -347,11 +347,15 @@ float where it lands later.
 Each connected output the state holds makes one debug record under
 @wm.core@ with the output and the tag it points at. Each window the
 state places makes one debug record under @wm.core@ with the window,
-the output and its tags. A window that lands again makes one debug
-record under @wm.core@, as a new window's landing does, with the
-message @a window lands again after the restart@. A window that waits
-again makes one debug record under @wm.core@ with the window, with the
-message @a window waits again after the restart@.
+the output and its tags. Each window the state holds that lands again
+makes one debug record under @wm.core@, as a new window's landing
+does, with the message @a window lands again after the restart@. Each
+such window that waits again makes one debug record under @wm.core@
+with the window, with the message @a window waits again after the
+restart@. A window the state does not hold makes the record of a new
+window instead. Such a window that opened while no WM ran lands with
+@a new window lands on an output@ and waits with @a new window waits
+for an output@.
 -}
 restoreSaved :: Arrival -> Landing -> ViewOrder -> [NonEmpty LayoutName] -> Saved -> Model -> LogW Model
 restoreSaved arrival landing order names saved model = do
@@ -396,7 +400,12 @@ restoreSaved arrival landing order names saved model = do
         logLanding w (fmap (TagId (homeOutput home) . fst) (NonEmptyMap.toList (homeSpots home))) "a window returns to its place from before the restart"
         pure (putWindow w Window{windowProps = props, windowPlacement = Placed home} built)
     reland built (w, props) = do
-        opened <- openWindowAs "a window lands again after the restart" "a window waits again after the restart" arrival landing order w props built
+        -- Only a window the saved state holds lands or waits again. A
+        -- window that opened while no WM ran is new, so it logs as one.
+        opened <-
+            if Map.member w (savedWindows saved)
+                then openWindowAs "a window lands again after the restart" "a window waits again after the restart" arrival landing order w props built
+                else openWindow arrival landing order w props built
         floatAgain
             w
             ( case opened of
