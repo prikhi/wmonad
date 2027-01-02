@@ -1556,7 +1556,8 @@ so its caller can report why.
   one before, as xmonad does. `focusRecent` picks the window that had the
   focus most recently, as awesome does. When an
   output's focused window closes, the same choice passes that focus. It
-  picks as if one tag held every window the output shows, in their order.
+  picks as if one tag held every window the output shows, in their order
+  and by when each last had the focus on any of its shown tags.
   The window it picks takes the focus, and the output points at its tag.
   This is the window action's pick of the one rule for a focused window
   that is no longer shown (section 5.2, above): a close, a close on one

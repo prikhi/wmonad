@@ -79,6 +79,7 @@ tests =
             , testCase "a new window opens on the viewed tags its landing picks, each once" opensWhereLanded
             , testCase "a new window that takes the focus points its output at the tag it landed on" landingPoints
             , testCase "a closed window's output focus passes as if one tag held every shown window" closePassesAcrossShown
+            , testCase "a recent departure passes a closed window's output focus to the window focused last on any shown tag" closeFocusesRecentAcross
             , testCase "a focused window that leaves the view passes the output's focus as a close does" leavingPassesAcrossShown
             , testCase "a window that comes to a shown tag with the focus takes the output's focus" arrivingTakesFocus
             , testCase "an output pointing at an empty tag passes its focus by the cause" emptyPointedFocus
@@ -476,14 +477,27 @@ closePassesAcrossShown = do
     pointing closedNeighbor @?= (Just wwwTag, Just (window 2))
     -- term still passes its own focus as its departure says.
     focusOn termTag closedNeighbor @?= Just (window 3)
-    -- The window focused most recently on the pointed tag comes first for a recent departure.
+    -- A recent departure takes the window focused most recently on any shown tag.
     pointing (removeWindow focusRecent byShownOrder (window 1) onOne) @?= (Just termTag, Just (window 3))
-    -- Shown with www first, the pointed tag's history still comes first: window 3, not window 2.
+    -- Shown with www first, the focus history still decides: window 3, focused after window 2.
     outputFocus byLastViewed left (removeWindow focusRecent byLastViewed (window 1) onOne) @?= Just (window 3)
     visibleIn byLastViewed left onOne @?= [window 2, window 3, window 1]
     -- A window that is not the output's focus moves neither the focus nor the pointer.
     let closedOther = removeWindow focusNeighbor byShownOrder (window 2) onOne
     pointing closedOther @?= (Just termTag, Just (window 1))
+
+{- | The output shows @term@, with windows 1 and 2, and then @www@, with
+window 3. Focused in turn 1, 3 and 2, window 2 closes, and 'focusRecent'
+gives the output's focus to window 3 on @www@, focused after window 1.
+-}
+closeFocusesRecentAcross :: IO ()
+closeFocusesRecentAcross = do
+    let opened = foldl (\m (n, tag) -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag m)) baseShowingWww [(2, termTag), (3, wwwTag)]
+        closedAfter :: [Word64] -> Model
+        closedAfter = removeWindow focusRecent byShownOrder (window 2) . foldl (\m n -> valid (focusShown byShownOrder (window n) m)) opened
+    pointing (closedAfter [1, 3, 2]) @?= (Just wwwTag, Just (window 3))
+    -- Positive control: with window 1 focused after window 3, window 1 takes it.
+    pointing (closedAfter [3, 1, 2]) @?= (Just termTag, Just (window 1))
 
 {- | The output shows @term@, with windows 3 and 1, and then @www@, with
 window 2, with the focus on window 1. Window 1 leaves @term@ in each way

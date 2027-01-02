@@ -64,7 +64,7 @@ import WMonad.Core.Model.Choice (
     landingPick,
     placePick,
  )
-import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusSource, focusedOutput, holdFocus, keepFocus, outputFocus, outputIds, visibleIn)
+import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusedOutput, holdFocus, keepFocus, outputFocus, outputIds, visibleIn)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Step (Direction, Stepping, steppingPick, stepsFrom)
 import WMonad.Core.Model.Stored (
@@ -219,8 +219,9 @@ give the focus of each output whose focused window it was. A window that
 an output still shows keeps the output's focus, and the output points at
 the first of its shown tags in the view order that holds it. Else the
 'Departure' picks among every window the output showed, as if one tag held
-them in the order the output showed them, and the window it picks takes
-the output's focus, as 'focusShownOn' gives it.
+them in the order the output showed them and by when each last had the
+focus on any of the output's shown tags. The window it picks takes the
+output's focus, as 'focusShownOn' gives it.
 -}
 passOutputFocus :: Departure -> ViewOrder -> WindowId -> Model -> Model -> Model
 passOutputFocus departure order window model changed = foldr passOutput changed (filter (\output -> outputFocus order output model == Just window) (outputIds model))
@@ -229,9 +230,8 @@ passOutputFocus departure order window model changed = foldr passOutput changed 
         | window `elem` visibleIn order output made = keepFocus order output window model made
         | otherwise = fromMaybe made $ do
             let shown = visibleIn order output model
-                -- The windows of the tag that held the output's focus first, by when each had the focus, then the others in the order shown.
-                history = maybe [] (\tag -> fromMaybe [] (focusHistoryOn tag model)) (focusSource order output model)
-            picked <- departing departure model window shown (history <> filter (`notElem` history) shown)
+            -- The shown windows by when each last had the focus on any tag the output shows.
+            picked <- departing departure model window shown (focusHistoryAcross (viewedOn output model) model)
             focusShownOn order output picked made
 
 {- | Before a window leaves a tag whose focus it has, give the focus to the
