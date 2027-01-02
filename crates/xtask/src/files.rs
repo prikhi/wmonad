@@ -472,10 +472,7 @@ mod tests {
 
     #[test]
     fn waits_merge_base_is_where_the_branch_left_master() {
-        let repo = crate::support::Repo::init();
-        repo.commit(&[("a", "1\n")], "base");
-        repo.git(&["checkout", "-q", "-b", "topic"]);
-        repo.commit(&[("a", "2\n")], "change");
+        let repo = crate::support::branch(&[("a", "1\n")], &[("a", "2\n")]);
         let rev = repo.git(&["rev-parse", "master"]);
         let master = String::from_utf8_lossy(&rev.stdout);
         assert_eq!(
