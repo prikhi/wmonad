@@ -31,7 +31,7 @@ import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core (Config (configKeys, configLayouts, configStepBudget, configTags), defaultConfig)
 import WMonad.Core.Budget (StepBudget, stepBudget)
 import WMonad.Core.Key (Key, ctrl, modKey, shift, (#))
-import WMonad.Core.Keymap (bind)
+import WMonad.Core.Keymap (Binding (bindingAction), bind)
 import WMonad.Core.Keysyms (xK_Escape, xK_b, xK_q, xK_x)
 import WMonad.Core.Layout (named, tall)
 import WMonad.Core.Model.Tag (defaultTagNames)
@@ -63,6 +63,7 @@ tests =
         , testCase "every error of the keys comes in one pass" onePass
         , testCase "a value of the config that throws fails to load, naming the value" valueThrows
         , testCase "a binding's field that throws fails to load at the binding's place" fieldThrows
+        , testCase "a binding whose action, description or group throws still has its key checked" failedFieldKeyChecked
         , testCase "a layout's name that throws fails to load, naming the layouts" layoutThrows
         , testCase "a list of keys that throws fails to load, naming the keys" keysThrow
         , testCase "a value that runs past the step budget fails to load" valueRunsPast
@@ -225,6 +226,26 @@ fieldThrows = do
             , (CodeConfigValueThrew, Just "the group of the binding", at line)
             , (CodeConfigValueThrew, Just "the key of the binding", at line)
             ]
+
+failedFieldKeyChecked :: Assertion
+failedFieldKeyChecked = do
+    let (restart, restartLine) = madeAt (bind (modKey # xK_q) (throw (userError "a description that throws")) "a group" (pure ()))
+        (first, firstLine) = madeAt (bind (modKey # xK_b) "first b" (throw (userError "a group that throws")) (pure ()))
+        (again, againLine) = madeAt (bind "M-b" "second b" "a group" (pure ()))
+        quit = (bind "M-S-q" "quit" "a group" (pure ())){bindingAction = throw (userError "an action that throws")}
+    found <- failures defaultConfig{configKeys = [restart, first, again, quit]}
+    -- The field's error and the key's come in the one pass: the values'
+    -- first, then the keymap's, each at its binding's place.
+    map summary found
+        @?= [ (CodeConfigValueThrew, Just "the description of the binding", at restartLine)
+            , (CodeConfigValueThrew, Just "the group of the binding", at firstLine)
+            , (CodeConfigValueThrew, Just "a binding of the config's keys", Nothing)
+            , (CodeKeyReserved, Just "\"M-q\"", at restartLine)
+            , (CodeKeyBoundTwice, Just "\"M-b\" (second b)", at againLine)
+            , (CodeKeyReserved, Just "\"M-S-q\" (quit)", Nothing)
+            ]
+    twice <- assertOne "the bound-twice error" [d | d <- found, diagnosticCode d == CodeKeyBoundTwice]
+    assertContains "the bound-twice text" ("is bound already, by the binding at test/LoadTest.hs:" <> show firstLine) (textOf (diagnosticWhat twice))
 
 layoutThrows :: Assertion
 layoutThrows = do

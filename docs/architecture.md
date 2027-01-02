@@ -1958,6 +1958,8 @@ budget: the config, its tags, its layouts and their names, and each
 binding's key, description and group. A value that throws, or runs past
 the budget, fails to load too. The load reports every error in one pass,
 each as a diagnostic that names the binding or the value and its place.
+So a binding whose description, group or action fails still has its key
+checked.
 A config that fails to load is a failed start: the WM joins, answers its
 first cycle with the diagnostics and no other command, and exits with 1,
 and the fallback chain of section 2.4 follows. No stock keymap stands in.

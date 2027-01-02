@@ -9,8 +9,9 @@ value that throws or never ends is one error, and the load goes on to
 the next: the config itself, its tags, its layouts and their names, and
 each binding's key, description and group. A plain string that is no key
 throws its parser's error when it is forced, which the load reports with
-the binding's place. Then the keymap's check runs on the bindings whose
-fields all forced. A config with any error fails to load, with the
+the binding's place. Then the keymap's check runs on each binding whose
+key forced, whatever its other fields did, so a user sees every error
+of a binding in one pass. A config with any error fails to load, with the
 diagnostic of each error: first those of the values, in the config's
 order, then those of the keymap's check, in the order of the bindings.
 -}
@@ -20,15 +21,17 @@ module WMonad.Runtime.Load (
 ) where
 
 import Control.Exception (SomeException, displayException, fromException)
-import Data.Either (fromRight, partitionEithers)
+import Data.Either (fromRight)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty, nonEmpty, prependList)
+import Data.Maybe (catMaybes)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Effectful (Eff, (:>))
+import GHC.Stack (emptyCallStack)
 import WMonad.Core (Config (configKeys, configLayouts, configStepBudget, configTags))
 import WMonad.Core.Budget (StepBudget, defaultStepBudget)
-import WMonad.Core.ConfigCode (codePlace, forcedEach)
+import WMonad.Core.ConfigCode (codePlace, configCode, forcedEach)
 import WMonad.Core.Key (KeyNotParsed (KeyNotParsed))
 import WMonad.Core.Keymap (Binding (bindingAction, bindingDescription, bindingGroup, bindingKey), Keymap, KeymapError (BoundTwice, Reserved), keymap)
 import WMonad.Core.Layout (layoutNames)
@@ -72,7 +75,7 @@ loadValues config = do
     layouts <- valueErrors budget "the config's layouts" Nothing (forcedEach (fmap (forcedEach . layoutNames) (configLayouts config)))
     (bindingErrors, bindings) <-
         forcing budget (length (configKeys config)) >>= \case
-            Right _ -> partitionEithers <$> traverse (loadBinding budget) (configKeys config)
+            Right _ -> fmap catMaybes . unzip <$> traverse (loadBinding budget) (configKeys config)
             Left failed -> (\diagnostic -> ([[diagnostic]], [])) <$> valueFailed "the config's keys" Nothing failed
     let valueDiagnostics = tags <> layouts <> concat bindingErrors
     pure $ case (keymap bindings, nonEmpty valueDiagnostics) of
@@ -82,27 +85,35 @@ loadValues config = do
   where
     budget = configStepBudget config
 
-{- | A binding with each of its fields forced, or the diagnostic of each
-field that failed, at the binding's place.
+{- | The diagnostic of each field of the binding that failed, at the
+binding's place, and the binding for the keymap's check, if its key
+forced. A binding whose action, description or group failed still has
+its key checked, so one pass reports every error: in the check, a
+description or group that failed is empty, and an action that failed
+has no place.
 -}
-loadBinding :: (StepTimer :> es) => StepBudget -> Binding -> Eff es (Either [Diagnostic] Binding)
-loadBinding budget binding =
-    forcing budget (bindingAction binding) >>= \case
-        Left failed -> Left . pure <$> valueFailed "a binding of the config's keys" Nothing failed
-        Right code -> do
-            let place = codePlace code
-                named field = field <> " of " <> maybe "a binding" (const "the binding") place
-            description <- forcing budget (bindingDescription binding)
-            descriptionErrors <- either (fmap pure . valueFailed (named "the description") place) (const (pure [])) description
-            groupErrors <- valueErrors budget (named "the group") place (bindingGroup binding)
-            keyErrors <-
-                forcing budget (bindingKey binding) >>= \case
-                    Right _ -> pure []
-                    Left (Threw err) | Just (KeyNotParsed why) <- fromException err -> pure [keyNotAKey (fromRight "" description) place why]
-                    Left failed -> pure <$> valueFailed (named "the key") place failed
-            pure $ case descriptionErrors <> groupErrors <> keyErrors of
-                [] -> Right binding
-                errors -> Left errors
+loadBinding :: (StepTimer :> es) => StepBudget -> Binding -> Eff es ([Diagnostic], Maybe Binding)
+loadBinding budget binding = do
+    action <- forcing budget (bindingAction binding)
+    actionErrors <- either (fmap pure . valueFailed "a binding of the config's keys" Nothing) (const (pure [])) action
+    let place = either (const Nothing) codePlace action
+        named field = field <> " of " <> maybe "a binding" (const "the binding") place
+    description <- forcing budget (bindingDescription binding)
+    descriptionErrors <- either (fmap pure . valueFailed (named "the description") place) (const (pure [])) description
+    group <- forcing budget (bindingGroup binding)
+    groupErrors <- either (fmap pure . valueFailed (named "the group") place) (const (pure [])) group
+    key <- forcing budget (bindingKey binding)
+    keyErrors <- case key of
+        Right _ -> pure []
+        Left (Threw err) | Just (KeyNotParsed why) <- fromException err -> pure [keyNotAKey (fromRight "" description) place why]
+        Left failed -> pure <$> valueFailed (named "the key") place failed
+    let checked =
+            binding
+                { bindingAction = fromRight (configCode emptyCallStack (pure ())) action
+                , bindingDescription = fromRight "" description
+                , bindingGroup = fromRight "" group
+                }
+    pure (actionErrors <> descriptionErrors <> groupErrors <> keyErrors, either (const Nothing) (const (Just checked)) key)
 
 -- | The diagnostic of the value, as @what@ names it, at the place, when it fails to force.
 valueErrors :: (StepTimer :> es) => StepBudget -> Text -> Maybe Location -> a -> Eff es [Diagnostic]
