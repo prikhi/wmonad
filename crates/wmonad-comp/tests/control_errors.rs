@@ -419,6 +419,21 @@ fn starts_listed(
     })
 }
 
+/// Restart the joined WM on mod+q, once its first start is listed in
+/// `starts`, and wait until its connection ends: the next WM has not
+/// joined yet.
+#[track_caller]
+fn restart_joined_wm(control: &mut Control, fixture: &mut Fixture, starts: &std::path::Path) {
+    control.wait_joined(&mut fixture.headless);
+    starts_listed(control, fixture, starts, 1);
+    assert_eq!(
+        chord(&mut fixture.headless, &[LEFT_META], Q),
+        Some(ReservedAction::RestartWm(BusyPolicy::Queue)),
+        "the action of mod+q"
+    );
+    until_no_wm(control, fixture, "the old WM's connection to end");
+}
+
 #[test]
 fn waits_a_wm_that_closes_its_socket_and_stays_is_listed_as_stopped() {
     let entry = stopped_after_the_grace("exec 0<&-; exec tail -f /dev/null", false);
@@ -578,15 +593,7 @@ fn planned_restart_raises_nothing(rebuilt: bool) {
         None => fixture.headless.supervise_wm(wm),
     }
     let mut control = fixture.connect();
-    control.wait_joined(&mut fixture.headless);
-    starts_listed(&mut control, &mut fixture, &starts, 1);
-    // mod+q: the restart ends the WM, whose connection then closes.
-    assert_eq!(
-        chord(&mut fixture.headless, &[LEFT_META], Q),
-        Some(ReservedAction::RestartWm(BusyPolicy::Queue)),
-        "the action of mod+q"
-    );
-    until_no_wm(&mut control, &mut fixture, "the old WM's connection to end");
+    restart_joined_wm(&mut control, &mut fixture, &starts);
     // Past the 500 ms the compositor waits after a connection closes,
     // with the next WM not yet joined.
     clock.advance(Duration::from_millis(600));
@@ -1236,19 +1243,12 @@ fn waits_a_wm_restart_after_a_failed_start_raises_the_start_diagnostic_once() {
         .headless
         .supervise_wm_with_failed_build(wm, None, Some(build.line().to_owned()));
     let mut control = fixture.connect();
-    control.wait_joined(&mut fixture.headless);
-    starts_listed(&mut control, &mut fixture, &starts, 1);
     let entry =
         wait_for_first_diagnostic(&mut control, &mut fixture, "the start build's diagnostic");
     assert_eq!(entry["code"], "WMONAD-0008");
     assert_eq!(entry["count"], 1);
-    // Restart the WM, as the restart chord asks, with no rebuild.
-    assert_eq!(
-        chord(&mut fixture.headless, &[LEFT_META], Q),
-        Some(ReservedAction::RestartWm(BusyPolicy::Queue)),
-        "the action of mod+q"
-    );
-    until_no_wm(&mut control, &mut fixture, "the old WM's connection to end");
+    // Restart the WM on mod+q, with no rebuild.
+    restart_joined_wm(&mut control, &mut fixture, &starts);
     starts_listed(&mut control, &mut fixture, &starts, 2);
     control.wait_joined(&mut fixture.headless);
     let [entry] = assert_exactly!(
