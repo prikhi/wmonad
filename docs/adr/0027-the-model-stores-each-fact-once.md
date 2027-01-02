@@ -143,4 +143,4 @@ these facts, but it pins the build to one GHC release and adds a solver.
 - 2027-01-01: a floating window keeps its rank in each tag's order, as
   the owner ruled on #48 (comment 8291003647). The index gains a group
   of each tag's tiled windows, and the alternative that keeps only the
-  orders loses for one reason now (#PR-NUMBER).
+  orders loses for one reason now (#797).

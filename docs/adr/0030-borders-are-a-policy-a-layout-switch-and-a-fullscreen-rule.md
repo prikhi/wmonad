@@ -125,8 +125,9 @@ sense anyways".
   (#360).
 - 2027-01-01: the policy decides a floating window's border too, as the
   owner ruled on #48 (comment 8291003647). The switch covers only the
-  windows its layout places, because it is a modifier of the layout.
+  windows its layout places, because it is a modifier of the layout
+  (#797).
 - 2027-01-01: a window is alone only when it is the only window its
   output shows, floats counted. The `Ambiguity` alternative loses
   because a config can write any of its cases itself. The owner ruled
-  both on #48 (comment 8294229668).
+  both on #48 (comment 8294229668) (#797).

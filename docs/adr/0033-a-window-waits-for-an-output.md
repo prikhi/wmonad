@@ -94,4 +94,4 @@ because the compositor promises no order of ids (Evidence).
 ## Amendments
 
 - 2027-01-01: a waiting window keeps where it floats, so a float that a
-  restart finds no output for floats again where it lands (#PR-NUMBER).
+  restart finds no output for floats again where it lands (#797).
