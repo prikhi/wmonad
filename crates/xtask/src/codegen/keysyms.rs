@@ -547,6 +547,8 @@ mod tests {
                 // A character with no case, and a keysym with no character.
                 character("one", 0x31, '1'),
                 keysym("Return", 0xff0d),
+                // A character with no case that a second value names too.
+                character("one_again", 0x0100_0031, '1'),
                 // An upper case character in a comment of a second value.
                 character("Sigma", 0x0100_03a3, '\u{3a3}'),
                 character("Greek_sigma", 0x7f2, '\u{3c3}'),
