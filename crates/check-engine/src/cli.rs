@@ -310,8 +310,8 @@ mod tests {
     #[test]
     fn branch_only_comes_before_or_after_the_base() {
         for args in [
-            ["--branch-only", "--base", "HEAD^1"],
-            ["--base", "HEAD^1", "--branch-only"],
+            &["--branch-only", "--base=HEAD^1"][..],
+            &["--base", "HEAD^1", "--branch-only"][..],
         ] {
             let found = assert_ok!("the matches", matches(&args));
             assert_eq!(found.subcommand_name(), None, "{args:?}");
@@ -332,6 +332,14 @@ mod tests {
             assert_err!(
                 "a mode with --branch-only",
                 matches(&["one", "--branch-only"])
+            ),
+            USAGE
+        );
+        // --write-hooks takes no other option of `check`.
+        assert_eq!(
+            assert_err!(
+                "--write-hooks with --branch-only",
+                matches(&["--write-hooks", "--branch-only"])
             ),
             USAGE
         );
