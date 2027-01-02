@@ -45,6 +45,7 @@ import WMonad.Cli.Build (Message (Message), Severity (Failure))
 import WMonad.Cli.Console (showLines, showMessage)
 import WMonad.Cli.Start (compositorName)
 import WMonad.Protocol.Generated.Version (major, minor)
+import WMonad.Runtime.Console (ioReason)
 
 {- | The front door's own lines: its version, the version of the library
 built into it, the GHC that built it, and the protocol version it speaks.
@@ -84,7 +85,7 @@ readCompositorVersion seconds searchPath = do
         compositor : _ -> do
             answered <- try (withProcessTerm (versionProcess compositor) (answer seconds))
             pure $ case answered of
-                Left (err :: IOException) -> CompositorFailed 127 (show err)
+                Left (err :: IOException) -> CompositorFailed 127 (ioReason err)
                 Right Nothing -> CompositorTimedOut seconds
                 Right (Just (ExitSuccess, out, _)) -> case takeWhile (/= '\n') (BLC.unpack out) of
                     "" -> CompositorSilent

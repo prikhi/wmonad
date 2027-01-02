@@ -5,6 +5,7 @@ the @PATH@ of the code under test.
 module WMonad.Test.FakeTool (
     Call (..),
     writeFakeTool,
+    writeExecutable,
     fakeToolCalls,
     writesAfterFlag,
     writesFirstArgument,
@@ -30,8 +31,16 @@ child holds a handle that writes the fake, running the fake fails with
 writeFakeTool :: FilePath -> String -> String -> IO FilePath
 writeFakeTool folder name body = do
     let path = folder </> name
-    runProcess_ (proc "/bin/sh" ["-c", "printf '%s' \"$1\" > \"$2\" && chmod u+x \"$2\"", "sh", fakeScript body, path])
+    writeExecutable path (fakeScript body)
     pure path
+
+{- | Write the text, as it is, to the file at the path, and make the file
+executable: a program that need not record its calls, such as one that
+cannot start. A child shell writes it, as 'writeFakeTool' says why.
+-}
+writeExecutable :: FilePath -> String -> IO ()
+writeExecutable path text =
+    runProcess_ (proc "/bin/sh" ["-c", "printf '%s' \"$1\" > \"$2\" && chmod u+x \"$2\"", "sh", text, path])
 
 {- | The script of a fake program: it records each call in the file of its
 own path with @.calls@ added, which 'fakeToolCalls' reads, then runs the

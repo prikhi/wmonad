@@ -205,7 +205,7 @@ buildWithin limit env report = do
         case result of
             Right code -> pure code
             -- The program could not start: its reason goes in the log.
-            Left (err :: IOException) -> ExitFailure 127 <$ logLine (show err)
+            Left (err :: IOException) -> ExitFailure 127 <$ logLine (program <> " could not start: " <> ioReason err)
     -- The log holds UTF-8, as the tools write it, whatever the locale.
     logLine line = BS.appendFile (buildLog (layoutFresh layout)) (TE.encodeUtf8 (T.pack (line <> "\n")))
     stepProcess program step output =
@@ -235,7 +235,7 @@ buildWithin limit env report = do
             -- It ran past its limit, and was killed.
             Right Nothing -> pure (Just (CheckTimedOut limit))
             -- The binary could not start: its reason goes in the log.
-            Left (err :: IOException) -> Just (CheckGaveNoReport 127 "it could not start") <$ logLine (show err)
+            Left (err :: IOException) -> Just (CheckGaveNoReport 127 "it could not start") <$ logLine (binary <> " could not start: " <> ioReason err)
         removeQuietly written
         case verdict of
             Nothing -> report (CheckSucceeded binary seconds)

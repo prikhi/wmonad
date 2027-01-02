@@ -58,7 +58,7 @@ import WMonad.Runtime.Run (runWm)
 import WMonad.Test (valid)
 import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (withinDeadline)
-import WMonad.Test.FakeTool (Call (Call, callArgs, callFolder), fakeToolCalls, writeFakeTool, writesFakeAfterFlag, writesFakeToFirstArgument)
+import WMonad.Test.FakeTool (Call (Call, callArgs, callFolder), fakeToolCalls, writeExecutable, writeFakeTool, writesFakeAfterFlag, writesFakeToFirstArgument)
 import WMonad.Test.Golden (typedGoldenIO)
 import WMonad.Test.Socket (recvExactly)
 import WMonad.Test.StandIn (roleProcess, runRole, withStandIn)
@@ -85,6 +85,7 @@ tests =
                 , testCase "a build script that is not executable is skipped with a warning" scriptSkipped
                 , testCase "a missing tool is refused by name" missingTool
                 , testCase "a failed step keeps the slot and logs the tool's output" failedStep
+                , testCase "a tool that cannot start fails its step, and its log says why in words" toolCannotStart
                 , testCase "a failed build's log stays at its fixed path through a build that runs no tool, until a build succeeds" keptLog
                 , testCase "a failed build whose log cannot be kept keeps its own failure, with its log in the fresh folder" logNotKept
                 , testCase "a good build whose old kept log cannot be removed still gives its WM" oldLogNotRemoved
@@ -99,6 +100,7 @@ tests =
                 , testCase "a new WM whose config fails its check keeps the old WM, with each diagnostic and the check's stderr kept" checkFinds
                 , testCase "a new WM whose check crashes keeps the old WM" checkCrashes
                 , testCase "a new WM killed during its check keeps the old WM" checkKilled
+                , testCase "a new WM that cannot start its check keeps the old WM, and its log says why in words" checkCannotStart
                 , testCase "a new WM whose check report cannot be read keeps the old WM" checkUnreadable
                 , testCase "a new WM that reports no error but exits 1 keeps the old WM" checkReportsNothing
                 , testCase "a new WM whose check exits 0 but writes no report keeps the old WM" checkPassesWithoutReport
@@ -335,6 +337,23 @@ failedStep = withScratch $ \(env, bin) -> do
     readFile (layoutFailedLog (layoutOf env))
         >>= assertContains "the kept build log" "Variable not in scope: oops"
     doesFileExist (buildLog (layoutFresh (layoutOf env))) >>= (@?= False)
+
+{- | A tool whose interpreter is missing cannot start: its step fails with
+127, and the kept log says why in words, never GHC's form of the error
+with the functions that raised it.
+-}
+toolCannotStart :: Assertion
+toolCannotStart = withScratch $ \(env, bin) -> do
+    configFile env "wmonad.hs" "main = pure ()"
+    let ghc = bin </> "ghc"
+    writeExecutable ghc "#!/nonexistent/interpreter\n"
+    (result, _) <- buildIn env
+    failure <- assertLeft "the build whose tool cannot start" result
+    assertMatch "the failure" (matching "a failed step that exited 127" (\case StepFailed _ 127 _ -> Just (); _ -> Nothing)) (failedWhy failure)
+    kept <- readFile (layoutFailedLog (layoutOf env))
+    assertContains "the kept build log" (ghc <> " could not start: does not exist") kept
+    for_ ["posix_spawn", "exec", "(No such file"] $ \shown ->
+        assertNotContains "the kept build log" shown kept
 
 {- | A failed build's log outlives the next build that runs no tool, whose
 fresh folder is emptied, and the next build that succeeds removes it.
@@ -606,6 +625,26 @@ checkKilled :: Assertion
 checkKilled = withScratch $ \scratch@(env, _) -> do
     (failure, _, _) <- buildChecking "if [ \"$1\" = --check ]; then kill -9 $$; fi\nexit 0" scratch
     failedWhy failure @?= CheckFailed (slotBinary (layoutFresh (layoutOf env))) (CheckGaveNoReport (-9) "it was killed by signal 9")
+
+{- | A new WM that is not executable cannot start its check: the old WM
+stays, and the kept log says why in words, never GHC's form of the error
+with the functions that raised it.
+-}
+checkCannotStart :: Assertion
+checkCannotStart = withScratch $ \(env, bin) -> do
+    configFile env "wmonad.hs" "main = pure ()"
+    old <- earlierWm env
+    -- The fake ghc makes the WM, then takes its execute bit away.
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" "exit 0" <> "chmod u-x \"$out\"\n")
+    (result, _) <- buildIn env
+    failure <- assertLeft "the build whose check cannot start" result
+    let fresh = slotBinary (layoutFresh (layoutOf env))
+    failedWhy failure @?= CheckFailed fresh (CheckGaveNoReport 127 "it could not start")
+    readFile old >>= (@?= "old wm")
+    kept <- readFile (layoutFailedLog (layoutOf env))
+    assertContains "the kept build log" (fresh <> " could not start: permission denied") kept
+    for_ ["posix_spawn", "exec", "(Permission denied)"] $ \shown ->
+        assertNotContains "the kept build log" shown kept
 
 checkUnreadable :: Assertion
 checkUnreadable = withScratch $ \scratch -> do

@@ -3,17 +3,18 @@ compositor's line read from a fake compositor on the search path.
 -}
 module VersionTest (tests, standIns) where
 
+import Data.Foldable (for_)
 import System.Directory (createDirectoryIfMissing)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
-import Test.Assert (assertContains, assertLeft, assertRight)
+import Test.Assert (assertContains, assertLeft, assertNotContains, assertRight)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Cli (Command (ShowVersion), parseCommand)
 import WMonad.Cli.Version
 import WMonad.Protocol.Generated.Version (major, minor)
-import WMonad.Test.FakeTool (Call (callArgs), fakeToolCalls, writeFakeTool)
+import WMonad.Test.FakeTool (Call (callArgs), fakeToolCalls, writeExecutable, writeFakeTool)
 import WMonad.Test.StandIn (runRole)
 
 tests :: TestTree
@@ -30,6 +31,7 @@ tests =
                 , testCase "a compositor missing from the search path is refused" missing
                 , testCase "a compositor that fails --version is refused with its output" failing
                 , testCase "a compositor that prints nothing is refused" silent
+                , testCase "a compositor that cannot start is refused with why, in words" cannotStart
                 , testCase "a compositor that does not answer is stopped and refused" hangs
                 , testCase "wmonad version prints every line and exits 0" printsAll
                 , testCase "wmonad version without a compositor prints its own lines, then exits 1" exitsWithoutCompositor
@@ -85,6 +87,21 @@ silent :: Assertion
 silent = withPath $ \bin -> do
     _ <- writeFakeTool bin "wmonad-compositor" "exit 0"
     readCompositorVersion 5 [bin] >>= (@?= CompositorSilent)
+
+{- | A compositor whose interpreter is missing cannot start: the refusal
+says why in words, never GHC's form of the error with the functions that
+raised it.
+-}
+cannotStart :: Assertion
+cannotStart = withPath $ \bin -> do
+    let compositor = bin </> "wmonad-compositor"
+    writeExecutable compositor "#!/nonexistent/interpreter\n"
+    version <- readCompositorVersion 5 [bin]
+    version @?= CompositorFailed 127 "does not exist"
+    refusal <- assertLeft "the refusal" (describeCompositorVersion version)
+    assertContains "the refusal" "--version failed with exit code 127: does not exist" refusal
+    for_ ["posix_spawn", "exec", "(No such file"] $ \shown ->
+        assertNotContains "the refusal" shown refusal
 
 hangs :: Assertion
 hangs = withPath $ \bin -> do
