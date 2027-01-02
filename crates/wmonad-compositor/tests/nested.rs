@@ -323,18 +323,7 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
         )["reply"],
         "quit"
     );
-    let exited = compositor.exited_within(budget.up_to(WAIT));
-    let status = assert_some(
-        &hint!("the compositor's exit after quit, within the budget, with its stderr")
-            .with(compositor.stderr()),
-        exited,
-    );
-    assert_that(
-        &hint!("the compositor's exit, with its stderr").with(compositor.stderr()),
-        &hint!("success"),
-        &status,
-        std::process::ExitStatus::success,
-    );
+    compositor.assert_clean_exit(budget.up_to(WAIT));
 
     assert_that(
         &hint!("the frame callbacks the windows got"),

@@ -17,7 +17,7 @@ use crate::clock::{Budget, RealDeadline};
 use rustix::fs::inotify;
 
 use serde_json::Value;
-use test_assert::{assert_exactly, assert_exit, assert_ok, hint};
+use test_assert::{assert_exactly, assert_exit, assert_ok, assert_some, assert_that, hint};
 
 use crate::client::Client;
 use crate::control::{Control, WatchedRuntime};
@@ -240,6 +240,27 @@ impl Binary {
     /// it; none while it still runs then.
     pub fn exited_within(&mut self, wait: Duration) -> Option<ExitStatus> {
         self.running.exited_within(wait)
+    }
+
+    /// Wait up to `wait` for the compositor to exit, and check that it
+    /// exits successfully.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, or when it exits other than successfully, with
+    /// its stderr.
+    #[track_caller]
+    pub fn assert_clean_exit(&mut self, wait: Duration) {
+        let status = assert_some(
+            &hint!("the compositor's exit within the wait, with its stderr").with(self.stderr()),
+            self.exited_within(wait),
+        );
+        assert_that(
+            &hint!("the compositor's exit status, with its stderr").with(self.stderr()),
+            &hint!("success"),
+            &status,
+            ExitStatus::success,
+        );
     }
 
     /// Wait for the compositor to exit.

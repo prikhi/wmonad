@@ -12,7 +12,6 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::PathBuf;
-use std::process::ExitStatus;
 use std::time::Duration;
 
 use rustix::fs::inotify::WatchFlags;
@@ -474,19 +473,7 @@ fn signal_ends_the_session(name: &str, signal: Signal) {
 /// `wait` and leaves no socket at `path`.
 #[track_caller]
 fn check_ended(name: &str, compositor: &mut Binary, path: &std::path::Path, wait: Duration) {
-    let exited = compositor.exited_within(wait);
-    let status = assert_some(
-        &hint!("the compositor's exit, within the deadline, after")
-            .with(name)
-            .with(compositor.stderr()),
-        exited,
-    );
-    assert_that(
-        &hint!("the compositor's exit status after").with(name),
-        &hint!("a success"),
-        &status,
-        ExitStatus::success,
-    );
+    compositor.assert_clean_exit(wait);
     assert_that(
         &hint!("the socket's path after").with(name),
         &hint!("a path that does not exist"),

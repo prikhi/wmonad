@@ -70,20 +70,7 @@ fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
         "send SIGTERM to the compositor",
         compositor.signal(Signal::TERM)
     );
-    let status = compositor
-        .exited_within(budget.up_to(WAIT))
-        .unwrap_or_else(|| {
-            panic!(
-                "the compositor did not exit after SIGTERM:\n{}",
-                compositor.stderr()
-            )
-        });
-    assert_that(
-        &hint!("the compositor's exit, with its stderr").with(compositor.stderr()),
-        &hint!("success"),
-        &status,
-        std::process::ExitStatus::success,
-    );
+    compositor.assert_clean_exit(budget.up_to(WAIT));
 
     let records = read_session_log(&session_log_file(&state));
     let warnings: Vec<_> = records
