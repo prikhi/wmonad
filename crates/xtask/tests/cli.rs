@@ -1001,15 +1001,9 @@ fn a_command_line_xtask_cannot_parse_exits_64() {
 
 #[test]
 fn waits_check_gives_a_branch_check_its_base() {
-    let repo = Repo::init();
-    repo.commit(
+    let repo = branch(
         &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000001\n")],
-        "base",
-    );
-    repo.git(&["checkout", "-q", "-b", "topic"]);
-    repo.commit(
         &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000009\n")],
-        "edit",
     );
     let out = xtask_in(
         Some(repo.path()),
@@ -1052,16 +1046,10 @@ fn waits_frozen_vectors_checks_the_branch_in_the_current_folder() {
 fn waits_branch_only_runs_only_the_branch_checks() {
     // A Files check refuses this branch, but no Branch check does: the
     // versions lock stays as the base has it, and no vector changes.
-    let repo = Repo::init();
-    repo.commit(
-        &[
-            ("README.md", "base\n"),
-            ("protocol/versions.lock", "1.0 fnv1a64:0000000000000001\n"),
-        ],
-        "base",
+    let repo = branch(
+        &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000001\n")],
+        &[("docs/a.md", "A \u{2014} b.\n")],
     );
-    repo.git(&["checkout", "-q", "-b", "topic"]);
-    repo.commit(&[("docs/a.md", "A \u{2014} b.\n")], "change");
     let files = xtask_in(Some(repo.path()), &["check", "no-em-dash", "docs/a.md"]);
     assert_exit!("the Files check on the em-dash", 1, &files);
     assert_exit!(
@@ -1073,15 +1061,9 @@ fn waits_branch_only_runs_only_the_branch_checks() {
         )
     );
     // A Branch check refuses this branch, so --branch-only refuses too.
-    let refusing = Repo::init();
-    refusing.commit(
+    let refusing = branch(
         &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000001\n")],
-        "base",
-    );
-    refusing.git(&["checkout", "-q", "-b", "topic"]);
-    refusing.commit(
         &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000009\n")],
-        "edit",
     );
     let refused = xtask_in(
         Some(refusing.path()),
