@@ -120,15 +120,16 @@ pub(crate) fn lcov_record(root: &str, path: &str, lines: &[(usize, u64)]) -> Str
     text
 }
 
-/// Write `coverage/rust.lcov` in `dir`, one record per entry, with
-/// `SF:` paths under `dir` itself.
+/// Write `coverage/<report>` in `dir`, one record per entry, with
+/// `SF:` paths under `dir` itself. `report` names one language's
+/// per-line report, such as `rust.lcov` or `haskell.lcov`.
 #[track_caller]
-pub(crate) fn write_lcov(dir: &Path, records: &[(&str, &[(usize, u64)])]) {
+pub(crate) fn write_lcov(dir: &Path, report: &str, records: &[(&str, &[(usize, u64)])]) {
     let mut text = String::new();
     for (path, lines) in records {
         text.push_str(&lcov_record(&dir.display().to_string(), path, lines));
     }
-    write_file(&dir.join("coverage/rust.lcov"), &text);
+    write_file(&dir.join("coverage").join(report), &text);
 }
 
 /// A git checkout with one empty commit, for the base side of a run.
@@ -140,25 +141,27 @@ pub(crate) fn empty_base_dir() -> Repo {
 }
 
 /// A base checkout with one empty commit and an empty per-line
-/// report.
+/// report named `report`, such as `rust.lcov` or `haskell.lcov`.
 #[track_caller]
-pub(crate) fn measured_base() -> Repo {
+pub(crate) fn measured_base(report: &str) -> Repo {
     let base_dir = empty_base_dir();
-    write_file(&base_dir.path().join("coverage/rust.lcov"), "");
+    write_file(&base_dir.path().join("coverage").join(report), "");
     base_dir
 }
 
-/// Measure `repo` against a fresh base checkout: write `base_records`
-/// as the base checkout's per-line report and `branch_records` as
-/// `repo`'s, and return the base checkout.
+/// Measure `repo` against a fresh base checkout: write
+/// `base_records` as the base checkout's per-line report named
+/// `report` and `branch_records` as `repo`'s, and return the base
+/// checkout.
 #[track_caller]
 pub(crate) fn measured_out(
     repo: &Repo,
+    report: &str,
     base_records: &[(&str, &[(usize, u64)])],
     branch_records: &[(&str, &[(usize, u64)])],
 ) -> Repo {
-    let base_dir = measured_base();
-    write_lcov(base_dir.path(), base_records);
-    write_lcov(repo.path(), branch_records);
+    let base_dir = measured_base(report);
+    write_lcov(base_dir.path(), report, base_records);
+    write_lcov(repo.path(), report, branch_records);
     base_dir
 }
