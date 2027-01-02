@@ -21,13 +21,15 @@ import ModelFocusTest qualified
 import ModelMoveTest qualified
 import ModelOutputsTest qualified
 import ModelTagsTest qualified
-import Test.Assert (ThrownWhenForced, assertDistinct, assertDoesNotThrow_, assertElem, assertJust, assertLeft, assertMatch, assertNotElem, assertNothing, assertRight, assertRight_, assertSameElements, assertThrows_, matching, throwsWhenForced, withDetail)
+import Test.Assert (ThrownWhenForced, assertDistinct, assertDoesNotThrow_, assertElem, assertJust, assertLeft, assertMatch, assertMatch_, assertNotElem, assertNothing, assertRight, assertRight_, assertSameElements, assertThrows_, matching, throwsWhenForced, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
+import WMonad.Core (Event (Event), EventKind (OutputConnected), Time (Time), defaultConfig, update)
 import WMonad.Core.ChoiceName
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug), LogRecord (recordMessage), Threshold (Through), Value (TextValue, WindowValue), runLogW)
 import WMonad.Core.Model
 import WMonad.Core.Model.Base (modelWindows, putWindow)
 import WMonad.Core.Model.Spot
@@ -89,6 +91,15 @@ tests =
             , testCase "a waiting window lands in its opening order, takes a place by a move, and has no tag before" waitingWindow
             , testCase "a tag's focus need not be its master" focusNotMaster
             , testCase "a window's spots and an output's views hold no unevaluated value" storedStrictly
+            , testCase "an opening makes one record of where it lands" landingRecords
+            , testCase "an opening with no output makes one record that it waits" waitingRecords
+            , testCase "waiting windows make one record each as they land, and none while they wait" placeWaitingRecords
+            , testCase "a first connection makes one record of its first tag, a reconnect none" connectRecords
+            , testCase "a closing window passes its tag's focus, then its output's, with one record each" passFocusRecords
+            , testCase "a toggle that leaves a tag passes only the tag's focus when the output still shows it" toggleRecords
+            , testCase "a close on one tag passes the focus, and a close on the last tag passes none yet" closeHereRecords
+            , testCase "a move passes the focus it leaves, and a move onto its own tag passes none" moveToTagRecords
+            , testCase "an output connecting through update names its first tag, then lands waiting windows in order" updateRecords
             ]
         , ModelTagsTest.tests
         , ModelOutputsTest.tests
@@ -722,3 +733,122 @@ waitingWindow = do
     -- Closed while it waits, it is gone.
     windowIds (unlogged (removeWindow focusNeighbor byShownOrder (window 1) waiting)) @?= [window 2]
     waitingWindows (unlogged (removeWindow focusNeighbor byShownOrder (window 1) waiting)) @?= [window 2]
+
+-- Log records -----------------------------------------------------------
+
+landingRecords :: IO ()
+landingRecords = do
+    let connected = unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
+    debugFacts (openWindow defaultArrival landPointed byShownOrder (window 1) (plainProps "one") connected)
+        @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])]
+    -- On every viewed tag, the tags come in the pick's order, first first.
+    debugFacts (openWindow defaultArrival landAllViewed byShownOrder (window 2) (plainProps "two") baseShowingWww)
+        @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term, www")])]
+    map recordMessage (snd (runLogW (Filter (Through Debug) []) (openWindow defaultArrival landPointed byShownOrder (window 1) (plainProps "one") connected))) @?= ["a new window lands on an output"]
+
+waitingRecords :: IO ()
+waitingRecords = do
+    debugFacts (openWindow defaultArrival landFirstViewed byShownOrder (window 2) (plainProps "two") emptyModel)
+        @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2))])]
+    map recordMessage (snd (runLogW (Filter (Through Debug) []) (openWindow defaultArrival landFirstViewed byShownOrder (window 2) (plainProps "two") emptyModel))) @?= ["a new window waits for an output"]
+    -- Positive control: a refused open makes none.
+    debugFacts (openWindow defaultArrival landPointed byShownOrder (window 1) (plainProps "one") base) @?= []
+
+placeWaitingRecords :: IO ()
+placeWaitingRecords = do
+    let first = valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 1) (plainProps "one") emptyModel))
+        waiting = valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 2) (plainProps "two") first))
+    -- With no output still, nothing lands, and nothing is recorded.
+    debugFacts (placeWaiting defaultArrival landFirstViewed byShownOrder waiting) @?= []
+    let connected = unlogged (connectOutput defaultConnection (term :| [www]) left screen waiting)
+    debugFacts (placeWaiting defaultArrival landFirstViewed byShownOrder connected)
+        @?= [ (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])
+            , (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])
+            ]
+
+connectRecords :: IO ()
+connectRecords = do
+    debugFacts (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
+        @?= [(Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "term")])]
+    let connected = unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
+    -- Positive control: a reconnect only changes the rectangle.
+    debugFacts (connectOutput defaultConnection (www :| [ghost]) left (Rect 0 0 800 600) connected) @?= []
+
+passFocusRecords :: IO ()
+passFocusRecords = do
+    three <- buildThree
+    debugFacts (removeWindow focusNeighbor byShownOrder (window 3) three)
+        @?= [ (Debug, "wm.core", [Field "window" (WindowValue (window 3)), Field "tag" (TextValue "term"), Field "output" (TextValue "left"), Field "to" (WindowValue (window 1))])
+            , (Debug, "wm.core", [Field "output" (TextValue "left"), Field "window" (WindowValue (window 3)), Field "to" (WindowValue (window 1))])
+            ]
+    -- Positive controls: a window that had no focus, and an unknown window, pass nothing.
+    debugFacts (removeWindow focusNeighbor byShownOrder (window 1) three) @?= []
+    debugFacts (removeWindow focusNeighbor byShownOrder (window 9) three) @?= []
+
+{- | Window 1 on @term@ and @www@, with @term@'s focus, and window 2 on
+@term@; the output shows both tags.
+-}
+windowOnBothFocused :: Model
+windowOnBothFocused =
+    valid
+        ( focusWindow
+            termTag
+            (window 1)
+            ( valid
+                ( unlogged
+                    ( toggleTag
+                        (Arrival atEnd False)
+                        focusNeighbor
+                        byShownOrder
+                        wwwTag
+                        (window 1)
+                        (valid (insertWindow defaultArrival (window 2) (plainProps "two") termTag baseShowingWww))
+                    )
+                )
+            )
+        )
+
+toggleRecords :: IO ()
+toggleRecords = do
+    -- Leaving @term@ passes its focus to window 2. The output still shows
+    -- window 1 on @www@, so its focus passes nothing.
+    debugFacts (toggleTag defaultArrival focusNeighbor byShownOrder termTag (window 1) windowOnBothFocused)
+        @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "tag" (TextValue "term"), Field "output" (TextValue "left"), Field "to" (WindowValue (window 2))])]
+    -- Positive control: adding a tag passes nothing.
+    debugFacts (toggleTag (Arrival atEnd False) focusNeighbor byShownOrder wwwTag (window 2) (valid (insertWindow defaultArrival (window 2) (plainProps "two") termTag baseShowingWww))) @?= []
+
+closeHereRecords :: IO ()
+closeHereRecords = do
+    three <- buildThree
+    -- The last tag closes the window, and passes nothing here.
+    assertMatch_ "the close of window 3 on its only tag" (matching "a window that closes" (\case Right ClosesWindow -> Just (); _ -> Nothing)) (unlogged (closeHere focusNeighbor byShownOrder termTag (window 3) three))
+    debugFacts (closeHere focusNeighbor byShownOrder termTag (window 3) three) @?= []
+    -- The pass comes later, through removeWindow.
+    debugFacts (removeWindow focusNeighbor byShownOrder (window 3) three)
+        @?= [ (Debug, "wm.core", [Field "window" (WindowValue (window 3)), Field "tag" (TextValue "term"), Field "output" (TextValue "left"), Field "to" (WindowValue (window 1))])
+            , (Debug, "wm.core", [Field "output" (TextValue "left"), Field "window" (WindowValue (window 3)), Field "to" (WindowValue (window 1))])
+            ]
+    -- Staying open on @www@ passes @term@'s focus, and only that.
+    debugFacts (closeHere focusNeighbor byShownOrder termTag (window 1) windowOnBothFocused)
+        @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "tag" (TextValue "term"), Field "output" (TextValue "left"), Field "to" (WindowValue (window 2))])]
+
+moveToTagRecords :: IO ()
+moveToTagRecords = do
+    three <- buildThree
+    debugFacts (moveToTag defaultArrival focusNeighbor byShownOrder wwwTag (window 3) three)
+        @?= [ (Debug, "wm.core", [Field "window" (WindowValue (window 3)), Field "tag" (TextValue "term"), Field "output" (TextValue "left"), Field "to" (WindowValue (window 1))])
+            , (Debug, "wm.core", [Field "output" (TextValue "left"), Field "window" (WindowValue (window 3)), Field "to" (WindowValue (window 1))])
+            ]
+    -- Positive control: a move onto the tag the window is on passes nothing.
+    debugFacts (moveToTag defaultArrival focusNeighbor byShownOrder termTag (window 3) three) @?= []
+
+updateRecords :: IO ()
+updateRecords = do
+    let first = valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 1) (plainProps "one") emptyModel))
+        waiting = valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 2) (plainProps "two") first))
+        (_, records) = runLogW (Filter (Through Debug) []) (update defaultConfig (Event (Time 99) (OutputConnected left screen)) waiting)
+    map recordFacts records
+        @?= [ (Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "1")])
+            , (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "left"), Field "tags" (TextValue "1")])
+            , (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "1")])
+            ]

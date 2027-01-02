@@ -52,6 +52,7 @@ tests =
         , testCase "a float's size is read where it fits an Int and its middle where it lies on its output, and each is refused where it does not" floatSizeBounds
         , testCase "a float whose output is gone floats on the output it lands on, its middle at the same part of it" floatLandsElsewhere
         , testCase "a float restored while no output is connected waits as a float, and floats on the output it lands on" floatWaitsToLand
+        , testCase "a waiting float lands with only the float's record, after the connect and the tiled landing" waitingFloatRecords
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
         , testCase "a tag's layout moves by its name to its place in the new list" layoutsByName
         , testCase "the output the state focused keeps the focus over one that connected during the restart" focusKept
@@ -391,3 +392,19 @@ floatWaitsToLand = do
     [recordMessage r | r <- snd (runLogW (Filter (Through Debug) []) ontoOutput), Field "window" (WindowValue (window 2)) `elem` recordFields r] @?= ["a new window lands on an output", "a floating window that waited for an output lands on one and keeps its middle at the same part of it"]
     -- A move to a tag of a connected output places it too, and it floats there.
     fmap (fmap floatRect . floatPlaceOf (window 2)) (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder termTag (window 2) (unlogged (connectOutput defaultConnection (term :| [www]) left screen waiting)))) @?= Right (Just rightFloat)
+
+{- | The full record list of the output connecting onto 'floatWaitsToLand''s
+waiting model: the connect record first, then the tiled window's landing,
+then only 'floatLanded''s record for the waiting float.
+-}
+waitingFloatRecords :: Assertion
+waitingFloatRecords = do
+    let noOutput = foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w floatingOnRight)) emptyModel [window 1, window 2]
+        restart from = unlogged (restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names from))) noOutput)
+        waiting = restart (restart floatingOnRight)
+        connecting = update defaultConfig{configLayouts = testLayouts, configTags = term :| [www]} (Event (Time 1) (OutputConnected left screen)) waiting
+    map recordFacts (snd (runLogW (Filter (Through Debug) []) connecting))
+        @?= [ (Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "term")])
+            , (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])
+            , (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])
+            ]

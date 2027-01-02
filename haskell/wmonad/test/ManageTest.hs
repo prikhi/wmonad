@@ -69,6 +69,9 @@ tests =
         , testCase "a window's change on the wire reaches the core as its new props" windowChanged
         , testCase "a cycle in which no step runs answers with the model as it stands" emptyCycle
         , testCase "records follow the answer, under the filter the compositor set" records
+        , testCase "the WM makes one info record when it starts serving, under the first filter" servingStarts
+        , testCase "a filter that drops info at the first cycle makes no start record, and a later filter makes none" servingStartsUnderFirstFilterOnly
+        , testCase "the start record comes once, however often the filter changes" servingStartsOnce
         , testCase "each record names the cycle it was made in" recordEvents
         , testCase "a step's own records go in the cycle's batch" coreRecords
         , testCase "a duplicate-open warning carries its window in windows, and a record with no window carries none" duplicateOpenWindow
@@ -363,6 +366,10 @@ emptyCycle = do
 -- | A filter set that lets warnings and more through, of this generation.
 warnings :: Word -> ByteString
 warnings generation = encodeFrame (L.LogFilterSet (fromIntegral generation) L.ThresholdWarn [])
+
+-- | A filter set that lets info and more through, of this generation.
+infoFilter :: Word -> ByteString
+infoFilter generation = encodeFrame (L.LogFilterSet (fromIntegral generation) L.ThresholdInfo [])
 
 records :: Assertion
 records = do
@@ -1643,3 +1650,26 @@ doubleUnblamed = do
     past @?= PastBudget Nothing
     kept <- runEff (runStepsTaking 100 (withinBudget (budgetOf 100) (pure 'x')))
     kept @?= Ended 'x'
+
+-- | The start record, as its level, target, fields, message and cycle.
+startRecord :: L.LogRecord -> ((L.Level, Text.Text, [L.LogField]), Text.Text, Maybe Word64)
+startRecord record = ((L.logRecordLevel record, L.logRecordTarget record, L.logRecordFields record), L.logRecordMessage record, L.logRecordEvent record)
+
+servingStarts :: Assertion
+servingStarts = do
+    (_, sent) <- served defaultConfig [infoFilter 1, cycleOf 1 5 [connected]]
+    records <- assertMatch "the frames sent when the WM starts serving" (matching "the answer, then a batch of one record" (\case [Finish _, Batch (L.LogBatch records 0 1)] -> Just records; _ -> Nothing)) sent
+    map startRecord records @?= [((L.LevelInfo, "wm.runtime", [L.LogField "protocol" (L.LogValueText "1.7")]), "serving the session", Just 1)]
+
+servingStartsUnderFirstFilterOnly :: Assertion
+servingStartsUnderFirstFilterOnly = do
+    -- The first cycle drops info, so the start record is tried and held
+    -- back. A later filter that lets info through makes no second one.
+    (_, sent) <- served defaultConfig [warnings 1, cycleOf 1 5 [connected], infoFilter 2, cycleOf 2 5 []]
+    [record | Batch batch <- sent, record <- L.logBatchRecords batch, L.logRecordMessage record == "serving the session"] @?= []
+
+servingStartsOnce :: Assertion
+servingStartsOnce = do
+    (_, sent) <- served defaultConfig [infoFilter 1, cycleOf 1 5 [connected], infoFilter 2, cycleOf 2 5 []]
+    -- Exactly one start record, naming the first cycle.
+    [L.logRecordEvent record | Batch batch <- sent, record <- L.logBatchRecords batch, L.logRecordMessage record == "serving the session"] @?= [Just 1]

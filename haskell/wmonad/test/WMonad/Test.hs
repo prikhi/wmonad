@@ -30,6 +30,7 @@ module WMonad.Test (
 
     -- * Log records
     recordFacts,
+    debugFacts,
 
     -- * Rectangles
     inside,
@@ -61,7 +62,7 @@ import WMonad.Core (Config, Effect, Event, run, update)
 import WMonad.Core.Act (Act, Acted (actedModel), runAct)
 import WMonad.Core.ConfigCode (Blamed, blame)
 import WMonad.Core.Layout
-import WMonad.Core.Log (Field, Filter (Filter), Level, LogRecord (recordFields, recordLevel, recordTarget), LogW, Threshold (Off), runLogW, targetText)
+import WMonad.Core.Log (Field, Filter (Filter), Level (Debug), LogRecord (recordFields, recordLevel, recordTarget), LogW, Threshold (Off, Through), runLogW, targetText)
 import WMonad.Core.Model (Model)
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
@@ -210,3 +211,9 @@ target's text and its fields.
 -}
 recordFacts :: LogRecord -> (Level, Text, [Field])
 recordFacts record = (recordLevel record, targetText (recordTarget record), recordFields record)
+
+{- | The records pure code makes under a filter that lets debug through,
+as their facts.
+-}
+debugFacts :: LogW a -> [(Level, Text, [Field])]
+debugFacts logged = map recordFacts (snd (runLogW (Filter (Through Debug) []) logged))
