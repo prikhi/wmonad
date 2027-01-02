@@ -103,7 +103,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
-    use test_assert::{assert_len, assert_matches, assert_same_elements};
+    use test_assert::{assert_len, assert_matches, assert_ok, assert_one, assert_same_elements};
 
     use super::*;
     use crate::support::{Repo, branch};
@@ -111,7 +111,10 @@ mod tests {
     /// What the check refuses on that branch.
     #[track_caller]
     fn refusals(base: &[(&str, &str)], topic: &[(&str, &str)]) -> Vec<FrozenVectors> {
-        run(branch(base, topic).path(), "master").unwrap()
+        assert_ok!(
+            "the run on the topic branch",
+            run(branch(base, topic).path(), "master")
+        )
     }
 
     /// A vector's path under `protocol/vectors/1.0/session/`, named
@@ -138,14 +141,17 @@ mod tests {
         repo.git(&["checkout", "-q", "-b", "topic"]);
         std::fs::write(repo.path().join(raw_path(byte)), "edited\n").unwrap();
         repo.commit(&[], "edit");
-        run(repo.path(), "master").unwrap()
+        assert_ok!(
+            "the run on a branch editing one non-UTF-8 name",
+            run(repo.path(), "master")
+        )
     }
 
     /// The one refusal of `found`, at `path` and saying `what`.
     #[track_caller]
     fn assert_refusal(found: Vec<FrozenVectors>, path: impl Into<PathBuf>, what: &str) {
         assert_eq!(
-            Refusal::from(found.into_iter().next().unwrap()),
+            Refusal::from(assert_one!("the refusals", found)),
             Refusal::new(
                 Place::File(path.into()),
                 what,
@@ -197,7 +203,10 @@ mod tests {
         .unwrap();
         repo.commit(&[], "binary");
         assert_eq!(
-            run(repo.path(), "master").unwrap(),
+            assert_ok!(
+                "the run on a vector edited with non-UTF-8 bytes",
+                run(repo.path(), "master")
+            ),
             [FrozenVectors::Changed {
                 path: PathBuf::from("protocol/vectors/1.0/session/Hello.cbor")
             }]
@@ -241,7 +250,10 @@ mod tests {
         );
         std::fs::remove_file(repo.path().join("protocol/vectors/1.0/session/Hello.cbor")).unwrap();
         repo.commit(&[], "remove");
-        let found = run(repo.path(), "master").unwrap();
+        let found = assert_ok!(
+            "the run on a branch that removes a vector",
+            run(repo.path(), "master")
+        );
         assert_eq!(
             found,
             [FrozenVectors::Removed {
@@ -268,7 +280,10 @@ mod tests {
         ]);
         repo.commit(&[], "rename");
         assert_eq!(
-            run(repo.path(), "master").unwrap(),
+            assert_ok!(
+                "the run on a branch that renames a vector",
+                run(repo.path(), "master")
+            ),
             [FrozenVectors::Removed {
                 path: PathBuf::from("protocol/vectors/1.0/session/Hello.cbor")
             }]
@@ -297,7 +312,10 @@ mod tests {
         let path = repo.path().join("protocol/vectors/1.0/session/Hello.cbor");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         repo.commit(&[], "mode");
-        assert_eq!(run(repo.path(), "master").unwrap(), []);
+        assert_eq!(
+            assert_ok!("the run on a mode-only change", run(repo.path(), "master")),
+            []
+        );
     }
 
     #[test]

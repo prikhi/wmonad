@@ -478,7 +478,13 @@ mod tests {
         repo.commit(&[("a", "2\n")], "change");
         let rev = repo.git(&["rev-parse", "master"]);
         let master = String::from_utf8_lossy(&rev.stdout);
-        assert_eq!(merge_base(repo.path(), "master").unwrap(), master.trim());
+        assert_eq!(
+            assert_ok!(
+                "the merge base with master",
+                merge_base(repo.path(), "master")
+            ),
+            master.trim()
+        );
         assert_err!(
             "the merge base with a branch that is not there",
             merge_base(repo.path(), "no-such-branch")
