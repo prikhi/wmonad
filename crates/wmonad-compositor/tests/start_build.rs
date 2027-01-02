@@ -146,11 +146,20 @@ fn errors_after_diagnostic(
         );
     }
     drop(follower);
-    compositor.ask_waiting(
+    let reply = compositor.ask_waiting(
         control,
         ERRORS,
         budget.up_to(DIAGNOSTIC_WAIT),
         Budget::exit(EXIT_WAIT),
         String::new,
-    )
+    );
+    assert!(
+        reply["diagnostics"]
+            .as_array()
+            .is_some_and(|listed| !listed.is_empty()),
+        "no diagnostic listed after {DIAGNOSTIC_WAIT:?}; last reply: {reply:?}; \
+         its stderr:\n{}",
+        compositor.stderr()
+    );
+    reply
 }
