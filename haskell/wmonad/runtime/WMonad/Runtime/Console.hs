@@ -3,7 +3,8 @@
 {- | The WM's own stdout and stderr, which the compositor reads into its
 log as @wm.stderr@ lines. The WM itself writes only the line that says
 why it exits when its socket cannot carry a log record: before the hello
-is agreed, or once its socket fails (@docs\/agents\/logging.md@).
+is agreed, or once its socket fails (@docs\/agents\/logging.md@). A WM
+run with @--check@ joins no session, and writes its report on stdout.
 Everything else the WM logs.
 
 The @wmonad@ command line, which prints to a person's terminal, shares
@@ -13,6 +14,7 @@ both must not throw for a character in it.
 module WMonad.Runtime.Console (
     lineBuffered,
     sayWhyItExits,
+    printReport,
     writeEscapedLines,
 ) where
 
@@ -20,7 +22,7 @@ import Control.Exception (IOException, try)
 import Data.Char (isControl)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import System.IO (BufferMode (LineBuffering), hPutChar, hPutStr, hSetBuffering, stderr, stdout)
+import System.IO (BufferMode (LineBuffering), hFlush, hPutChar, hPutStr, hSetBuffering, stderr, stdout)
 import WMonad.Runtime.Hex (paddedHex)
 
 {- | Make stdout send each line as it ends. GHC buffers stdout into a pipe
@@ -45,6 +47,17 @@ sayWhyItExits reason = do
                 ("wmonad: error: " <> Text.unpack reason)
                 *> hPutChar stderr '\n'
             )
+    case written of
+        Left (_ :: IOException) -> pure ()
+        Right () -> pure ()
+
+{- | Write each line of the @--check@ report on stdout, and flush it. A
+stdout that cannot take the report drops it: the exit code says whether
+the config loads either way.
+-}
+printReport :: [String] -> IO ()
+printReport reportLines = do
+    written <- try (mapM_ putStrLn reportLines *> hFlush stdout)
     case written of
         Left (_ :: IOException) -> pure ()
         Right () -> pure ()

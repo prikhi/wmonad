@@ -20,6 +20,7 @@ import KeymapTest qualified
 import KeysTest qualified
 import LayoutCommandsTest qualified
 import LayoutTest qualified
+import LoadTest qualified
 import LogQueueTest qualified
 import LogTest qualified
 import ManageTest qualified
@@ -81,6 +82,7 @@ main = do
                     , IndexedMapTest.tests
                     , KeysTest.tests
                     , KeymapTest.tests
+                    , LoadTest.tests
                     , ModelTest.tests
                     , ControlTest.tests
                     , ControlInternalTest.tests
@@ -97,4 +99,4 @@ main = do
 
 -- | Each role of this program, and what it runs: the stand-in WMs and the cycle measurement.
 standIns :: [(String, IO ())]
-standIns = (SocketTest.childRole, SocketTest.childMain) : ControlTest.standIns <> RunTest.standIns <> FrontDoorTest.standIns <> VersionTest.standIns <> StartTest.standIns <> SupportTest.standIns <> CycleTimes.standIns
+standIns = (SocketTest.childRole, SocketTest.childMain) : ControlTest.standIns <> RunTest.standIns <> LoadTest.standIns <> FrontDoorTest.standIns <> VersionTest.standIns <> StartTest.standIns <> SupportTest.standIns <> CycleTimes.standIns

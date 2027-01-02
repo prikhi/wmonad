@@ -41,6 +41,7 @@ module WMonad.Runtime.Manage (
     -- * Serving the session
     serve,
     ServeEnd (..),
+    answerFailedLoad,
 
     -- * The agreed minor's gate
     Gated (gatedKept, gatedLogged),
@@ -60,10 +61,11 @@ import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Either (fromRight)
+import Data.Foldable (toList)
 import Data.Int (Int32)
 import Data.Kind (Type)
 import Data.List (nub, partition)
-import Data.List.NonEmpty (nonEmpty)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Maybe (catMaybes, fromMaybe, isJust)
 import Data.Proxy (Proxy (Proxy))
 import Data.Semigroup (Max (Max, getMax), sconcat)
@@ -190,6 +192,27 @@ serve config agreed = go (Serving started quiet (agreedMinor agreed) (agreedMajo
                 Left err -> Left (BadFrame err)
                 Right set -> Right serving{servingFilter = coreFilter set, servingGeneration = L.logFilterSetFilterGeneration set}
         | otherwise = pure (Left (UnexpectedFrame (fromIntegral (frameNumber frame))))
+
+{- | Answer the session's first cycle for a WM whose config failed to
+load: with the load's diagnostics, at or below the agreed minor, and no
+other command, since no config runs (@docs\/architecture.md@, section
+2.4). A filter the compositor sends first changes nothing. The WM exits
+after it, as a failed start. It gives @()@ once it sent the answer, or
+why serving ended before the first cycle came.
+-}
+answerFailedLoad :: (WmSocket :> es) => Agreed -> ByteString -> NonEmpty Diagnostic -> Eff es (Either ServeEnd ())
+answerFailedLoad agreed input diagnostics = case takeFrame S.frameCap input of
+    Left err -> pure (Left (BadFrame err))
+    Right Nothing -> receive >>= maybe (pure (Left Closed)) (\more -> answerFailedLoad agreed (input <> more) diagnostics)
+    Right (Just (frame, rest))
+        | frameNumber frame == frameType (Proxy @S.ManageStart) -> case frameMessage frame of
+            Left err -> pure (Left (BadFrame err))
+            Right cycleStart -> do
+                -- The withholding warning has no log to go to.
+                let gated = fst (runLogW (Filter Off []) (gateValues (agreedMinor agreed) True (map (Outgoing . S.CommandDiagnostic) (toList diagnostics))))
+                Right <$> sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (map outgoingCommand (gatedKept gated)) Nothing))
+        | frameNumber frame == frameType (Proxy @L.LogFilterSet) -> answerFailedLoad agreed rest diagnostics
+        | otherwise -> pure (Left (UnexpectedFrame (fromIntegral (frameNumber frame))))
 
 -- | Run one cycle and send its answer, then its records.
 manage :: (IOE :> es, StepTimer :> es, WmSocket :> es) => Config -> Serving -> S.ManageStart -> Eff es Serving

@@ -149,12 +149,14 @@ library runtime
     WMonad.Protocol.Generated.Version
     WMonad.Protocol.Generated.Windows
     WMonad.Protocol.Wire
+    WMonad.Runtime.Check
     WMonad.Runtime.Console
     WMonad.Runtime.Diagnostic
     WMonad.Runtime.Faults
     WMonad.Runtime.Frame
     WMonad.Runtime.Hello
     WMonad.Runtime.Hex
+    WMonad.Runtime.Load
     WMonad.Runtime.Log
     WMonad.Runtime.LogQueue
     WMonad.Runtime.Manage
@@ -281,6 +283,7 @@ test-suite wmonad-test
     KeysTest
     LayoutCommandsTest
     LayoutTest
+    LoadTest
     LogQueueTest
     LogTest
     ManageTest
