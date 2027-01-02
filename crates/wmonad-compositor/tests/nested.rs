@@ -23,7 +23,7 @@ use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
 use wmonad_test_support::client::{Client, DrawnWindow};
 use wmonad_test_support::clock::Budget;
 use wmonad_test_support::control::Control;
-use wmonad_test_support::log::{field, read_session_log, session_log_file};
+use wmonad_test_support::log::{at_level, field, read_session_log, session_log_file};
 use wmonad_test_support::wm::FakeWmProgram;
 use wmonad_test_support::wm::modes::serve_as_wm;
 use wmonad_test_support::xvfb::{Xvfb, is_clipboard_error};
@@ -334,9 +334,9 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
     let records = read_session_log(&session_log_file(&state));
     // winit's clipboard errors on Xvfb are no fault of the compositor's.
     // Its other errors still count.
-    let errors: Vec<(&str, &str)> = records
-        .iter()
-        .filter(|draft| draft.level == Level::Error && !is_clipboard_error(draft))
+    let errors: Vec<(&str, &str)> = at_level(&records, Level::Error)
+        .into_iter()
+        .filter(|draft| !is_clipboard_error(draft))
         .map(|draft| (draft.target.as_str(), draft.message.as_str()))
         .collect();
     assert_eq!(errors, Vec::new(), "the session's error records");

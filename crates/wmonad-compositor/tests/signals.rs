@@ -23,7 +23,7 @@ use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
 use wmonad_test_support::clock::Budget;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::watch_folder;
-use wmonad_test_support::log::{field, read_session_log, session_log_file};
+use wmonad_test_support::log::{field, read_session_log, session_log_file, with_message};
 use wmonad_test_support::process::status_mask;
 use wmonad_test_support::socket::{listen_at, short_temp_dir};
 use wmonad_test_support::xvfb::{Xvfb, is_clipboard_error};
@@ -416,17 +416,19 @@ fn waits_on_x11_sigterm_ends_a_running_nested_session_with_its_records_last() {
 
     let records = read_session_log(&session_log_file(&state));
     let ending = "ending the session on a signal";
+    let ending_records = with_message(&records, ending);
     assert_eq!(
-        records
-            .iter()
-            .filter(|draft| draft.message == ending)
-            .count(),
+        ending_records.len(),
         1,
         "the records that the session ends on a signal, of {records:?}"
     );
+    let first = assert_some!(
+        "the record that the session ends on a signal",
+        ending_records.first()
+    );
     let from = assert_some!(
         "the record that the session ends on a signal",
-        records.iter().position(|draft| draft.message == ending)
+        records.iter().position(|draft| std::ptr::eq(draft, *first))
     );
     let tail = &records[from..];
     let signal = Value::Text("SIGTERM".to_owned());
