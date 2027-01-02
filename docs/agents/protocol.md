@@ -75,8 +75,6 @@ File names here are the design. Where the code differs, the code is the truth.
 - WM logic never reads the wall clock or a random source. Use the batch's
   `now`, the clock record in `SessionStart` and the generator seeded from
   `rng_seed`, so any trace replays exactly.
-- Leave the fields reserved for accessibility, input-method preedit and
-  commit, and HDR and color hints alone.
 - A protocol change gets the `R-protocol` label. Once the generator writes
   the protocol reference page, the change updates it too.
 
