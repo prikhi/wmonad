@@ -75,6 +75,7 @@ import WMonad.Core.Layout
 import WMonad.Core.Model
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
+import WMonad.Core.Stacking (FloatRect)
 import WMonad.Test
 
 -- | Three tag names. The fixed model has the first two, and no model has @ghost@ until a test makes it.
@@ -157,7 +158,7 @@ data Op
     | StepLayout Direction TagId
     | ResizeMaster Rational TagId
     | AddMasters Int TagId
-    | Float ViewOrder Rect WindowId
+    | Float ViewOrder FloatRect WindowId
     | Sink WindowId
     | RaiseFloat WindowId
     deriving stock (Show)
@@ -183,7 +184,7 @@ genOp =
         , (1, StepLayout <$> Gen.enumBounded <*> genTagId)
         , (1, ResizeMaster <$> Gen.element [-0.1, 0.1] <*> genTagId)
         , (1, AddMasters <$> Gen.element [-1, 1] <*> genTagId)
-        , (2, Float <$> genViewOrder <*> genRect <*> genWindowId)
+        , (2, Float <$> genViewOrder <*> genFloatRect <*> genWindowId)
         , (1, Sink <$> genWindowId)
         , (1, RaiseFloat <$> genWindowId)
         ]
@@ -332,7 +333,7 @@ genOpOn model = case windowIds model of
             , (2, MoveFocused <$> Gen.enumBounded <*> genMove <*> pure tag)
             , (1, pure (StepLayout Forward tag))
             , (1, pure (ResizeMaster 0.1 tag))
-            , (2, Float <$> genViewOrder <*> genRect <*> pure w)
+            , (2, Float <$> genViewOrder <*> genFloatRect <*> pure w)
             , (1, pure (Sink w))
             , (1, pure (RaiseFloat w))
             ]

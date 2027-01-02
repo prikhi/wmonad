@@ -35,7 +35,6 @@ import Data.List (partition)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
 import WMonad.Core.IndexedMap qualified as IndexedMap
-import WMonad.Core.Layout (Rect)
 import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue, WindowValue), logWith, target)
 import WMonad.Core.Model.Base (Model, aboveAll, modelWindows, putWindow, tiledOn)
 import WMonad.Core.Model.Outputs (ViewOrder, focusShown, focusedOutput, outputFocus, outputIds, visibleIn, windowBesideAmong, windowsThrough)
@@ -48,6 +47,7 @@ import WMonad.Core.Model.Stored (
  )
 import WMonad.Core.Model.Tag (OutputId, outputIdText)
 import WMonad.Core.Model.Window (WindowId)
+import WMonad.Core.Stacking (FloatRect)
 
 -- | One of the two layers an output shows.
 type Layer :: Type
@@ -96,14 +96,13 @@ data FloatError
       FloatFloats !WindowId
     deriving stock (Eq, Show)
 
-{- | Make a window float in this rectangle, its corner measured from the
-top-left corner of the window's home output. The window keeps its tags
-and its place in each tag's order. It lies above every other floating
-window, and it takes the focus when an output shows it, as
-'focusShown' gives the focus. Each float makes one debug record under
-@wm.core@.
+{- | Make a window float where the 'FloatRect' says: its middle at a part of
+its home output, and its size. The window keeps its tags and its place in
+each tag's order. It lies above every other floating window, and it
+takes the focus when an output shows it, as 'focusShown' gives the
+focus. Each float makes one debug record under @wm.core@.
 -}
-floatWindow :: ViewOrder -> Rect -> WindowId -> Model -> LogW (Either FloatError Model)
+floatWindow :: ViewOrder -> FloatRect -> WindowId -> Model -> LogW (Either FloatError Model)
 floatWindow order rect window model = case IndexedMap.lookup window (modelWindows model) of
     Nothing -> pure (Left (FloatUnknownWindow window))
     Just Window{windowPlacement = Waiting _} -> pure (Left (FloatWaiting window))

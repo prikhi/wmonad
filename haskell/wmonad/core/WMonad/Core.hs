@@ -60,7 +60,7 @@ import WMonad.Core.Layout (
     Layout,
     LayoutName,
     Point,
-    Rect (rectX, rectY),
+    Rect,
     Shape (Stacks),
     Tiling,
     activeShape,
@@ -139,7 +139,7 @@ import WMonad.Core.Pointer (
     warpPick,
  )
 import WMonad.Core.Random (Seed)
-import WMonad.Core.Stacking (FloatOversize (OversizeFromMiddle), FocusRaise (KeepStacking, RaiseOnFocus), Layers (Layers, layersFloats, layersTiled, layersTop), fitFloat, stackRaises)
+import WMonad.Core.Stacking (FloatOversize (OversizeFromMiddle), FocusRaise (KeepStacking, RaiseOnFocus), Layers (Layers, layersFloats, layersTiled, layersTop), fitFloat, floatRectIn, stackRaises)
 import WMonad.Core.Time (Time (Time))
 
 -- | The settings a config chooses.
@@ -519,7 +519,7 @@ built.
 -}
 floatTiled :: Config -> WindowId -> Model -> LogW (Either FloatTiledError Model)
 floatTiled config window model = case [(outputRect, frameRect frame) | output <- outputIds model, Just outputRect <- [rectOf output model], (shown, frame) <- shownFrames (shownOn config model output outputRect), shown == window] of
-    (outputRect, tile) : _ -> first refused <$> floatWindow (configViewOrder config) (relativeTo outputRect tile) window model
+    (outputRect, tile) : _ -> first refused <$> floatWindow (configViewOrder config) (floatRectIn outputRect tile) window model
     [] -> pure (Left (FloatTiledHidden window))
   where
     -- A shown window is placed, so the one refusal left is a window that floats already.
@@ -527,7 +527,6 @@ floatTiled config window model = case [(outputRect, frameRect frame) | output <-
         FloatFloats floating -> FloatTiledFloats floating
         FloatUnknownWindow unknown -> FloatTiledHidden unknown
         FloatWaiting waiting -> FloatTiledHidden waiting
-    relativeTo outputRect tile = tile{rectX = rectX tile - rectX outputRect, rectY = rectY tile - rectY outputRect}
 
 {- | What a view toggle needs from the config: its view order, its
 'Refocus', and where 'shownOn' places each output's windows.

@@ -16,6 +16,8 @@ data Views
 
 data Rect
 
+data FloatRect
+
 -- snippet: window-place
 -- The stored shape, private to the core.
 data TagId = TagId {tagOutput :: !OutputId, tagName :: !TagName}
@@ -32,7 +34,7 @@ data Home = Home
     , homeFloat :: !(Maybe FloatPlace) -- Nothing while its layout places it
     }
 data FloatPlace = FloatPlace
-    { floatRect :: !Rect -- its corner measured from the home output's
+    { floatRect :: !FloatRect -- its middle as a part of its output, its size
     , floatRaisedAt :: !Integer -- the highest of all floats lies on top
     }
 data Spot = Spot

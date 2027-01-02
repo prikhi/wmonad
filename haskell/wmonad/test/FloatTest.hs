@@ -49,6 +49,7 @@ tests =
         , testProperty "a step through one layer lands where a step through all shown windows lands after skipping the other layer" stepSkipsOtherLayer
         , testProperty "a float shows wholly on its output where it fits, moved the least distance" fitsWhole
         , testProperty "along an axis where a float is longer than its output, its near edge goes to the middle or the edge" oversizeAxis
+        , testProperty "a float in the middle of one output is in the middle of another of any size it fits" centeredStaysCentered
         , testProperty "an output's frames hold every window it shows, floats included, in its order" framesHoldFloats
         , testCase "a float moved to a smaller output keeps its size and shows wholly on it" movedToSmaller
         , testCase "a step into the other layer goes from the focused window's place in the shown order" stepIntoLayer
@@ -103,7 +104,7 @@ floatAndSink = property $ do
     cover 30 "a tiled window" (not (null tiled))
     for_ (take 1 tiled) $ \first -> do
         w <- forAll (Gen.element (first : drop 1 tiled))
-        rect <- forAll genRect
+        rect <- forAll genFloatRect
         floated <- assertRight "the model after the window floats" (unlogged (floatWindow byShownOrder rect w model))
         orders floated === orders model
         layerOf w floated === Just FloatLayer
@@ -260,31 +261,53 @@ stepSkipsOtherLayer = property $ do
 axes :: Rect -> [(Int, Int)]
 axes r = [(rectX r, rectWidth r), (rectY r, rectHeight r)]
 
+-- | The axes of a floating window: where its middle is, as a part of its output, and how long it is, across and then down.
+floatAxes :: FloatRect -> [(Rational, Int)]
+floatAxes FloatRect{floatCenter = Fractions{fractionAcross, fractionDown}, floatWidth, floatHeight} = [(fractionAcross, floatWidth), (fractionDown, floatHeight)]
+
 fitsWhole :: Property
 fitsWhole = property $ do
     output <- forAll genRect
-    floatAt <- forAll genRect
+    floating <- forAll genFloatRect
     oversize <- forAll Gen.enumBounded
-    let shown = fitFloat oversize output floatAt
-    (rectWidth shown, rectHeight shown) === (rectWidth floatAt, rectHeight floatAt)
-    cover 20 "an axis it fits on and was off the output" (or [size <= room && (start < 0 || start + size > room) | ((_, room), (start, size)) <- zip (axes output) (axes floatAt)])
-    for_ (zip3 (axes output) (axes floatAt) (axes shown)) $ \((edge, room), (start, size), (at, _)) ->
+    let shown = fitFloat oversize output floating
+        -- Where it starts on an axis with its middle at its part of the output.
+        ideal :: Int -> (Rational, Int) -> Int
+        ideal room (part, size) = floor (part * fromIntegral room - fromIntegral size / 2 :: Rational)
+    (rectWidth shown, rectHeight shown) === (floatWidth floating, floatHeight floating)
+    cover 20 "an axis it fits on and whose middle at its part puts it off the output" (or [size <= room && (ideal room (part, size) < 0 || ideal room (part, size) + size > room) | ((_, room), (part, size)) <- zip (axes output) (floatAxes floating)])
+    for_ (zip3 (axes output) (floatAxes floating) (axes shown)) $ \((edge, room), (part, size), (at, _)) ->
         when (size <= room) $ do
             -- Wholly on the output on this axis.
             assert (edge <= at && at + size <= edge + room)
-            -- And no farther from where it was than it must be: on the output already, it stays.
-            at === max edge (min (edge + room - size) (edge + start))
+            -- And no farther from its middle at its part than it must be: wholly on the output there, it stays.
+            at === max edge (min (edge + room - size) (edge + ideal room (part, size)))
 
 oversizeAxis :: Property
 oversizeAxis = property $ do
     output <- forAll genRect
-    floatAt <- forAll genRect
+    floating <- forAll genFloatRect
     oversize <- forAll Gen.enumBounded
-    let shown = fitFloat oversize output floatAt
-    cover 20 "an axis it does not fit on" (or [size > room | ((_, room), (_, size)) <- zip (axes output) (axes floatAt)])
-    for_ (zip3 (axes output) (axes floatAt) (axes shown)) $ \((edge, room), (_, size), (at, _)) ->
+    let shown = fitFloat oversize output floating
+    cover 20 "an axis it does not fit on" (or [size > room | ((_, room), (_, size)) <- zip (axes output) (floatAxes floating)])
+    for_ (zip3 (axes output) (floatAxes floating) (axes shown)) $ \((edge, room), (_, size), (at, _)) ->
         when (size > room) $
             at === (if oversize == OversizeFromMiddle then edge + div room 2 else edge)
+
+centeredStaysCentered :: Property
+centeredStaysCentered = property $ do
+    from <- forAll genRect
+    to <- forAll genRect
+    oversize <- forAll Gen.enumBounded
+    -- A size that fits both outputs and leaves an even room on the first, so the window is exactly in its middle.
+    let fitting :: Int -> Int -> Gen Int
+        fitting room other = Gen.filter (even . (room -)) (Gen.int (Range.linear 0 (min room other)))
+    width <- forAll (fitting (rectWidth from) (rectWidth to))
+    height <- forAll (fitting (rectHeight from) (rectHeight to))
+    let centered = Rect (rectX from + div (rectWidth from - width) 2) (rectY from + div (rectHeight from - height) 2) width height
+        shown = fitFloat oversize to (floatRectIn from centered)
+    cover 20 "outputs of other sizes" (rectWidth from /= rectWidth to && rectHeight from /= rectHeight to)
+    shown === Rect (rectX to + div (rectWidth to - width) 2) (rectY to + div (rectHeight to - height) 2) width height
 
 framesHoldFloats :: Property
 framesHoldFloats = property $ do
@@ -302,24 +325,33 @@ frameOf with output w model = do
     rect <- assertJust "the output's rectangle" (rectOf output model)
     frameRect <$> assertJust "the window's frame" (lookup w (shownFrames (shownOn with model output rect)))
 
+{- | Where a window floats that has this rectangle on an output with this
+one, its corner measured from the output's top-left corner.
+-}
+onOutput :: Rect -> Rect -> FloatRect
+onOutput output at = floatRectIn output at{rectX = rectX output + rectX at, rectY = rectY output + rectY at}
+
 movedToSmaller :: Assertion
 movedToSmaller = do
-    let floatingAt rect = valid (unlogged (floatWindow byShownOrder rect (window 1) twoSizes))
+    let floatingAt rect = valid (unlogged (floatWindow byShownOrder (onOutput screen rect) (window 1) twoSizes))
         moved m = valid (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) m))
-    -- Near the far corner of the large output: it fits the small one, and moves the least distance onto it.
+    -- Near the far corner of the large output: its middle at the same part of the small one puts it
+    -- past the far edges, so it moves the least distance onto it.
     frameOf config left (window 1) (floatingAt (Rect 1500 800 400 200)) >>= (@?= Rect 1500 800 400 200)
     frameOf config right (window 1) (moved (floatingAt (Rect 1500 800 400 200))) >>= (@?= Rect (1920 + 400) 400 400 200)
-    -- Already on the small output's area: it keeps its place relative to the output.
-    frameOf config right (window 1) (moved (floatingAt (Rect 100 50 400 200))) >>= (@?= Rect (1920 + 100) 50 400 200)
+    -- In the middle of the large output: it is in the middle of the small one.
+    frameOf config right (window 1) (moved (floatingAt (Rect 760 440 400 200))) >>= (@?= Rect (1920 + 200) 200 400 200)
+    -- Its middle at the same part of the small output, not its corner at the same offset.
+    frameOf config right (window 1) (moved (floatingAt (Rect 860 50 400 200))) >>= (@?= Rect (1920 + 241) 0 400 200)
     -- Wider than the small output: it keeps its size, and its left edge goes to the middle, or to the edge.
-    frameOf config right (window 1) (moved (floatingAt (Rect 100 50 1000 200))) >>= (@?= Rect (1920 + 400) 50 1000 200)
-    frameOf config{configFloatOversize = OversizeFromEdge} right (window 1) (moved (floatingAt (Rect 100 50 1000 200))) >>= (@?= Rect 1920 50 1000 200)
+    frameOf config right (window 1) (moved (floatingAt (Rect 100 50 1000 200))) >>= (@?= Rect (1920 + 400) 0 1000 200)
+    frameOf config{configFloatOversize = OversizeFromEdge} right (window 1) (moved (floatingAt (Rect 100 50 1000 200))) >>= (@?= Rect 1920 0 1000 200)
     layerOf (window 1) (moved (floatingAt (Rect 100 50 1000 200))) @?= Just FloatLayer
 
 twoOutputsRaise :: Assertion
 twoOutputsRaise = do
     let opened = foldl (\m (n, tag) -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag m)) twoSizes [(2, TagId right term), (3, termTag), (4, TagId right term)]
-        floated = foldl (\m n -> valid (unlogged (floatWindow byShownOrder (Rect 0 0 300 200) (window n) m))) opened [1, 2]
+        floated = foldl (\m n -> valid (unlogged (floatWindow byShownOrder (onOutput (if n == 1 then screen else Rect 1920 0 800 600) (Rect 0 0 300 200)) (window n) m))) opened [1, 2]
         -- Each output's focus on its tiled window, and the right output focused.
         start = foldl (\m n -> valid (focusShown byShownOrder (window n) m)) floated [3, 4]
         both = acting config start (getModel >>= \m -> putModel (foldl (\changed n -> valid (focusShown byShownOrder (window n) changed)) m [2, 1]))
@@ -375,8 +407,8 @@ arrivalRaises = do
     -- Window 1 floats on the left output and window 2 on the right, raised after it. The focused
     -- window 1 moves to the right output, takes the focus there, and goes on top.
     let withTwo = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) twoSizes)
-        lower = valid (unlogged (floatWindow byShownOrder (Rect 0 0 300 200) (window 1) withTwo))
-        arrived = valid (focusShown byShownOrder (window 1) (valid (unlogged (floatWindow byShownOrder (Rect 0 0 300 200) (window 2) lower))))
+        lower = valid (unlogged (floatWindow byShownOrder (onOutput screen (Rect 0 0 300 200)) (window 1) withTwo))
+        arrived = valid (focusShown byShownOrder (window 1) (valid (unlogged (floatWindow byShownOrder (onOutput (Rect 1920 0 800 600) (Rect 0 0 300 200)) (window 2) lower))))
         moved = acting config arrived (getModel >>= \m -> putModel (valid (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) m))))
     floatsLying arrived @?= [window 1, window 2]
     outputFocus byShownOrder right moved @?= Just (window 1)
@@ -426,7 +458,7 @@ towardFloat = do
     -- over window 3 at the output's left edge, as near as window 3, and comes first in the order.
     let onFull = valid (stepTagLayout stepWrapping Backward testLayouts (TagId right term) outputs)
         stacked = foldl (\m (n, tag) -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag m)) onFull [(3, TagId right term), (2, TagId right term), (1, termTag)]
-        floatedOver = valid (unlogged (floatWindow byShownOrder (Rect 0 0 300 800) (window 2) stacked))
+        floatedOver = valid (unlogged (floatWindow byShownOrder (onOutput (Rect 1000 0 1000 800) (Rect 0 0 300 800)) (window 2) stacked))
         startStacked = valid (focusShown byShownOrder (window 1) floatedOver)
     layersTop (shownLayers (shownOn config startStacked right (Rect 1000 0 1000 800))) @?= Just (window 3)
     focusOf' (acting config startStacked (focusToward byLine Rightward)) @?= (Just right, Just (window 2))
@@ -442,8 +474,8 @@ about output = [(Debug, "wm.core", [Field "window" (WindowValue (window 1)), Fie
 
 floatRecords :: Assertion
 floatRecords = do
-    floated <- assertRight "the floating window" (unlogged (floatWindow byShownOrder (Rect 0 0 10 10) (window 1) twoSizes))
-    records (floatWindow byShownOrder (Rect 0 0 10 10) (window 1) twoSizes) @?= about "left"
+    floated <- assertRight "the floating window" (unlogged (floatWindow byShownOrder (onOutput screen (Rect 0 0 10 10)) (window 1) twoSizes))
+    records (floatWindow byShownOrder (onOutput screen (Rect 0 0 10 10)) (window 1) twoSizes) @?= about "left"
     records (sinkWindow (window 1) floated) @?= about "left"
     records (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) floated) @?= about "right"
     -- Positive controls: a tiled window's move, and a float's move on its own output, make none.
@@ -457,8 +489,8 @@ refusals = do
     floated <- assertRight "window 1 floating" (unlogged (floatTiled config (window 1) hidden))
     assertLeft "the float of a window on a hidden tag" (unlogged (floatTiled config (window 2) hidden)) >>= (@?= FloatTiledHidden (window 2))
     assertLeft "the float of a floating window" (unlogged (floatTiled config (window 1) floated)) >>= (@?= FloatTiledFloats (window 1))
-    assertLeft "the float of an unknown window" (unlogged (floatWindow byShownOrder screen (window 9) hidden)) >>= (@?= FloatUnknownWindow (window 9))
-    assertLeft "the float of a waiting window" (unlogged (floatWindow byShownOrder screen (window 5) waiting)) >>= (@?= FloatWaiting (window 5))
+    assertLeft "the float of an unknown window" (unlogged (floatWindow byShownOrder (onOutput screen screen) (window 9) hidden)) >>= (@?= FloatUnknownWindow (window 9))
+    assertLeft "the float of a waiting window" (unlogged (floatWindow byShownOrder (onOutput screen screen) (window 5) waiting)) >>= (@?= FloatWaiting (window 5))
     assertLeft "the sink of a tiled window" (unlogged (sinkWindow (window 2) floated)) >>= (@?= SinkNotFloating (window 2))
     assertLeft "the sink of an unknown window" (unlogged (sinkWindow (window 9) floated)) >>= (@?= SinkUnknownWindow (window 9))
     -- Positive control: the floating window sinks.
@@ -488,8 +520,8 @@ raisesAcrossOutputs = do
         onFull = valid (stepTagLayout stepWrapping Backward testLayouts (TagId right term) outputs)
         opened = foldl (\m (n, tag) -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag m)) onFull [(1, termTag), (2, TagId right term), (3, TagId right term), (4, TagId right term)]
         -- Wider than the left output, window 1 floats from that output's middle onto the right one.
-        spilled = valid (unlogged (floatWindow byShownOrder (Rect 0 0 1200 400) (window 1) opened))
-        both = valid (unlogged (floatWindow byShownOrder (Rect 0 0 300 300) (window 4) spilled))
+        spilled = valid (unlogged (floatWindow byShownOrder (onOutput (Rect 0 0 1000 800) (Rect 0 0 1200 400)) (window 1) opened))
+        both = valid (unlogged (floatWindow byShownOrder (onOutput (Rect 1000 0 1000 800) (Rect 0 0 300 300)) (window 4) spilled))
         held m = afterRaises (windowIds m) [w | Raise w <- commands config m]
         lying :: [WindowId] -> Model -> [WindowId]
         lying ws m = filter (`elem` ws) (held m)

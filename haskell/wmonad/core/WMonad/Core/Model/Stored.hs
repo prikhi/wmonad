@@ -33,6 +33,7 @@ import WMonad.Core.Model.Tag (OutputId, TagId (TagId), TagName)
 import WMonad.Core.Model.Window (WindowProps)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Core.PointedMap (PointedMap)
+import WMonad.Core.Stacking (FloatRect)
 
 -- | What the model keeps for one window.
 type Window :: Type
@@ -81,10 +82,10 @@ so the place is stored once, whatever its tags.
 -}
 type FloatPlace :: Type
 data FloatPlace = FloatPlace
-    { floatRect :: !Rect
-    {- ^ The window's rectangle, its corner measured from the top-left
-    corner of its home output. So the window keeps its place relative to
-    the output when it moves to another one.
+    { floatRect :: !FloatRect
+    {- ^ Where the window's middle is on its home output, as a part of the
+    output's width and height, and the window's size. So the window keeps
+    its middle at the same part of another output it moves to.
     -}
     , floatRaisedAt :: !Integer
     {- ^ When the window was last raised, as a sequence number and not a

@@ -57,7 +57,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import WMonad.Core.IndexedMap qualified as IndexedMap
-import WMonad.Core.Layout (LayoutName, MasterRatio, Rect (Rect, rectHeight, rectWidth, rectX, rectY), countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
+import WMonad.Core.Layout (Fractions (Fractions, fractionAcross, fractionDown), LayoutName, MasterRatio, countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
 import WMonad.Core.Model.Base (Model (modelLayouts, modelTags, modelViewedAt), deleteWindow, modelOutputs, modelWindows, putOutput, putWindow, windowsOn)
 import WMonad.Core.Model.Choice (Arrival, Landing)
 import WMonad.Core.Model.Outputs (ViewOrder)
@@ -79,6 +79,7 @@ import WMonad.Core.NonEmptyMap (NonEmptyMap)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Core.PointedMap (PointedMap)
 import WMonad.Core.PointedMap qualified as PointedMap
+import WMonad.Core.Stacking (FloatRect (FloatRect, floatCenter, floatHeight, floatWidth))
 
 -- | A state a WM saved, read back.
 type Saved :: Type
@@ -140,8 +141,8 @@ saveModel names model =
     placement = \case
         Waiting n -> encodeListLen 2 <> encodeWord 0 <> encodeInteger n
         Placed home -> encodeListLen 4 <> encodeWord 1 <> encodeString (outputIdText (homeOutput home)) <> list spot (toList (NonEmptyMap.toList (homeSpots home))) <> optional floatPlace (homeFloat home)
-    floatPlace FloatPlace{floatRect = Rect{rectX, rectY, rectWidth, rectHeight}, floatRaisedAt} =
-        encodeListLen 5 <> foldMap (encodeInteger . toInteger) [rectX, rectY, rectWidth, rectHeight] <> encodeInteger floatRaisedAt
+    floatPlace FloatPlace{floatRect = FloatRect{floatCenter = Fractions{fractionAcross, fractionDown}, floatWidth, floatHeight}, floatRaisedAt} =
+        encodeListLen 5 <> rational fractionAcross <> rational fractionDown <> foldMap (encodeInteger . toInteger) [floatWidth, floatHeight] <> encodeInteger floatRaisedAt
     spot (name, Spot{spotRank, spotFocusedAt}) = encodeListLen 3 <> encodeString (tagNameText name) <> encodeInteger spotRank <> encodeInteger spotFocusedAt
     tag t = encodeListLen 2 <> encodeString (outputIdText (tagOutput t)) <> encodeString (tagNameText (tagName t))
     output (o, known) =
@@ -154,7 +155,8 @@ saveModel names model =
     layout (t, TagLayout{tagLayoutPlace, tagLayoutRatio, tagLayoutMasters}) =
         encodeListLen 4 <> tag t <> encodeInteger (toInteger tagLayoutPlace) <> optional ownRatio' tagLayoutRatio <> optional (encodeInteger . toInteger . countValue) tagLayoutMasters
     ownRatio' OwnRatio{ownRatio, ownHeld} = encodeListLen 2 <> ratio ownRatio <> optional ratio ownHeld
-    ratio r = let value = ratioValue r in encodeListLen 2 <> encodeInteger (numerator value) <> encodeInteger (denominator value)
+    ratio = rational . ratioValue
+    rational value = encodeListLen 2 <> encodeInteger (numerator value) <> encodeInteger (denominator value)
     viewed (t, n) = encodeListLen 2 <> tag t <> encodeInteger n
 
 -- | A list of values, as a CBOR array.
@@ -224,13 +226,16 @@ decodeSaved = do
     floatPlace :: Decoder s FloatPlace
     floatPlace = do
         decodeListLenOf 5
-        x <- int
-        y <- int
+        across <- part
+        down <- part
         width <- int
         height <- int
         when (width < 0 || height < 0) (fail "a floating window's size is 0 or more")
         raisedAt <- decodeInteger
-        pure FloatPlace{floatRect = Rect{rectX = x, rectY = y, rectWidth = width, rectHeight = height}, floatRaisedAt = raisedAt}
+        pure FloatPlace{floatRect = FloatRect{floatCenter = Fractions{fractionAcross = across, fractionDown = down}, floatWidth = width, floatHeight = height}, floatRaisedAt = raisedAt}
+    -- A part of an output's width or height, from 0 to 1.
+    part :: Decoder s Rational
+    part = rational >>= \r -> if r < 0 || r > 1 then fail "a part of an output is from 0 to 1" else pure r
     int :: Decoder s Int
     int = decodeInteger >>= \n -> if n < toInteger (minBound :: Int) || n > toInteger (maxBound :: Int) then fail "a number that fits an Int" else pure (fromInteger n)
     spot :: Decoder s (TagName, Spot)
@@ -274,12 +279,14 @@ decodeSaved = do
         held <- option ratio
         pure OwnRatio{ownRatio = r, ownHeld = held}
     ratio :: Decoder s MasterRatio
-    ratio = do
+    ratio = rational >>= maybe (fail "a master ratio is between 0 and 1") pure . masterRatio
+    rational :: Decoder s Rational
+    rational = do
         decodeListLenOf 2
         n <- decodeInteger
         d <- decodeInteger
         when (d <= 0) (fail "a ratio's denominator is above 0")
-        maybe (fail "a master ratio is between 0 and 1") pure (masterRatio (fromInteger n / fromInteger d))
+        pure (fromInteger n / fromInteger d)
     viewedAt :: Decoder s (TagId, Integer)
     viewedAt = do
         decodeListLenOf 2

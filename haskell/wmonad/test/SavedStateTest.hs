@@ -13,6 +13,7 @@ import Data.Either (fromRight)
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Ratio ((%))
 import GHC.Stack (HasCallStack)
 import Hedgehog (Property, cover, forAll, property, (===))
 import Numeric.Natural (Natural)
@@ -28,6 +29,7 @@ import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSav
 import WMonad.Core.Model.Stored (FloatPlace (FloatPlace, floatRaisedAt, floatRect))
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId)
+import WMonad.Core.Stacking (FloatRect (FloatRect, floatCenter, floatHeight, floatWidth))
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Test
@@ -195,12 +197,13 @@ pointedVersions = do
     assertLeft "a state of version 2 that points at a tag the output does not show" (readSaved (versionTwo "6567686f7374")) >>= assertMatch_ "an unreadable state" unreadable
 
 {- | The state that the WM of version 3 saves for the state of 'versionTwo'
-that points at @term@, with window 1 floating at 10 across and 20 down,
-300 wide and 200 high, raised at 0, in CBOR. A placed window holds a
+that points at @term@, with window 1 floating with its middle a twelfth
+of the way across its output and a ninth of the way down, 300 wide and
+200 high, raised at 0, in CBOR. A placed window holds a
 fourth value in version 3: none or one float.
 -}
 versionThreeFloating :: ByteString.ByteString
-versionThreeFloating = unhex ("8703" <> "8182018401646c6566748183647465726d0000" <> "81850a1419012c18c800" <> "8282646c656674647465726d82646c65667463777777" <> "8184646c656674008282647465726d01826377777700" <> "647465726d" <> afterOutputs)
+versionThreeFloating = unhex ("8703" <> "8182018401646c6566748183647465726d0000" <> "818582010c82010919012c18c800" <> "8282646c656674647465726d82646c65667463777777" <> "8184646c656674008282647465726d01826377777700" <> "647465726d" <> afterOutputs)
 
 floatVersions :: Assertion
 floatVersions = do
@@ -209,7 +212,7 @@ floatVersions = do
     two <- assertRight "the state of version 2 that points at term" (restoring (versionTwo "647465726d"))
     layerOf (window 1) two @?= Just TiledLayer
     three <- assertRight "the state of version 3 with window 1 floating" (restoring versionThreeFloating)
-    floatPlaceOf (window 1) three @?= Just FloatPlace{floatRect = Rect 10 20 300 200, floatRaisedAt = 0}
+    floatPlaceOf (window 1) three @?= Just FloatPlace{floatRect = FloatRect{floatCenter = Fractions{fractionAcross = 1 % 12, fractionDown = 1 % 9}, floatWidth = 300, floatHeight = 200}, floatRaisedAt = 0}
     windowsOn termTag three @?= Just [window 1]
     -- The encoding of version 3 is pinned: the restored model saves the same bytes.
     saveModel names three @?= versionThreeFloating

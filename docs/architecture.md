@@ -1198,7 +1198,7 @@ data Home = Home
     , homeFloat :: !(Maybe FloatPlace) -- Nothing while its layout places it
     }
 data FloatPlace = FloatPlace
-    { floatRect :: !Rect -- its corner measured from the home output's
+    { floatRect :: !FloatRect -- its middle as a part of its output, its size
     , floatRaisedAt :: !Integer -- the highest of all floats lies on top
     }
 data Spot = Spot
@@ -1347,8 +1347,9 @@ tags, for scratchpads and sticky windows (#112).
   because a Wayland window has one size and state. Floating is built
   (#48). Fullscreen is planned with #48 (M1), maximize with #104 (M4b)
   and minimize with #126 (M7).
-- A floating window, a float for short, stores its rectangle once, with
-  its corner measured from its home output's top-left corner. It also
+- A floating window, a float for short, stores its place once: where its
+  middle is, as a part of its home output's width and height, and its
+  size. It also
   stores when it was last raised, as a sequence number. It keeps its tags
   and its place in each tag's order, so a window list can show it there,
   and it sinks back to that place (#48 comment 8291003647). Its layout
@@ -1376,8 +1377,12 @@ tags, for scratchpads and sticky windows (#112).
 - Where a float shows is worked out from its stored place and its
   output's rectangle. So a move to another output, or an output that
   changes its size, never leaves it off the screen. On each axis along
-  which it fits, it keeps its place and moves the least distance that
-  shows all of it. Along an axis where it is longer than its output, it
+  which it fits, its middle goes to the same part of the output, and then
+  it moves the least distance that shows all of it. So a float in the
+  middle of one output is in the middle of any other, as the owner ruled
+  on #48: "proportional prob makes most sense, so centered is still
+  centered no matter the target output size?", then "yeah if easy"
+  (comment 8294229668). Along an axis where it is longer than its output, it
   keeps its size, because a program with a minimum or a fixed size can
   break when it shrinks. There `configFloatOversize` says where it goes.
   The default, `OversizeFromMiddle`, puts its near edge at the output's
