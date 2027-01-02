@@ -13,9 +13,11 @@ use test_assert::{
 };
 use wmonad_comp::diag::{CUT_MARKER, RING_DIAGNOSTICS, TEXT_CAP, shown_path};
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
+use wmonad_proto::generated::log::LogFilterSet;
 use wmonad_proto::generated::log::LogLocation as Location;
-use wmonad_proto::generated::session::{Command, ManageFinish};
-use wmonad_proto::generated::version::MAJOR;
+use wmonad_proto::generated::session::{Command, ManageFinish, ManageStart};
+use wmonad_proto::generated::version::{MAJOR, MINOR};
+use wmonad_proto::wire::{Framed as _, Message as _};
 use wmonad_test_support::turns::until_filled;
 
 /// The control socket's backlog, past which a client is dropped:
@@ -32,7 +34,7 @@ use wmonad_test_support::keys::{ENTER, Key, LEFT_ALT, LEFT_META, Q, chord};
 use wmonad_test_support::log::{capturing, text, with_message};
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
-use wmonad_test_support::wm::{FakeWm, FakeWmProgram, missing_wm, version};
+use wmonad_test_support::wm::{FakeAnswer, FakeWm, FakeWmProgram, WM_ROLE, missing_wm, version};
 
 /// A diagnostic a WM sends, about `subject`.
 fn from_wm(subject: &str) -> Diagnostic {
@@ -976,6 +978,92 @@ fn waits_a_check_at_the_sessions_start_that_finds_a_hundred_errors_lists_each_wh
     for lines in [logged, unlogged] {
         let (listed, _build) = all_listed_at_start(StartBuild::check_found_errors(&lines));
         assert_hundred_errors_listed(&listed);
+    }
+}
+
+/// The role test's path, as libtest's `--exact` takes it.
+const LOAD_FAILS_ROLE: &str = "role_a_wm_whose_config_fails_to_load";
+
+/// The diagnostics that the real WM made for the hundred errors of
+/// [`HUNDRED_ERRORS`], in their order.
+#[track_caller]
+fn hundred_errors_diagnostics() -> Vec<Diagnostic> {
+    hundred_errors_lines()
+        .iter()
+        .filter_map(|line| line["diagnostic"].as_str())
+        .map(|text| {
+            assert_ok!(
+                "a diagnostic of the real WM",
+                Diagnostic::from_bytes(&test_assert::bytes::unhex(text))
+            )
+        })
+        .collect()
+}
+
+/// A WM whose config fails to load, when the test below starts this
+/// binary as one; else nothing. It does what the real WM does then: it
+/// says hello, answers its first cycle with each diagnostic of its load
+/// and no other command, and exits 1 at once. The diagnostics are those
+/// the real WM made ([`hundred_errors_diagnostics`]).
+#[test]
+#[ignore = "the test's WM: the test starts this binary again to run it"]
+#[expect(
+    clippy::exit,
+    reason = "the real WM exits 1 at once after its answer, and so must this one"
+)]
+fn role_a_wm_whose_config_fails_to_load() {
+    if std::env::var_os(WM_ROLE).is_none() {
+        return;
+    }
+    let mut wm = FakeWm::on_stdin();
+    wm.send(&FakeWm::hello_bytes(vec![version(MAJOR, MINOR)]));
+    let answer = wm.read_answer();
+    assert!(
+        matches!(answer, FakeAnswer::Ack(..)),
+        "the compositor refused the WM: {answer:?}"
+    );
+    let start = loop {
+        if wm.next_frame_type() == ManageStart::FRAME_TYPE {
+            break wm.read_message::<ManageStart>();
+        }
+        let _filter: LogFilterSet = wm.read_message();
+    };
+    wm.send_message(&ManageFinish {
+        seq: start.seq,
+        commands: hundred_errors_diagnostics()
+            .into_iter()
+            .map(|diagnostic| Command::Diagnostic(Box::new(diagnostic)))
+            .collect(),
+        saved_state: None,
+    });
+    std::process::exit(1);
+}
+
+#[test]
+fn waits_a_wm_whose_config_fails_to_load_and_exits_is_listed_with_each_error() {
+    let scratch = short_temp_dir();
+    let wm = FakeWmProgram::this_test(LOAD_FAILS_ROLE, &scratch.path().join("pids")).command();
+    let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
+    fixture.headless.supervise_wm(wm);
+    let mut control = fixture.connect();
+    // Once the WM's exit is listed, the compositor has acted on it.
+    let listed = until_filled("the failed WM's exit", &mut None, |got| {
+        let reply = control.ask(&mut fixture.headless, ERRORS);
+        *got = reply["diagnostics"]
+            .as_array()
+            .filter(|listed| listed.iter().any(|entry| entry["code"] == "WMONAD-0001"))
+            .cloned();
+    });
+    let (exits, errors): (Vec<Value>, Vec<Value>) = listed
+        .into_iter()
+        .partition(|entry| entry["code"] == "WMONAD-0001");
+    let [exit] = assert_exactly!("the WM's exits listed", exits);
+    assert_hundred_errors_listed(&errors);
+    // The supervisor starts the WM again after each exit. Each start's
+    // answer was read, whether its exit came first or not: each error
+    // came as often as the WM exited.
+    for error in &errors {
+        assert_eq!(error["count"], exit["count"], "the count of {error}");
     }
 }
 
