@@ -68,6 +68,9 @@ tests =
         , testCase "under a focused float, the tiled window on top of a stacked output is the one focused last on any tag it shows" stackedTopAcrossTags
         , testCase "under a focused float, a window leaving a shown tag it is not the output's focus on keeps the tiled window on top" leavingKeepsStackedTop
         , testCase "a move or a swap trades places with a float beside it in the tag's order" movesCrossFloats
+        , testCase "when another output's float takes that output's focus, the focused float stays on top" otherOutputKeepsFocusedOnTop
+        , testCase "a view toggle that shows a float raised later keeps the focused float on top" toggleKeepsFocusedOnTop
+        , testCase "an event that moves no focus leaves a focused float that another float covered where it lies" unmovedFocusKeepsStacking
         ]
 
 -- | The config of the generated models: 'testLayouts', in the default view order.
@@ -616,3 +619,42 @@ movesCrossFloats = do
     windowsOn termTag (moved 3 pushDown) @?= Just [window 2, window 3, window 1]
     -- The float trades places and still floats.
     layerOf (window 2) (moved 3 swapDown) @?= Just FloatLayer
+
+otherOutputKeepsFocusedOnTop :: Assertion
+otherOutputKeepsFocusedOnTop = do
+    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+        withOne = valid (insertWindow defaultArrival (window 1) (plainProps "w") termTag outputs)
+        -- Wider than the left output, window 1 floats from that output's middle onto the right one.
+        spilled = valid (unlogged (floatWindow byShownOrder (onOutput (Rect 0 0 1000 800) (Rect 0 0 1200 400)) (window 1) withOne))
+        -- Window 3 is tiled on the left output with its focus; window 2 floats on the right one, focused.
+        withThree = valid (focusShown byShownOrder (window 3) (valid (insertWindow defaultArrival (window 3) (plainProps "w") termTag spilled)))
+        withTwo = valid (insertWindow defaultArrival (window 2) (plainProps "w") (TagId right term) withThree)
+        start = valid (unlogged (floatWindow byShownOrder (onOutput (Rect 1000 0 1000 800) (Rect 0 0 300 300)) (window 2) withTwo))
+        closed with = fst (updateUnlogged with (Event (Time 5) (WindowClosed (window 3))) start)
+    (focusedOutput start, outputFocus byShownOrder left start, floatsLying start) @?= (Just right, Just (window 3), [window 1, window 2])
+    -- Window 3 closes: the left output's focus passes to window 1, and the right output keeps the focus on window 2.
+    (focusedOutput (closed config), outputFocus byShownOrder left (closed config)) @?= (Just right, Just (window 1))
+    floatsLying (closed config) @?= [window 1, window 2]
+
+toggleKeepsFocusedOnTop :: Assertion
+toggleKeepsFocusedOnTop = do
+    let floated = valid (unlogged (floatWindow byShownOrder (onOutput screen (Rect 0 0 300 200)) (window 1) base))
+        withTwo = valid (insertWindow defaultArrival{arrivalFocus = False} (window 2) (plainProps "w") wwwTag floated)
+        -- Window 2 floats on the hidden www, raised above window 1 without the focus.
+        hiddenFloat = valid (unlogged (floatWindow byShownOrder (onOutput screen (Rect 0 0 300 200)) (window 2) withTwo))
+        toggled = valid (viewToggle testHiding wwwTag hiddenFloat)
+    outputFocus byShownOrder left toggled @?= Just (window 1)
+    floatsLying (focusRaise config hiddenFloat toggled) @?= [window 2, window 1]
+    -- Positive control: a config that keeps the stacking leaves window 2, floated last, on top.
+    floatsLying (focusRaise config{configFocusRaise = KeepStacking} hiddenFloat toggled) @?= [window 1, window 2]
+
+unmovedFocusKeepsStacking :: Assertion
+unmovedFocusKeepsStacking = do
+    let withTwo = valid (insertWindow defaultArrival (window 2) (plainProps "w") termTag base)
+        floatedBoth = foldl (\m n -> valid (unlogged (floatWindow byShownOrder (onOutput screen (Rect 0 0 300 200)) (window n) m))) withTwo [1, 2]
+        -- Window 1 takes the focus back with no raise, as under a config that keeps the stacking, so window 2 covers it.
+        covering = valid (focusShown byShownOrder (window 1) floatedBoth)
+        entered with = fst (updateUnlogged with (Event (Time 5) (PointerEnteredOutput left)) covering)
+    (outputFocus byShownOrder left covering, floatsLying covering) @?= (Just (window 1), [window 1, window 2])
+    -- The pointer enters the output that has the focus: no focus moves, so the floats lie as they did.
+    (outputFocus byShownOrder left (entered config), floatsLying (entered config)) @?= (Just (window 1), [window 1, window 2])

@@ -1433,8 +1433,9 @@ tags, for scratchpads and sticky windows (#112).
   float, as the owner ruled on #48: "yes, new floats appearing behind
   existing floats can be problematic UX, esp stuff like dialogs for a
   floating window". Floating a hidden window raises it without the
-  focus, which is fixed: the focus is only on shown windows, and the
-  float is on top once its tag shows.
+  focus, which is fixed: the focus is only on shown windows. Once its tag
+  shows, it lies above the floats raised before it, but under the
+  focused float, which stays on top (section 5.3).
 - The rectangle that a tiled window takes when it floats is a named
   choice (ADR 0015), as #48 states. Its default is the size the window's
   program last asked for, and its other choice keeps the window's tiled

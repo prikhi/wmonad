@@ -145,27 +145,43 @@ raiseWindow window model = case IndexedMap.lookup window (modelWindows model) of
     _ -> model
 
 {- | Raise each floating window that took the focus, from the model before
-to the model after, above every other floating window. The model's
-focused window goes on top when the focus moved: to another window, or
-to another output whose focused window stays the same. Under it goes
-each floating window that took the focus of another output. So the
-focus is never on a floating window that another one covers: with any
-other window on top, the focus would be on a window that cannot be seen
+to the model after, above every other floating window. Each floating
+window that took the focus of an output the focus is not on goes up
+first. The model's focused window goes on top of them when the focus
+moved (to another window, or to another output whose focused window
+stays the same), and also when this change lets another floating window
+lie above it: one raised just now, or one an output shows only now. So the focus is
+never on a floating window that another one covers: with any other
+window on top, the focus would be on a window that cannot be seen
 (@docs\/architecture.md@, section 5.3). The config's
 'WMonad.Core.Stacking.FocusRaise' says whether the WM applies this after
 each event and each change an action makes.
 -}
 raiseFocused :: ViewOrder -> Model -> Model -> Model
-raiseFocused order before after = foldl (flip raiseWindow) after (others <> focused)
+raiseFocused order before after = foldl (flip raiseWindow) othersRaised focused
   where
     others = [window | output <- outputIds after, Just output /= focusedOutput after, Just window <- [outputFocus order output after], outputFocus order output before /= Just window]
-    focused = [window | modelFocus before /= modelFocus after, Just (_, window) <- [modelFocus after]]
+    othersRaised = foldl (flip raiseWindow) after others
+    focused = [window | Just (_, window) <- [modelFocus after], modelFocus before /= modelFocus after || (covered order window othersRaised && not (covered order window before))]
     -- The focused output and its focused window.
     modelFocus model = focusedOutput model >>= \output -> (output,) <$> outputFocus order output model
 
 -- | A raise number above every floating window's.
 aboveRaises :: Model -> Integer
-aboveRaises model = aboveAll [floatRaisedAt place | Window{windowPlacement = Placed home} <- Map.elems (IndexedMap.toMap (modelWindows model)), Just place <- [homeFloat home]]
+aboveRaises model = aboveAll (map snd (floatRaises model))
+
+{- | Whether another floating window that an output shows lies above this
+floating one. A tiled window is never covered so: its layout says how it
+lies.
+-}
+covered :: ViewOrder -> WindowId -> Model -> Bool
+covered order window model = case floatPlaceOf window model of
+    Just place -> any (\(other, shown) -> other /= window && floatRaisedAt shown >= floatRaisedAt place) [float | output <- outputIds model, float <- floatsIn order output model]
+    Nothing -> False
+
+-- | Each floating window with its raise number.
+floatRaises :: Model -> [(WindowId, Integer)]
+floatRaises model = [(window, floatRaisedAt place) | (window, Window{windowPlacement = Placed home}) <- Map.toList (IndexedMap.toMap (modelWindows model)), Just place <- [homeFloat home]]
 
 {- | The window one step from an output's focused window among the windows
 of one layer that the output shows, in the order it shows them, as the
