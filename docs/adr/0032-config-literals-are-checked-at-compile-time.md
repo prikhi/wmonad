@@ -127,4 +127,4 @@ report the line.
   `key` call compiles with none (#785).
 - 2027-01-02: a key may be a plain string, and a string that is no key
   throws `KeyNotParsed` when the load forces it. The alternative the
-  owner weighed and its tripwire are recorded (this pull request).
+  owner weighed and its tripwire are recorded (#804).
