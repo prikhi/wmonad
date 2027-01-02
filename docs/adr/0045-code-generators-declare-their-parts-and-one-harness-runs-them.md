@@ -255,7 +255,8 @@ the parts cannot see them.
 - No `xtask gen --check` is built. It would still need to format the
   parts somewhere before it compares them, and the flake check already
   covers it.
-- The work is one pull request: the harness, both generators on it, and
+- The harness work is one pull request: the harness, both generators on
+  it, the checks' plain moves to the glob crate, and
   `docs/architecture.md` sections 3 and 4.3 updated, with no change to
   any generated file. The harness's tests test the pipeline, and an
   unchanged tree after `just gen` shows that both generators still
@@ -263,6 +264,7 @@ the parts cannot see them.
 
 ## Amendments
 
-- 2027-01-02: inputs are globs listed by a library, input-hash caching
-  is rejected on a timed run, the in-memory schema load is shown by a
-  spike, and the owner accepted the record.
+- 2027-01-02: inputs are globs listed by a library, and the checks
+  that list files the same way move to it with the harness. Input-hash
+  caching is rejected on a timed run, the in-memory schema load is shown
+  by a spike, and the owner accepted the record (this pull request).
