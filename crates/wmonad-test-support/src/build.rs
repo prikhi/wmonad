@@ -20,8 +20,11 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use test_assert::bytes::hex;
 use test_assert::{assert_matches, assert_ok, assert_some, hint};
 use wmonad_comp::wm::supervisor::WmCommand;
+use wmonad_proto::generated::diagnostics::Diagnostic;
+use wmonad_proto::wire::Message as _;
 
 use crate::fs::make_fifo;
 
@@ -93,6 +96,39 @@ impl FakeBuild {
         let mut fake = Self::answering(&[result], Gate::Open);
         fake.log = Some(folder);
         fake
+    }
+
+    /// Says that the new WM's check of its config failed, and lists
+    /// `diagnostics`, each as its CBOR in hexadecimal on a line of its
+    /// own, as the front door lists those of a check that found errors.
+    ///
+    /// # Panics
+    ///
+    /// When a diagnostic cannot be written.
+    #[must_use]
+    #[track_caller]
+    pub fn check_failed(diagnostics: &[Diagnostic]) -> Self {
+        let listed: Vec<String> = diagnostics
+            .iter()
+            .map(|diagnostic| hex(&diagnostic.to_bytes().expect("write the diagnostic")))
+            .collect();
+        Self::check_failed_listing(&listed)
+    }
+
+    /// Says that the new WM's check of its config failed, and lists
+    /// `listed` as its diagnostics, as they are, a line each, with a
+    /// result that counts as many.
+    #[must_use]
+    #[track_caller]
+    pub fn check_failed_listing(listed: &[String]) -> Self {
+        let mut lines = vec![json!({"event": "notice", "message": "checking the config's values"})];
+        lines.extend(
+            listed
+                .iter()
+                .map(|diagnostic| json!({"diagnostic": diagnostic})),
+        );
+        lines.push(json!({"result": "failed", "failure": "check-found-errors", "message": "the config fails to load", "log": "/build.log", "diagnostics": listed.len()}));
+        Self::answering(&lines, Gate::Open)
     }
 
     /// The build log the fake's result names, if the fake wrote one.
@@ -217,6 +253,9 @@ pub struct StartBuild {
     line: String,
     /// The folder of the build log the result names, if it wrote one.
     log: Option<TempDir>,
+    /// The folder of the check's report the result names, if it wrote
+    /// one, kept for the test's life.
+    _report: Option<TempDir>,
 }
 
 impl StartBuild {
@@ -233,6 +272,7 @@ impl StartBuild {
         Self {
             line: result.to_string(),
             log: Some(folder),
+            _report: None,
         }
     }
 
@@ -247,7 +287,11 @@ impl StartBuild {
             "message": "ghc is not on PATH.",
         })
         .to_string();
-        Self { line, log: None }
+        Self {
+            line,
+            log: None,
+            _report: None,
+        }
     }
 
     /// A step that failed, naming a build log that does not exist.
@@ -262,6 +306,36 @@ impl StartBuild {
         Self {
             line: result.to_string(),
             log: Some(folder),
+            _report: None,
+        }
+    }
+
+    /// A new WM's check that found errors, from `lines`, what
+    /// `wmonad build --json` printed for it: the diagnostic lines, then
+    /// the result. The diagnostics go in a report, one line each as the
+    /// check writes it, and the result names that report.
+    ///
+    /// # Panics
+    ///
+    /// When `lines` end in no result, or the report cannot be written.
+    #[must_use]
+    #[track_caller]
+    pub fn check_found_errors(lines: &[Value]) -> Self {
+        let (result, listed) = lines.split_last().expect("the lines end in a result");
+        let folder = tempfile::tempdir().expect("a folder for the check's report");
+        let report = folder.path().join("check-report");
+        let mut written = String::new();
+        for diagnostic in listed.iter().filter_map(|line| line["diagnostic"].as_str()) {
+            written.push_str(diagnostic);
+            written.push('\n');
+        }
+        fs::write(&report, written).expect("write the check's report");
+        let mut result = result.clone();
+        result["report"] = json!(utf8(&report));
+        Self {
+            line: result.to_string(),
+            log: None,
+            _report: Some(folder),
         }
     }
 

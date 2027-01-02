@@ -5,10 +5,12 @@
 {- | Keys that must not compile. This module defers its type errors to
 run time, so a test can hold the message of each.
 -}
-module BadKeys (badKeys, oneCharacterNames) where
+module BadKeys (badKeys, oneCharacterNames, placedBadKey) where
 
 import Data.Text (Text)
+import Data.Word (Word32)
 import WMonad.Core.Key (Key, KeyProblem (..), key)
+import WMonad.Test (madeAt)
 
 -- | Strings that are no keys: each with what is wrong with it, and its plain call, which fails when it runs.
 badKeys :: [(Text, KeyProblem, Key)]
@@ -39,6 +41,10 @@ badKeys =
            , ("M-\x9F", NoKeysym '\x9F', key "M-\x9F")
            , ("M-\x100", NoKeysym '\x100', key "M-\x100")
            ]
+
+-- | The plain call of a string that is no key, with the line of the call.
+placedBadKey :: (Key, Word32)
+placedBadKey = madeAt (key "M-Q-x")
 
 {- | Keysym names of one character that stands for its own key. EZConfig
 reads the first four as the arrow keys, and xkbcommon as capital letters.

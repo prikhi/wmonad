@@ -41,6 +41,7 @@ module WMonad.Runtime.Manage (
     -- * Serving the session
     serve,
     ServeEnd (..),
+    answerFailedLoad,
 
     -- * The agreed minor's gate
     Gated (gatedKept, gatedLogged),
@@ -60,10 +61,11 @@ import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Either (fromRight)
+import Data.Foldable (toList)
 import Data.Int (Int32)
 import Data.Kind (Type)
 import Data.List (nub, partition)
-import Data.List.NonEmpty (nonEmpty)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Maybe (catMaybes, fromMaybe, isJust)
 import Data.Proxy (Proxy (Proxy))
 import Data.Semigroup (Max (Max, getMax), sconcat)
@@ -80,7 +82,6 @@ import WMonad.Core.Log (
     Field (Field),
     Filter (Filter),
     Level (Debug, Error, Info, Trace, Warn),
-    Location (Location, locationFile, locationLine),
     LogRecord (LogRecord, recordFields, recordLevel, recordLocation, recordMessage, recordTarget),
     LogW,
     Threshold (Off, Through),
@@ -102,7 +103,7 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Framed (frameType), Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode), commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordOverBudget, logRecordThrew, stepOverBudget, stepThrew, stockAttemptOverBudget, stoodInOverBudget, stoodInThrew)
+import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode), commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordOverBudget, logRecordThrew, stepOverBudget, stepThrew, stockAttemptOverBudget, stoodInOverBudget, stoodInThrew, wireLocation)
 import WMonad.Runtime.Faults (Counted (Counted, Spent), Failure (RanOver, Threw), Faults, Verdict (Slotted, Unblamed, Uncounted), countFailure, noFaults, quarantined, verdict)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedMajor, agreedMinor, agreedStart))
@@ -190,6 +191,27 @@ serve config agreed = go (Serving started quiet (agreedMinor agreed) (agreedMajo
                 Left err -> Left (BadFrame err)
                 Right set -> Right serving{servingFilter = coreFilter set, servingGeneration = L.logFilterSetFilterGeneration set}
         | otherwise = pure (Left (UnexpectedFrame (fromIntegral (frameNumber frame))))
+
+{- | Answer the session's first cycle for a WM whose config failed to
+load: with the load's diagnostics, at or below the agreed minor, and no
+other command, since no config runs (@docs\/architecture.md@, section
+2.4). A filter the compositor sends first changes nothing. The WM exits
+after it, as a failed start. It gives @()@ once it sent the answer, or
+why serving ended before the first cycle came.
+-}
+answerFailedLoad :: (WmSocket :> es) => Agreed -> ByteString -> NonEmpty Diagnostic -> Eff es (Either ServeEnd ())
+answerFailedLoad agreed input diagnostics = case takeFrame S.frameCap input of
+    Left err -> pure (Left (BadFrame err))
+    Right Nothing -> receive >>= maybe (pure (Left Closed)) (\more -> answerFailedLoad agreed (input <> more) diagnostics)
+    Right (Just (frame, rest))
+        | frameNumber frame == frameType (Proxy @S.ManageStart) -> case frameMessage frame of
+            Left err -> pure (Left (BadFrame err))
+            Right cycleStart -> do
+                -- The withholding warning has no log to go to.
+                let gated = fst (runLogW (Filter Off []) (gateValues (agreedMinor agreed) True (map (Outgoing . S.CommandDiagnostic) (toList diagnostics))))
+                Right <$> sendBytes (encodeFrame (S.ManageFinish (S.manageStartSeq cycleStart) (map outgoingCommand (gatedKept gated)) Nothing))
+        | frameNumber frame == frameType (Proxy @L.LogFilterSet) -> answerFailedLoad agreed rest diagnostics
+        | otherwise -> pure (Left (UnexpectedFrame (fromIntegral (frameNumber frame))))
 
 -- | Run one cycle and send its answer, then its records.
 manage :: (IOE :> es, StepTimer :> es, WmSocket :> es) => Config -> Serving -> S.ManageStart -> Eff es Serving
@@ -312,11 +334,11 @@ sendRecords budget current waiting = fmap (nub . reverse) <$> runState [] (go st
             guardedOrNot <- guardRecordWithin budget (queuedRecord queued)
             case guardedOrNot of
                 Just (guarded, warning) -> do
-                    when (isJust warning) $ modify (logRecordThrew (wireLocation guarded) :)
+                    when (isJust warning) $ modify (logRecordThrew (recordWireLocation guarded) :)
                     fit packing generation batch rest (\record -> queued{queuedRecord = record}) (guarded : maybe [] pure warning)
                 Nothing -> do
                     let stopped = queuedRecord queued
-                    modify (logRecordOverBudget (wireLocation stopped) :)
+                    modify (logRecordOverBudget (recordWireLocation stopped) :)
                     fit packing generation batch (countDropped 1 rest) (\record -> queued{queuedRecord = record}) [overBudgetRecord stopped]
     -- The warning that stands in for a record whose text ran past the budget.
     overBudgetRecord stopped =
@@ -657,7 +679,7 @@ wireRecord event record =
         , L.logRecordFields = [L.LogField name (wireValue value) | Field name value <- recordFields record]
         , L.logRecordEvent = Just event
         , L.logRecordWindows = nub [windowIdToWire window | Field _ (WindowValue window) <- recordFields record]
-        , L.logRecordLocation = wireLocation record
+        , L.logRecordLocation = recordWireLocation record
         }
   where
     wireValue value = case value of
@@ -668,8 +690,8 @@ wireRecord event record =
         WindowValue window -> L.LogValueUint (windowIdToWire window)
 
 -- | A record's place in the source, on the wire.
-wireLocation :: LogRecord -> Maybe L.LogLocation
-wireLocation = fmap (\Location{locationFile, locationLine} -> L.LogLocation locationFile locationLine) . recordLocation
+recordWireLocation :: LogRecord -> Maybe L.LogLocation
+recordWireLocation = fmap wireLocation . recordLocation
 
 wireLevel :: Level -> L.Level
 wireLevel level = case level of

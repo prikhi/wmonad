@@ -20,6 +20,7 @@ tests =
         "WMonad.Keys"
         [ testCase "a config writes a key as the plain call or with the combinators" forms
         , testCase "a config joins modifiers with <> and writes none as noModifiers or mempty" joined
+        , testCase "a config writes a key as a plain string" plainString
         , testCase "a config reads text at run time with parseKey" parsed
         , testCase "a config shows why text is no key with keyErrorMessage" message
         , testCase "a config names the public types in its own signatures" typed
@@ -42,6 +43,11 @@ joined = do
     mempty # xK_a @?= key "a"
     modKey <> shift # xK_p @?= key "M-S-p"
     mconcat [ctrl, alt, mod4] # xK_p @?= key "C-M1-M4-p"
+
+plainString :: Assertion
+plainString = do
+    ("M-S-p" :: Key) @?= key "M-S-p"
+    ("C-M1-<Return>" :: Key) @?= ctrl .|. alt # xK_Return
 
 {- | A config's own function, whose signature names the public types:
 the key of a keysym with Shift added to the modifiers.

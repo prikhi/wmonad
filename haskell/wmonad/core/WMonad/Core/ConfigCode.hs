@@ -32,6 +32,7 @@ module WMonad.Core.ConfigCode (
     ConfigCode,
     Blame (..),
     configCode,
+    codePlace,
     call,
     forcedEach,
 
@@ -172,6 +173,10 @@ own 'GHC.Stack.callStack', so the place is the config's call of it.
 -}
 configCode :: CallStack -> a -> ConfigCode a
 configCode stack = ConfigCode (locationOf stack)
+
+-- | Where the config made the code, if the call stack held it.
+codePlace :: ConfigCode a -> Maybe Location
+codePlace (ConfigCode place _) = place
 
 {- | Run config code of the subject through a use of it, in pure code.
 The use's result is forced to its head here, so give a use whose head

@@ -127,8 +127,8 @@ pub enum BuildAt {
 /// that built starts, since no WM was running yet; on mod+q it says
 /// the WM that runs keeps running.
 ///
-/// A build keeps its log when its step failed or its steps left no WM
-/// binary. Then `log` is the kept log's path as the user reads it, and
+/// A build keeps its log when its step failed, its steps left no WM
+/// binary or the new WM's check failed. Then `log` is the kept log's path as the user reads it, and
 /// `output` is what was read of the log. The diagnostic names the path. It
 /// carries the excerpt that [`BuildOutput::excerpt`] gives, at the place of
 /// the first GHC error.
@@ -162,10 +162,35 @@ pub fn build_failed(
             "The config could not build",
             "Make room on the disk, or let wmonad write the folder the message names",
         ),
+        BuildFailure::CheckFoundErrors => (
+            Code::BuildCheckFailed,
+            "The new WM's check of its config found errors, but the compositor could not read them",
+            "Run wmonad build in a terminal to see each error, and fix them",
+        ),
+        BuildFailure::CheckUnreadable => (
+            Code::BuildCheckFailed,
+            "The new WM's check of its config wrote a report that wmonad could not read",
+            "Build the config with the same wmonad version as the wmonad command, since another version's report may not read",
+        ),
+        BuildFailure::CheckGaveNoReport => (
+            Code::BuildCheckFailed,
+            "The new WM's check of its config ended without a report",
+            "Run wmonad build in a terminal to see how the check ends, and fix the cause",
+        ),
+        BuildFailure::CheckTimedOut => (
+            Code::BuildCheckTimedOut,
+            "The new WM's check of its config did not finish in time, so wmonad stopped it",
+            "Look for a config value that never ends, such as a list without end, or a main that waits before it calls wmonad, and fix it",
+        ),
     };
-    let what = match at {
-        BuildAt::Rebuild => format!("{beginning}, so the WM that runs keeps running"),
-        BuildAt::Start => format!("{beginning}, so the last WM that built starts"),
+    let ending = match at {
+        BuildAt::Rebuild => "the WM that runs keeps running",
+        BuildAt::Start => "the last WM that built starts",
+    };
+    // A check that ran out of time says already what wmonad did to it.
+    let what = match failure {
+        BuildFailure::CheckTimedOut => format!("{beginning}, and {ending}"),
+        _ => format!("{beginning}, so {ending}"),
     };
     let again = build_again(fix, restart);
     let next = match log {

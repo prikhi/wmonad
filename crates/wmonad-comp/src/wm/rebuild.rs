@@ -8,7 +8,9 @@
 //! `built` restarts the WM with the program it names. One of `no-config`
 //! restarts the stock WM it names, with a notice that says how to start a
 //! config. One of `failed` keeps the old WM, and raises a diagnostic of
-//! the failure's kind with an excerpt of the build log. It logs why with
+//! the failure's kind with an excerpt of the build log. A failed check of
+//! the new WM's config that lists its diagnostics raises each of them
+//! instead, as the WM made it. It logs why with
 //! the same excerpt and the kept log's path, since that log holds the
 //! whole output. The reader thread reads the build log, so the event loop
 //! never waits on the file. A line that is no JSON is logged as
@@ -46,6 +48,7 @@ use smithay::reexports::calloop::{Error as LoopError, LoopHandle};
 use thiserror::Error;
 use tracing::{debug, error, info, warn};
 use wmonad_proto::generated::diagnostics::Diagnostic;
+use wmonad_proto::wire::Message as _;
 
 use super::start::{kill_and_reap, pidfd_of, when_exited};
 use super::supervisor::WmCommand;
@@ -77,6 +80,12 @@ enum Said {
         /// What the front door says of it.
         message: String,
     },
+    /// A diagnostic of a failed check of the new WM's config, its CBOR
+    /// in hexadecimal, one line each, before the result.
+    Diagnostic {
+        /// The diagnostic.
+        diagnostic: String,
+    },
     /// How the build ended.
     Result(Outcome),
 }
@@ -101,12 +110,19 @@ enum Outcome {
     /// then its arguments.
     NoConfig { message: String, wm: Vec<String> },
     /// The build failed: its kind, why, and its kept log, when its step
-    /// failed or its steps left no WM binary.
+    /// failed, its steps left no WM binary or the new WM's check failed. A
+    /// check that found errors in the config gives how many diagnostics
+    /// the lines before it listed. At the session's start it names the
+    /// check's report instead, which lists them.
     Failed {
         failure: BuildFailure,
         message: String,
         #[serde(default)]
         log: Option<String>,
+        #[serde(default)]
+        diagnostics: Option<usize>,
+        #[serde(default)]
+        report: Option<String>,
     },
 }
 
@@ -123,6 +139,19 @@ pub enum BuildFailure {
     ToolMissing,
     /// The build could not write a folder it builds in.
     CannotWrite,
+    /// The new WM's check of its config found errors in it, which the
+    /// lines before the result list.
+    CheckFoundErrors,
+    /// The new WM's check of its config wrote a report that the front door
+    /// could not read.
+    CheckUnreadable,
+    /// The new WM's check of its config ended without a report: it exited
+    /// with a code other than 0 or 1, was killed, could not start, or
+    /// wrote none.
+    CheckGaveNoReport,
+    /// The new WM's check of its config did not finish within the front
+    /// door's time limit, so the front door stopped it.
+    CheckTimedOut,
 }
 
 impl BuildFailure {
@@ -134,6 +163,10 @@ impl BuildFailure {
             Self::LeftNoWm => "left-no-wm",
             Self::ToolMissing => "tool-missing",
             Self::CannotWrite => "cannot-write",
+            Self::CheckFoundErrors => "check-found-errors",
+            Self::CheckUnreadable => "check-unreadable",
+            Self::CheckGaveNoReport => "check-gave-no-report",
+            Self::CheckTimedOut => "check-timed-out",
         }
     }
 }
@@ -148,17 +181,24 @@ enum Heard {
     Output(io::Result<BuildOutput>),
 }
 
-/// The failure a line says the build failed with, its message and the
-/// log it names, when the line is a `failed` result. Any other line, a
-/// non-JSON line, an event, a `built` or `no-config` result, or a kind
-/// this reader does not know, gives none.
-pub(crate) fn failed_from_line(line: &str) -> Option<(BuildFailure, String, Option<String>)> {
+/// The failed result a line says, when the line is a `failed` result.
+/// Any other line, a non-JSON line, an event, a `built` or `no-config`
+/// result, or a kind this reader does not know, gives none.
+pub(crate) fn failed_from_line(line: &str) -> Option<FailedResult> {
     match read_said(line) {
         Some(Said::Result(Outcome::Failed {
             failure,
             message,
             log,
-        })) => Some((failure, message, log)),
+            diagnostics,
+            report,
+        })) => Some(FailedResult {
+            failure,
+            message,
+            log,
+            diagnostics,
+            report,
+        }),
         _ => None,
     }
 }
@@ -166,7 +206,7 @@ pub(crate) fn failed_from_line(line: &str) -> Option<(BuildFailure, String, Opti
 /// The log path of a line that says the build failed in a step, or left
 /// no WM.
 fn failed_log(line: &str) -> Option<String> {
-    failed_from_line(line).and_then(|(_, _, log)| log)
+    failed_from_line(line).and_then(|failed| failed.log)
 }
 
 /// The build log at `path`, as the reader reads it: whole when it
@@ -209,6 +249,20 @@ pub(crate) fn read_log(path: &str) -> io::Result<BuildOutput> {
     })
 }
 
+/// Each line of the check's report at `path`, without its newline: one
+/// diagnostic a line, its CBOR in hexadecimal, as the WM's check writes
+/// it. A line past [`LINE_MAX`] keeps its first bytes, as a line of the
+/// build's output does.
+pub(crate) fn read_report(path: &str) -> io::Result<Vec<String>> {
+    let file = File::open(path)?;
+    let mut listed = Vec::new();
+    read_lines(file, |line| {
+        listed.push(line);
+        true
+    });
+    Ok(listed)
+}
+
 /// Read one line of the build's output, or none when it is no JSON line
 /// the build writes.
 fn read_said(line: &str) -> Option<Said> {
@@ -245,14 +299,16 @@ fn command_of(words: Vec<String>) -> Option<WmCommand> {
     })
 }
 
-/// How a build that counted ended: the WM to restart, or the diagnostic
+/// How a build that counted ended: the WM to restart, or the diagnostics
 /// of a failure, while the old WM keeps running.
 #[derive(Debug)]
 pub enum BuildEnd {
     /// The WM to start in place of the old one.
     Restart(WmCommand),
-    /// Why no WM is to start, for the diagnostic ring.
-    Failed(Diagnostic),
+    /// Why no WM is to start, for the diagnostic ring: one diagnostic of
+    /// the failure, or each diagnostic of a check that found errors in
+    /// the config, in its order.
+    Failed(Vec<Diagnostic>),
 }
 
 /// Where a build's end goes.
@@ -316,6 +372,9 @@ struct Running {
     aborted: bool,
     /// The last result it wrote.
     outcome: Option<Outcome>,
+    /// Each diagnostic that its lines before the result listed, in its
+    /// order, as written.
+    listed: Vec<String>,
     /// The build log that its `failed` result named, once the reader read
     /// it.
     output: Option<io::Result<BuildOutput>>,
@@ -509,6 +568,7 @@ fn try_start<D: 'static>(shared: &Rc<Shared<D>>) -> Result<(), StartError> {
         pid,
         aborted: false,
         outcome: None,
+        listed: Vec::new(),
         output: None,
         reap: Reap::Waiting,
         closed: false,
@@ -596,6 +656,9 @@ fn heard<D: 'static>(shared: &Rc<Shared<D>>, id: u64, line: &str) {
             Severity::Notice | Severity::Success => info!(said = %message, "the config's build"),
             Severity::Warning | Severity::Failure => warn!(said = %message, "the config's build"),
         },
+        Some(Said::Diagnostic { diagnostic }) => with_running(shared, id, |running| {
+            running.listed.push(diagnostic);
+        }),
         Some(Said::Result(outcome)) => with_running(shared, id, |running| {
             running.outcome = Some(outcome);
         }),
@@ -632,30 +695,77 @@ fn finish_if_done<D: 'static>(shared: &Rc<Shared<D>>, id: u64, data: &mut D) {
         info!("building the config again, as a restart asked during the last build");
         if let Some(diagnostic) = start(shared) {
             let mut restart = shared.restart.borrow_mut();
-            restart(BuildEnd::Failed(diagnostic), data);
+            restart(BuildEnd::Failed(vec![diagnostic]), data);
         }
     }
 }
 
-/// The diagnostic and the log record of a build that failed, from its
+/// A `failed` result of the config's build, as its last line says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FailedResult {
+    /// The kind of the failure.
+    pub(crate) failure: BuildFailure,
+    /// Why, as the front door says it.
+    pub(crate) message: String,
+    /// The kept build log, when the result names one.
+    pub(crate) log: Option<String>,
+    /// How many diagnostics a check that found errors in the config
+    /// listed on the lines before the result.
+    pub(crate) diagnostics: Option<usize>,
+    /// The check's report, which lists the diagnostics of a check that
+    /// found errors, when the result names one: at the session's start,
+    /// where one argument cannot carry them all.
+    pub(crate) report: Option<String>,
+}
+
+/// The diagnostics and the log record of a build that failed, from its
 /// `failed` result and the read of the log it names.
 ///
-/// `read` is what [`read_log`] gave of the log: `None` when the result
-/// named no log, `Some(Ok)` with what it read, or `Some(Err)` when the
-/// log could not be read. A path under `home` shows with `~`, and the
-/// diagnostic names `restart`, the session's restart chord. `at` picks
-/// the words: mod+q's rebuild keeps the running WM, the session's start
-/// starts the last WM that built. Both paths call this one, so a failed
-/// build is worded once.
-pub fn failed_diagnostic(
-    failure: BuildFailure,
-    message: &str,
-    log: Option<&str>,
+/// A failed check whose `listed` diagnostics, the lines before its
+/// result, each came and read gives each of them, as the new WM made
+/// them. Any other failed build gives one diagnostic of its kind. `read` is what [`read_log`] gave of the log: `None`
+/// when the result named no log, `Some(Ok)` with what it read, or
+/// `Some(Err)` when the log could not be read. A path under `home` shows
+/// with `~`, and the diagnostic names `restart`, the session's restart
+/// chord. `at` picks the words: mod+q's rebuild keeps the running WM,
+/// the session's start starts the last WM that built. Both paths call
+/// this one, so a failed build is worded once.
+pub(crate) fn failed_diagnostics(
+    failed: &FailedResult,
+    listed: &[String],
     read: Option<io::Result<BuildOutput>>,
     home: Option<&std::ffi::OsStr>,
     restart: Option<&str>,
     at: BuildAt,
-) -> Diagnostic {
+) -> Vec<Diagnostic> {
+    let FailedResult {
+        failure,
+        message,
+        log,
+        diagnostics,
+        ..
+    } = failed;
+    let (failure, log) = (*failure, log.as_deref());
+    let checked = check_diagnostics(failure, *diagnostics, listed);
+    if let Some(found) = checked.found {
+        match at {
+            BuildAt::Rebuild => warn!(
+                failure = failure.word(),
+                said = %message,
+                log,
+                diagnostics = found.len(),
+                "the new WM's config fails to load; the WM keeps running"
+            ),
+            BuildAt::Start => warn!(
+                failure = failure.word(),
+                said = %message,
+                log,
+                diagnostics = found.len(),
+                "the new WM's config fails to load; the last WM that built starts"
+            ),
+        }
+        return found;
+    }
     let (output, unread) = match read {
         Some(Ok(output)) => (Some(output), None),
         Some(Err(err)) => (None, Some(err.to_string())),
@@ -670,6 +780,7 @@ pub fn failed_diagnostic(
         restart,
         at,
     );
+    let unreadable = checked.unreadable.as_deref();
     // The record carries the diagnostic's excerpt: the whole output
     // is in the kept log it names.
     match at {
@@ -679,6 +790,7 @@ pub fn failed_diagnostic(
             log,
             output = diagnostic.output.as_deref(),
             unread,
+            unreadable,
             "the config's build failed; the WM keeps running"
         ),
         BuildAt::Start => warn!(
@@ -687,10 +799,11 @@ pub fn failed_diagnostic(
             log,
             output = diagnostic.output.as_deref(),
             unread,
+            unreadable,
             "the config's build failed; the last WM that built starts"
         ),
     }
-    diagnostic
+    vec![diagnostic]
 }
 
 /// How a build that ended ends, with its log lines: the WM it restarts, the
@@ -729,10 +842,17 @@ fn end_of(
             failure,
             message,
             log,
-        }) => Some(BuildEnd::Failed(failed_diagnostic(
-            failure,
-            &message,
-            log.as_deref(),
+            diagnostics,
+            report,
+        }) => Some(BuildEnd::Failed(failed_diagnostics(
+            &FailedResult {
+                failure,
+                message,
+                log,
+                diagnostics,
+                report,
+            },
+            &ended.listed,
             ended.output,
             home,
             restart,
@@ -740,9 +860,89 @@ fn end_of(
         ))),
         None => {
             warn!(status = ?status, "the config's build ended without a result; the WM keeps running");
-            Some(BuildEnd::Failed(diag::build_no_result(status, restart)))
+            Some(BuildEnd::Failed(vec![diag::build_no_result(
+                status, restart,
+            )]))
         }
     }
+}
+
+/// What a failed build's listed diagnostics give.
+#[derive(Debug, PartialEq)]
+struct Checked {
+    /// Each diagnostic of a failed check that lists one or more, when
+    /// every one of them came and reads.
+    found: Option<Vec<Diagnostic>>,
+    /// Why the listed diagnostics do not read, if they do not.
+    unreadable: Option<String>,
+}
+
+/// The diagnostics a failed build lists: each, when the failure is a
+/// failed check whose result counts one or more, and each of the
+/// `listed` lines before it came and reads. Otherwise none, with why,
+/// such as a line that did not come whole. A build of another kind lists
+/// none.
+fn check_diagnostics(failure: BuildFailure, counted: Option<usize>, listed: &[String]) -> Checked {
+    let none = Checked {
+        found: None,
+        unreadable: None,
+    };
+    if failure != BuildFailure::CheckFoundErrors {
+        return none;
+    }
+    let counted = counted.unwrap_or(0);
+    if counted == 0 && listed.is_empty() {
+        return none;
+    }
+    if listed.len() != counted {
+        return Checked {
+            found: None,
+            unreadable: Some(format!(
+                "its result counts {counted} diagnostics, and {} came whole",
+                listed.len()
+            )),
+        };
+    }
+    match listed
+        .iter()
+        .map(|text| read_diagnostic(text))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(found) => Checked {
+            found: Some(found),
+            unreadable: None,
+        },
+        Err(why) => Checked {
+            found: None,
+            unreadable: Some(why),
+        },
+    }
+}
+
+/// The diagnostic whose CBOR the text holds in hexadecimal, or why it
+/// holds none.
+fn read_diagnostic(text: &str) -> Result<Diagnostic, String> {
+    let bytes = from_hex(text).ok_or_else(|| format!("{text:?} is not hexadecimal"))?;
+    Diagnostic::from_bytes(&bytes).map_err(|err| format!("{text:?} holds no diagnostic: {err}"))
+}
+
+/// The bytes that the text writes as hexadecimal, two digits a byte, or
+/// none for a text that is not.
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    let digits = text.as_bytes();
+    if !digits.len().is_multiple_of(2) {
+        return None;
+    }
+    digits
+        .chunks(2)
+        .map(|pair| {
+            // `from_str_radix` takes a sign too: only two digits make a byte.
+            if !pair.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()
+        })
+        .collect()
 }
 
 /// Give each line of `pipe`, without its newline, to `send`, until end of
@@ -813,7 +1013,9 @@ mod tests {
             Some(Said::Result(Outcome::Failed {
                 failure: BuildFailure::ToolMissing,
                 message: "broke".to_owned(),
-                log: None
+                log: None,
+                diagnostics: None,
+                report: None
             }))
         );
         assert_eq!(
@@ -823,8 +1025,137 @@ mod tests {
             Some(Said::Result(Outcome::Failed {
                 failure: BuildFailure::StepFailed,
                 message: "broke".to_owned(),
-                log: Some("/l".to_owned())
+                log: Some("/l".to_owned()),
+                diagnostics: None,
+                report: None
             }))
+        );
+    }
+
+    #[test]
+    fn a_failed_checks_result_reads_with_its_count_and_each_diagnostic_a_line() {
+        assert_eq!(
+            read_said(
+                r#"{"result":"failed","failure":"check-found-errors","message":"broke","log":"/l","diagnostics":2}"#
+            ),
+            Some(Said::Result(Outcome::Failed {
+                failure: BuildFailure::CheckFoundErrors,
+                message: "broke".to_owned(),
+                log: Some("/l".to_owned()),
+                diagnostics: Some(2),
+                report: None
+            }))
+        );
+        assert_eq!(
+            read_said(r#"{"diagnostic":"a0"}"#),
+            Some(Said::Diagnostic {
+                diagnostic: "a0".to_owned()
+            })
+        );
+        assert_eq!(
+            [
+                BuildFailure::CheckFoundErrors,
+                BuildFailure::CheckUnreadable,
+                BuildFailure::CheckGaveNoReport,
+                BuildFailure::CheckTimedOut
+            ]
+            .map(BuildFailure::word),
+            [
+                "check-found-errors",
+                "check-unreadable",
+                "check-gave-no-report",
+                "check-timed-out"
+            ]
+        );
+    }
+
+    #[test]
+    fn hexadecimal_reads_two_digits_a_byte_and_nothing_else() {
+        assert_eq!(from_hex("00ff7A"), Some(vec![0x00, 0xff, 0x7a]));
+        assert_eq!(from_hex(""), Some(Vec::new()));
+        assert_eq!(from_hex("abc"), None);
+        assert_eq!(from_hex("zz"), None);
+        assert_eq!(from_hex("+1"), None);
+        assert_eq!(from_hex("é0"), None);
+    }
+
+    /// A diagnostic of the WM's load, as a check lists it.
+    fn listed() -> (Diagnostic, String) {
+        let diagnostic = Diagnostic {
+            code: wmonad_proto::generated::diagnostics::Code::KeyReserved,
+            severity: wmonad_proto::generated::diagnostics::Severity::Error,
+            what: "reserved".to_owned(),
+            next: "Bind another key, then rebuild the config.".to_owned(),
+            location: None,
+            subject: None,
+            output: None,
+        };
+        let bytes = assert_ok!("the diagnostic's bytes", diagnostic.to_bytes());
+        (diagnostic, test_assert::bytes::hex(&bytes))
+    }
+
+    #[test]
+    fn a_failed_check_gives_each_diagnostic_it_lists_when_each_reads() {
+        let (diagnostic, text) = listed();
+        assert_eq!(
+            check_diagnostics(
+                BuildFailure::CheckFoundErrors,
+                Some(2),
+                &[text.clone(), text.clone()]
+            ),
+            Checked {
+                found: Some(vec![diagnostic.clone(), diagnostic]),
+                unreadable: None
+            }
+        );
+        // One that does not read gives none, with why.
+        let not_hex = check_diagnostics(
+            BuildFailure::CheckFoundErrors,
+            Some(2),
+            &[text.clone(), "zz".to_owned()],
+        );
+        assert_eq!(not_hex.found, None);
+        assert_some!("why a listed diagnostic does not read", not_hex.unreadable);
+        let not_a_diagnostic =
+            check_diagnostics(BuildFailure::CheckFoundErrors, Some(1), &["a0".to_owned()]);
+        assert_some!("why bytes hold no diagnostic", not_a_diagnostic.unreadable);
+        // Fewer lines than the result counts, as when one was cut, or more,
+        // give none, with why.
+        let missing = check_diagnostics(
+            BuildFailure::CheckFoundErrors,
+            Some(2),
+            std::slice::from_ref(&text),
+        );
+        assert_eq!(missing.found, None);
+        assert_eq!(
+            missing.unreadable.as_deref(),
+            Some("its result counts 2 diagnostics, and 1 came whole")
+        );
+        let uncounted = check_diagnostics(
+            BuildFailure::CheckFoundErrors,
+            None,
+            std::slice::from_ref(&text),
+        );
+        assert_some!(
+            "why lines the result does not count do not read",
+            uncounted.unreadable
+        );
+        // A check that lists none, and a build of another kind, give none.
+        let none = Checked {
+            found: None,
+            unreadable: None,
+        };
+        assert_eq!(
+            check_diagnostics(BuildFailure::CheckFoundErrors, None, &[]),
+            none
+        );
+        assert_eq!(
+            check_diagnostics(BuildFailure::CheckFoundErrors, Some(0), &[]),
+            none
+        );
+        assert_eq!(
+            check_diagnostics(BuildFailure::StepFailed, Some(1), &[text]),
+            none
         );
     }
 

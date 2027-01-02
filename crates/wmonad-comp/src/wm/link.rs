@@ -27,7 +27,9 @@ use super::ending::{Facts, Verdict, verdict};
 use super::exchange::Agreed;
 use super::hello::{mismatch_of, ours};
 use super::log_relay::LogRelay;
-use super::rebuild::{BuildEnd, Rebuild, failed_diagnostic, failed_from_line, read_log};
+use super::rebuild::{
+    BuildEnd, Rebuild, failed_diagnostics, failed_from_line, read_log, read_report,
+};
 use super::recorder::{Budgets, Recorder};
 use super::saved::SavedState;
 use super::session::{Carried, SessionEnd, SessionReport, WmSession};
@@ -591,7 +593,9 @@ impl Comp {
                         session.comp.end_with(|facts| facts.planned = true);
                         restarts.restart(Some(wm));
                     }
-                    BuildEnd::Failed(diagnostic) => session.comp.diagnostics.raise(diagnostic),
+                    BuildEnd::Failed(diagnostics) => {
+                        session.comp.diagnostics.raise_each(diagnostics);
+                    }
                 },
             )
         });
@@ -624,64 +628,67 @@ impl Comp {
     }
 }
 
-/// Raise the diagnostic of the build that failed at the session's start,
+/// Raise the diagnostics of the build that failed at the session's start,
 /// from `line`, the failed result the front door handed over. A line that
 /// does not read as a `failed` result raises nothing, and is logged as a
-/// warning that names what it got. A result that names a log is read on a
-/// thread, so the event loop never waits on the file, as the rebuild on
-/// mod+q reads its log.
+/// warning that names what it got. The log and the check's report that a
+/// result names are read on a thread, so the event loop never waits on a
+/// file, as the rebuild on mod+q reads its log.
 fn raise_start_build(comp: &mut Comp, handle: &LoopHandle<'static, Session>, line: &str) {
-    let Some((failure, message, log)) = failed_from_line(line) else {
+    let Some(failed) = failed_from_line(line) else {
         warn!(
             line = %line,
             "the build result given at the session's start is not a failed build; the session starts without its diagnostic"
         );
         return;
     };
-    let Some(path) = log else {
-        let home = std::env::var_os("HOME");
-        let restart = comp.chords.restart_chord();
-        comp.diagnostics.raise(failed_diagnostic(
-            failure,
-            &message,
-            None,
+    let home = std::env::var_os("HOME");
+    let restart = comp.chords.restart_chord();
+    if failed.log.is_none() && failed.report.is_none() {
+        comp.diagnostics.raise_each(failed_diagnostics(
+            &failed,
+            &[],
             None,
             home.as_deref(),
             restart.as_deref(),
             BuildAt::Start,
         ));
         return;
-    };
-    let home = std::env::var_os("HOME");
-    let restart = comp.chords.restart_chord();
+    }
     let (sender, received) = smithay::reexports::calloop::channel::sync_channel(1);
-    let thread_path = path.clone();
+    let (log, report) = (failed.log.clone(), failed.report.clone());
     let spawned = std::thread::Builder::new()
         .name("wm-start-build-log".to_owned())
         .spawn(move || {
-            drop(sender.send(read_log(&thread_path)));
+            let read = log.as_deref().map(read_log);
+            let listed = report.as_deref().map(read_report);
+            drop(sender.send((read, listed)));
         });
-    let (loop_home, loop_restart, loop_failure, loop_message, loop_path) = (
-        home.clone(),
-        restart.clone(),
-        failure,
-        message.clone(),
-        path.clone(),
-    );
+    let (loop_home, loop_restart, loop_failed) = (home.clone(), restart.clone(), failed.clone());
     let inserted: Result<(), std::io::Error> = match spawned {
         Ok(_) => handle
             .insert_source(received, move |event, (), session| {
-                if let smithay::reexports::calloop::channel::Event::Msg(read) = event {
-                    let diagnostic = failed_diagnostic(
-                        loop_failure,
-                        &loop_message,
-                        Some(&loop_path),
-                        Some(read),
+                if let smithay::reexports::calloop::channel::Event::Msg((read, listed)) = event {
+                    let listed = match listed {
+                        Some(Ok(listed)) => listed,
+                        Some(Err(err)) => {
+                            warn!(
+                                %err,
+                                report = loop_failed.report.as_deref(),
+                                "the start build's check report could not be read"
+                            );
+                            Vec::new()
+                        }
+                        None => Vec::new(),
+                    };
+                    session.comp.diagnostics.raise_each(failed_diagnostics(
+                        &loop_failed,
+                        &listed,
+                        read,
                         loop_home.as_deref(),
                         loop_restart.as_deref(),
                         BuildAt::Start,
-                    );
-                    session.comp.diagnostics.raise(diagnostic);
+                    ));
                 }
             })
             .map(|_| ())
@@ -689,19 +696,21 @@ fn raise_start_build(comp: &mut Comp, handle: &LoopHandle<'static, Session>, lin
         Err(err) => Err(err),
     };
     if let Err(err) = inserted {
-        // The log cannot be read off the loop: raise without an excerpt,
-        // and the reason goes in the record's `unread` field.
-        let diagnostic = failed_diagnostic(
-            failure,
-            &message,
-            Some(&path),
-            Some(Err(std::io::Error::other(format!(
+        // The files cannot be read off the loop: raise without an excerpt
+        // or the report, and the reason goes in the record's `unread`
+        // field.
+        let read = failed.log.as_ref().map(|_| {
+            Err(std::io::Error::other(format!(
                 "the start build's log could not be read off the event loop: {err}"
-            )))),
+            )))
+        });
+        comp.diagnostics.raise_each(failed_diagnostics(
+            &failed,
+            &[],
+            read,
             home.as_deref(),
             restart.as_deref(),
             BuildAt::Start,
-        );
-        comp.diagnostics.raise(diagnostic);
+        ));
     }
 }

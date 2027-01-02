@@ -59,7 +59,7 @@ import Network.Socket (
 import Network.Socket.ByteString (recv, sendAll)
 import System.Directory (getDirectoryContents)
 import System.FilePath (dropExtension, isAbsolute, takeFileName, (<.>), (</>))
-import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isPermissionError)
+import System.IO.Error (isDoesNotExistError, isPermissionError)
 import System.Timeout (timeout)
 import WMonad.Cli.Control.Internal (
     LineError (LineTooLong, SourceEnded),
@@ -69,6 +69,7 @@ import WMonad.Cli.Control.Internal (
     readSize,
  )
 import WMonad.Cli.SocketPath (socketAddressPath, socketAddressTooLong)
+import WMonad.Runtime.Console (ioReason)
 
 -- | A request the compositor answers.
 type Request :: Type
@@ -340,7 +341,7 @@ describeSocketPathError = \case
             ( "cannot list the control socket folder "
                 <> folder
                 <> ": "
-                <> ioReason err
+                <> socketReason err
                 <> ". Check that the folder can be listed, or set WAYLAND_DISPLAY"
                 <> " to a session's display, such as wayland-1."
             )
@@ -350,7 +351,7 @@ describeSocketPathError = \case
             ( "cannot check whether the control socket at "
                 <> path
                 <> " is running: "
-                <> ioReason err
+                <> socketReason err
                 <> ". "
                 <> advice
             )
@@ -448,20 +449,19 @@ fromLineError = \case
     SourceEnded -> ClosedEarly
     LineTooLong -> ReplyTooLong
 
-{- | Why an IO action failed, in words, without the socket's file
-descriptor that GHC's own message names.
+{- | Why an IO action on the socket failed, in words, without the
+socket's file descriptor that GHC's own message names.
 -}
-ioReason :: IOException -> String
-ioReason err
+socketReason :: IOException -> String
+socketReason err
     | isDoesNotExistError err = "the socket does not exist"
-    | isPermissionError err = "permission denied"
-    | otherwise = ioeGetErrorString err
+    | otherwise = ioReason err
 
 -- | What went wrong and what to do, for a user, given the socket's path.
 describeControlError :: FilePath -> ControlError -> String
 describeControlError path = \case
     ExchangeFailed err ->
-        "the connection to " <> path <> " failed: " <> ioReason err <> ". Try again."
+        "the connection to " <> path <> " failed: " <> socketReason err <> ". Try again."
     ClosedEarly ->
         "the compositor closed the connection before it replied. Try again,"
             <> " and check the compositor's log if it keeps happening."

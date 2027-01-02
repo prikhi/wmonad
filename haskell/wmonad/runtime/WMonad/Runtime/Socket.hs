@@ -75,7 +75,7 @@ import System.Posix.IO (
  )
 import System.Posix.Process (exitImmediately)
 import System.Posix.Types (Fd (Fd))
-import WMonad.Runtime.Console (sayWhyItExits)
+import WMonad.Runtime.Console (ioReason, sayWhyItExits)
 
 -- | Why the WM could not take over its socket.
 type AdoptError :: Type
@@ -100,7 +100,7 @@ adoptMessage err = case err of
     CannotMove why -> "the compositor's socket could not be moved off standard input: " <> exception why <> ". Restart the session if it happens again."
   where
     exception :: IOException -> Text
-    exception = Text.pack . Exception.displayException
+    exception = Text.pack . ioReason
 
 {- | Take over the compositor's socket from standard input. Call it once,
 at the start of @main@, before any other code reads standard input or
@@ -280,7 +280,10 @@ forkReader handle =
     forkIO (try loop >>= liftIO . (exitImmediately <=< either failed pure))
   where
     failed :: SomeException -> IO ExitCode
-    failed err = sayWhyItExits ("reading the compositor's socket failed: " <> Text.pack (Exception.displayException err) <> ". `wmonad log` shows what the compositor did next.") $> ExitFailure 1
+    failed err = sayWhyItExits ("reading the compositor's socket failed: " <> Text.pack (reason err) <> ". `wmonad log` shows what the compositor did next.") $> ExitFailure 1
+    -- A failed read, in words. Only the handler can throw anything else.
+    reason :: SomeException -> String
+    reason err = maybe (Exception.displayException err) ioReason (Exception.fromException err)
     loop = receive >>= maybe (pure ExitSuccess) (\bytes -> handle bytes *> loop)
 
 -- | The most bytes one read takes from the socket.

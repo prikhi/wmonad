@@ -30,6 +30,12 @@ write the character itself, or an arrow key as @\<Left\>@, @\<Up\>@,
 
 Each keysym has an @xK_@ name, such as 'xK_Return', from libxkbcommon's
 list, so a misspelt name does not compile.
+
+A plain string is a key too, with @OverloadedStrings@: @"M-S-\<Return\>"@
+reads as 'parseKey' reads it. GHC does not check it. A string that is no
+key fails when the WM loads the config, with an error that names the
+string and the place of its binding, and the rebuild keeps the WM that
+runs.
 -}
 module WMonad.Keys (
     -- * Keys

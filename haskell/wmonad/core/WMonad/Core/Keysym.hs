@@ -7,6 +7,7 @@ module WMonad.Core.Keysym (
 
 import Data.Kind (Type)
 import Data.Word (Word32)
+import GHC.Generics (Generic)
 
 {- | A keysym of xkbcommon. Only the generated names of
 "WMonad.Core.Keysyms" and the key parsers of "WMonad.Core.Key" make one,
@@ -14,4 +15,4 @@ so each keysym has an xkbcommon name.
 -}
 type Keysym :: Type
 newtype Keysym = Keysym Word32
-    deriving stock (Eq, Ord, Show)
+    deriving stock (Eq, Ord, Show, Generic)

@@ -5,9 +5,13 @@ the @PATH@ of the code under test.
 module WMonad.Test.FakeTool (
     Call (..),
     writeFakeTool,
+    writeExecutable,
     fakeToolCalls,
     writesAfterFlag,
     writesFirstArgument,
+    fakeScript,
+    writesFakeAfterFlag,
+    writesFakeToFirstArgument,
 ) where
 
 import Data.Kind (Type)
@@ -27,10 +31,24 @@ child holds a handle that writes the fake, running the fake fails with
 writeFakeTool :: FilePath -> String -> String -> IO FilePath
 writeFakeTool folder name body = do
     let path = folder </> name
-    runProcess_ (proc "/bin/sh" ["-c", "printf '%s' \"$1\" > \"$2\" && chmod u+x \"$2\"", "sh", script, path])
+    writeExecutable path (fakeScript body)
     pure path
+
+{- | Write the text, as it is, to the file at the path, and make the file
+executable: a program that need not record its calls, such as one that
+cannot start. A child shell writes it, as 'writeFakeTool' says why.
+-}
+writeExecutable :: FilePath -> String -> IO ()
+writeExecutable path text =
+    runProcess_ (proc "/bin/sh" ["-c", "printf '%s' \"$1\" > \"$2\" && chmod u+x \"$2\"", "sh", text, path])
+
+{- | The script of a fake program: it records each call in the file of its
+own path with @.calls@ added, which 'fakeToolCalls' reads, then runs the
+shell @body@.
+-}
+fakeScript :: String -> String
+fakeScript body = unlines ["#!/bin/sh", record, body]
   where
-    script = unlines ["#!/bin/sh", record, body]
     -- One line per call: the working folder, then each argument, each
     -- ended by the unit separator.
     record =
@@ -71,6 +89,29 @@ writesAfterFlag flag text =
         , "for a in \"$@\"; do if [ \"$prev\" = " <> show flag <> " ]; then out=$a; fi; prev=$a; done"
         , "if [ -n \"$out\" ]; then printf '%s' " <> show text <> " > \"$out\"; fi"
         ]
+
+{- | A body that writes the fake program with the shell @body@, as
+'fakeScript' makes it, to the file named after the flag, if the call has
+the flag, and makes it executable: a fake build tool that makes a fake
+WM.
+-}
+writesFakeAfterFlag :: String -> String -> String
+writesFakeAfterFlag flag body =
+    unlines
+        [ "out=; prev="
+        , "for a in \"$@\"; do if [ \"$prev\" = " <> show flag <> " ]; then out=$a; fi; prev=$a; done"
+        , "if [ -n \"$out\" ]; then printf '%s' " <> shellQuoted (fakeScript body) <> " > \"$out\" && chmod u+x \"$out\"; fi"
+        ]
+
+{- | A body that writes the fake program with the shell @body@ to the file
+its first argument names, and makes it executable.
+-}
+writesFakeToFirstArgument :: String -> String
+writesFakeToFirstArgument body = "printf '%s' " <> shellQuoted (fakeScript body) <> " > \"$1\" && chmod u+x \"$1\""
+
+-- | The text as one word of the shell, in single quotes.
+shellQuoted :: String -> String
+shellQuoted text = "'" <> concatMap (\c -> if c == '\'' then "'\\''" else [c]) text <> "'"
 
 -- | A body that writes the text to the file its first argument names.
 writesFirstArgument :: String -> String

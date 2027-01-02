@@ -12,6 +12,7 @@ import Control.Monad (forever, (>=>))
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BC
 import Data.Char (toUpper)
+import Data.Text qualified as Text
 import Effectful (Eff, liftIO, runEff, runPureEff, (:>))
 import Effectful.Concurrent (runConcurrent)
 import Effectful.Exception (throwIO)
@@ -20,14 +21,15 @@ import Network.Socket (close, withFdSocket)
 import Network.Socket.ByteString (sendAll)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitWith)
 import System.IO (IOMode (ReadMode), openFile)
+import System.IO.Error (fullErrorType, mkIOError, permissionErrorType)
 import System.Posix.Files (readSymbolicLink)
 import System.Posix.IO (FdOption (CloseOnExec), queryFdOption)
 import System.Posix.Types (Fd (Fd))
 import System.Process.Typed (getExitCode, waitExitCode)
-import Test.Assert (assertNothing, assertStartsWith)
+import Test.Assert (assertContains, assertNotContains, assertNothing, assertStartsWith)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
-import WMonad.Runtime.Socket (AdoptError (StdinNotASocket), WmSocket, adoptSocket, forkReader, offerBytes, receive, runScriptedSocket, runScriptedSocketWithRoom, runWmSocket, sendBytes)
+import WMonad.Runtime.Socket (AdoptError (CannotInspect, CannotMove, StdinNotASocket), WmSocket, adoptMessage, adoptSocket, forkReader, offerBytes, receive, runScriptedSocket, runScriptedSocketWithRoom, runWmSocket, sendBytes)
 import WMonad.Test.Socket (recvExactly, recvLine)
 import WMonad.Test.StandIn (withStandIn, withStandInOn, withStandInToItsEnd)
 
@@ -41,6 +43,7 @@ tests =
             , testCase "the WM exits when the compositor closes its end" exitsOnClose
             , testCase "the WM exits when its handler throws, and says why" exitsOnThrow
             , testCase "a WM whose stdin is not a socket refuses to start" notASocket
+            , testCase "a WM that cannot take its socket over says why in words" adoptFailureWords
             , testCase "the scripted socket hands out its chunks, then end of file" scripted
             , testCase "the scripted socket refuses offers as its room says, then finds room" scriptedRoom
             ]
@@ -104,7 +107,21 @@ exitsOnThrow = do
         recvLine socket >>= (@?= BC.pack (report "/dev/null" True))
         sendAll socket (BC.pack "boom")
     code @?= ExitFailure 1
-    assertStartsWith "the stderr of a WM whose reader failed" "wmonad: error: reading the compositor's socket failed: user error (boom)" err
+    -- The reason in words, never GHC's form of the error.
+    assertStartsWith "the stderr of a WM whose reader failed" "wmonad: error: reading the compositor's socket failed: boom. " err
+    assertNotContains "the stderr of a WM whose reader failed" "user error" err
+
+{- | Each failure to take the socket over says why in words, never GHC's
+form of the error with the function that raised it.
+-}
+adoptFailureWords :: IO ()
+adoptFailureWords = do
+    let inspect = Text.unpack (adoptMessage (CannotInspect (mkIOError permissionErrorType "getFdStatus" Nothing Nothing)))
+        move = Text.unpack (adoptMessage (CannotMove (mkIOError fullErrorType "dupTo" Nothing Nothing)))
+    assertContains "the message of a stdin that cannot be inspected" "standard input could not be inspected: permission denied. " inspect
+    assertNotContains "the message of a stdin that cannot be inspected" "getFdStatus" inspect
+    assertContains "the message of a socket that cannot be moved" "moved off standard input: resource exhausted. " move
+    assertNotContains "the message of a socket that cannot be moved" "dupTo" move
 
 notASocket :: IO ()
 notASocket = do

@@ -3,26 +3,29 @@
 {- | The WM's own stdout and stderr, which the compositor reads into its
 log as @wm.stderr@ lines. The WM itself writes only the line that says
 why it exits when its socket cannot carry a log record: before the hello
-is agreed, or once its socket fails (@docs\/agents\/logging.md@).
-Everything else the WM logs.
+is agreed, or once its socket fails (@docs\/agents\/logging.md@). A WM
+run with @--check@ has no socket either, so it says there why it could
+not write its report. Everything else the WM logs.
 
 The @wmonad@ command line, which prints to a person's terminal, shares
 'writeEscapedLines' from here: both write foreign text on stderr, and
-both must not throw for a character in it.
+both must not throw for a character in it. Both share 'ioReason' too,
+the words of their messages for why an IO action failed.
 -}
 module WMonad.Runtime.Console (
     lineBuffered,
-    paddedHex,
     sayWhyItExits,
     writeEscapedLines,
+    ioReason,
 ) where
 
 import Control.Exception (IOException, try)
 import Data.Char (isControl)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Numeric (showHex)
 import System.IO (BufferMode (LineBuffering), hPutChar, hPutStr, hSetBuffering, stderr, stdout)
+import System.IO.Error (ioeGetErrorString)
+import WMonad.Runtime.Hex (paddedHex)
 
 {- | Make stdout send each line as it ends. GHC buffers stdout into a pipe
 by the block, so a config's own output would reach the log late, and be
@@ -84,8 +87,6 @@ least four digits.
 escapeControl :: Char -> IO ()
 escapeControl c = hPutStr stderr ("\\u{" <> paddedHex (fromEnum c) <> "}")
 
--- | The hex of a number, zero-padded to at least four digits.
-paddedHex :: (Integral a) => a -> String
-paddedHex n = replicate (max 0 (4 - length digits)) '0' <> digits
-  where
-    digits = showHex n ""
+-- | Why an IO action failed, in a person's words.
+ioReason :: IOException -> String
+ioReason = ioeGetErrorString

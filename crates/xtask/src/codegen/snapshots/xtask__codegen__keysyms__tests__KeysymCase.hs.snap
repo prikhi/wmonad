@@ -1,0 +1,37 @@
+---
+source: crates/xtask/src/codegen/keysyms.rs
+expression: emit_case(&cased()).text
+---
+-- The keysym names in this module come from libxkbcommon's
+-- xkbcommon-keysyms.h, under these notices:
+
+{- | The lower case form of each keysym of xkbcommon that has one,
+generated from libxkbcommon's @xkbcommon-keysyms.h@: the keysym of the
+lower case form of the character that its comment names.
+
+Written by just gen. Do not edit: run it again.
+-}
+module WMonad.Core.KeysymCase (
+    lowerKeysym,
+) where
+
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import WMonad.Core.Keysym (Keysym (Keysym))
+
+{- | The lower case form of the keysym, as libxkbcommon's
+@xkb_keysym_to_lower@ gives it, when it has one that differs from it,
+such as @a@ for @A@.
+-}
+lowerKeysym :: Keysym -> Maybe Keysym
+lowerKeysym keysym = Map.lookup keysym lowerForms
+
+-- | Each keysym with a lower case form, and that form.
+lowerForms :: Map Keysym Keysym
+lowerForms =
+    Map.fromList
+        [ (Keysym 0x41, Keysym 0x61)
+        , (Keysym 0xd8, Keysym 0xf8)
+        , (Keysym 0x2a9, Keysym 0x69)
+        , (Keysym 0x10003a3, Keysym 0x7f2)
+        ]

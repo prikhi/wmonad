@@ -66,6 +66,9 @@
         ../.config/nextest.toml
         # The codec generator's tests read the protocol schema.
         ../protocol
+        # The compositor's tests read the real front door's output for a
+        # check that finds a hundred errors, which the Haskell tests write.
+        ../haskell/wmonad/test/golden/build-json-check-found-errors.txt
       ];
 
       # Cargo builds through crane: the dependencies are built once per

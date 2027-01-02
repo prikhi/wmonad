@@ -17,6 +17,7 @@ module WMonad.Runtime.Log (
     guardRecordWithin,
     messageThrew,
     forced,
+    forcedOrStopped,
     cutToFit,
 ) where
 

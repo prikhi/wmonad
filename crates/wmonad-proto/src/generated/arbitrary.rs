@@ -29,6 +29,14 @@ pub(crate) mod diagnostics {
             crate::generated::diagnostics::Code::BuildNoResult,
             crate::generated::diagnostics::Code::BuildDidNotStart,
             crate::generated::diagnostics::Code::LogRecordOverBudget,
+            crate::generated::diagnostics::Code::KeyNotAKey,
+            crate::generated::diagnostics::Code::KeyUnknownName,
+            crate::generated::diagnostics::Code::KeyBoundTwice,
+            crate::generated::diagnostics::Code::KeyReserved,
+            crate::generated::diagnostics::Code::ConfigValueThrew,
+            crate::generated::diagnostics::Code::BuildCheckFailed,
+            crate::generated::diagnostics::Code::ConfigValueRanPast,
+            crate::generated::diagnostics::Code::BuildCheckTimedOut,
         ])
         .boxed()
     }

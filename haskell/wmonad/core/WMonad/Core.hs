@@ -58,20 +58,42 @@ import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Traversable (mapAccumM)
-import GHC.Generics (Generic)
-import WMonad.Core.Budget (FaultBudget, StepBudget, defaultFaultBudget, defaultStepBudget)
+import WMonad.Core.Budget (defaultFaultBudget, defaultStepBudget)
 import WMonad.Core.ConfigCode (ChoiceKind (BordersChoice, CountEdgeChoice, DepartureChoice, FocusStyleChoice, LandingChoice, MoveChoice, NearnessChoice, OutputOrderChoice, OutputStartChoice, PlaceChoice, RatioEdgeChoice, RefocusChoice, SteppingChoice, ViewOrderChoice, WarpChoice), Slot (ChoiceSlot, LayoutSlot), Subject (ChoiceSubject, LayoutSubject), inLayoutSlot)
+import WMonad.Core.Internal (
+    Config (
+        Config,
+        configArrival,
+        configBorders,
+        configConnection,
+        configDeparture,
+        configFaultBudget,
+        configFloatOversize,
+        configFocusClick,
+        configFocusRaise,
+        configFocusStyle,
+        configKeys,
+        configLanding,
+        configLayouts,
+        configOutputOrder,
+        configRefocus,
+        configStandIns,
+        configStepBudget,
+        configTags,
+        configTiling,
+        configViewOrder,
+        configWarp
+    ),
+    Effect (Focus, Raise, SetBorder, SetGeometry, WarpPointer),
+    StandIns (EveryStandIn, StandInsFor),
+ )
 import WMonad.Core.Layout (
     Bordering (Bordering, borderingChoice, borderingFloats, borderingFullscreen, borderingOutputs),
-    Borders,
     Frame (Frame, frameBorder, frameRect),
     Framing (Framing, framingAlone, framingFullscreen, framingOutputs),
-    Layout,
     LayoutName,
-    Point,
     Rect,
     Shape (Stacks),
-    Tiling,
     activeShape,
     arrangeFramed,
     bordersName,
@@ -86,17 +108,13 @@ import WMonad.Core.Model (
     Arrival (arrivalPlace),
     ChangePropsError (ChangePropsUnknownWindow),
     Connection (connectionFocus, connectionStart),
-    Departure,
     FloatError (FloatFloats, FloatUnknownWindow, FloatWaiting),
     FocusOutputError (FocusNotConnected),
     Hiding (Hiding, hidingOrder, hidingPlacing, hidingRefocus),
-    Landing,
     Model,
     OpenError (OpenWindowExists),
     OutputOrder (outputOrderPrimary),
     Placing (Placing, placingOn, placingOnTop),
-    Refocus,
-    ViewOrder,
     byListed,
     byShownOrder,
     changeProps,
@@ -138,17 +156,15 @@ import WMonad.Core.Model (
  )
 import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
 import WMonad.Core.Model.Stored (FloatPlace (floatRaisedAt, floatRect))
-import WMonad.Core.Model.Tag (OutputId, TagName, defaultTagNames, outputIdText)
+import WMonad.Core.Model.Tag (OutputId, defaultTagNames, outputIdText)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
 import WMonad.Core.Model.Windows (focusHistoryAcross)
 import WMonad.Core.NoRawFunctions (noRawFunctions)
 import WMonad.Core.Pointer (
     FocusClick (ClickPasses),
-    FocusStyle,
     PointerKind (Clicked, Entered),
     Pointing (Pointing, pointingKind, pointingUnder),
     Under (UnderOutput, UnderWindow),
-    Warp,
     Warping (Warping, warpingOutputChanged, warpingPointer, warpingTo),
     focusOnEnter,
     focusStyleFocuses,
@@ -160,74 +176,6 @@ import WMonad.Core.Pointer (
 import WMonad.Core.Random (Seed)
 import WMonad.Core.Stacking (FloatOversize (OversizeFromMiddle), FocusRaise (KeepStacking, RaiseOnFocus), Layers (Layers, layersFloats, layersTiled, layersTop), fitFloat, floatRectIn, stackRaises)
 import WMonad.Core.Time (Time (Time))
-
--- | The settings a config chooses.
-type Config :: Type
-data Config = Config
-    { configTiling :: !Tiling
-    {- ^ The master ratio and the master count of every tag on which no
-    layout command set its own.
-    -}
-    , configLayouts :: !(NonEmpty Layout)
-    {- ^ The layouts a tag can have, in the order the layout commands step
-    through them. Every tag starts with the first.
-    -}
-    , configArrival :: !Arrival
-    -- ^ Where a new window lands on its tag, and whether it takes the focus.
-    , configDeparture :: !Departure
-    -- ^ Which window gets a tag's focus when the window that has it leaves.
-    , configLanding :: !Landing
-    -- ^ Which of the focused output's viewed tags a new window opens on.
-    , configRefocus :: !Refocus
-    {- ^ Which window takes an output's focus when the tag the output points
-    at leaves the view and takes the focused window off the screen.
-    -}
-    , configBorders :: !Borders
-    -- ^ Which windows get a border, floating ones too.
-    , configFloatOversize :: !FloatOversize
-    {- ^ Where a floating window goes on an axis along which it is longer
-    than its output, such as after it moves to a smaller output.
-    -}
-    , configFocusRaise :: !FocusRaise
-    {- ^ Whether a floating window that takes an output's focus goes above
-    every other floating window.
-    -}
-    , configConnection :: !Connection
-    -- ^ Which tag an output shows when it first connects, and whether it takes the focus.
-    , configOutputOrder :: !OutputOrder
-    {- ^ The order of the outputs for the actions that step through them.
-    The default lists none, so it is by position, until a config names
-    its outputs.
-    -}
-    , configViewOrder :: !ViewOrder
-    -- ^ Whose order comes first when an output shows several tags.
-    , configTags :: !(NonEmpty TagName)
-    -- ^ The tags every output gets, in the order the bar shows them.
-    , configFocusStyle :: !FocusStyle
-    -- ^ Which of the user's pointer moves and clicks give their window the focus.
-    , configFocusClick :: !FocusClick
-    -- ^ Whether a click on a window that does not have the focus reaches its program.
-    , configWarp :: !Warp
-    -- ^ Where the pointer goes when the focus moves without it.
-    , configStepBudget :: !StepBudget
-    {- ^ The longest one step of the WM may run before the WM stops it. The
-    WM then runs the step once more with the stock config in the place of
-    all config code. When that attempt runs longer too, the WM drops the
-    step whole.
-    -}
-    , configFaultBudget :: !FaultBudget
-    {- ^ How many throws of the code of one layout at its place on a tag,
-    or of one kind of choice, and apart from them how many steps it runs
-    past the step budget, may come within a window of time before the WM
-    quarantines it and runs stock code in its place.
-    -}
-    , configStandIns :: !StandIns
-    {- ^ The layouts whose code the WM does not run, as a 'Slot' gives each
-    one: the stock tall layout places their windows instead. The step guard
-    sets them for each attempt at a step. A config has none.
-    -}
-    }
-    deriving stock (Show, Generic)
 
 {- | The rule that a 'Config' holds its code only in config code, which its
 layouts and named choices make, checked while the library builds: a
@@ -246,7 +194,7 @@ focuses a window passed to its program, no pointer warp, a floating
 window longer than its output from the output's middle, a floating
 window that takes the focus raised above the others, a step budget of
 50 ms, and a fault budget of 10 failures of one kind in 60 s, for each
-layout on each tag and for each choice.
+layout on each tag and for each choice. It binds no key.
 -}
 defaultConfig :: Config
 defaultConfig =
@@ -267,6 +215,7 @@ defaultConfig =
         , configFocusStyle = focusOnEnter
         , configFocusClick = ClickPasses
         , configWarp = noWarp
+        , configKeys = []
         , configStepBudget = defaultStepBudget
         , configFaultBudget = defaultFaultBudget
         , configStandIns = StandInsFor []
@@ -325,21 +274,6 @@ other place.
 withStandIns :: [Slot] -> Config -> Config
 withStandIns slots config = foldr (maybe id standInPlaced . standInFor) config{configStandIns = StandInsFor []} slots
 
-{- | The config code that the WM replaces with stock code ('standInFor')
-in an attempt at a step.
--}
-type StandIns :: Type
-data StandIns
-    = -- | The stock code replaces the config code that runs where these say, and no other code.
-      StandInsFor ![Slot]
-    | {- | The stock code replaces all config code that has stock code: the
-      stock tall layout replaces each layout, on each tag, and the default
-      config's choice replaces each choice of the config. A choice that a
-      command takes has no stock code, so the WM runs it as it is (#51).
-      -}
-      EveryStandIn
-    deriving stock (Eq, Show, Generic)
-
 -- | Whether the stock code replaces the config code that runs there.
 standsIn :: StandIns -> Slot -> Bool
 standsIn = \case
@@ -397,25 +331,6 @@ data EventKind
       PointerEnteredOutput !OutputId
     | -- | The user pressed a pointer button on an output's empty part.
       PointerClickedOutput !OutputId
-    deriving stock (Eq, Show)
-
--- | A command for the compositor.
-type Effect :: Type
-data Effect
-    = -- | Place a window in a rectangle.
-      SetGeometry !WindowId !Rect
-    | -- | Draw a window's border, or draw none.
-      SetBorder !WindowId !Bool
-    | {- | Put a window above every other window, of every output: the
-      compositor keeps one stack for all outputs.
-      -}
-      Raise !WindowId
-    | {- | Give the keyboard to a window, or to no window, and say what a
-      click on another window does.
-      -}
-      Focus !(Maybe WindowId) !FocusClick
-    | -- | Move the pointer to a point in the layout of the outputs.
-      WarpPointer !Point
     deriving stock (Eq, Show)
 
 {- | Apply one event. A new window opens on the focused output's viewed

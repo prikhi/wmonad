@@ -17,6 +17,7 @@ module WMonad.Cli.Build (
     layoutFor,
     slotBinary,
     buildLog,
+    checkReport,
 
     -- * Steps
     Step (..),
@@ -30,12 +31,17 @@ module WMonad.Cli.Build (
     Message (..),
     BuildEvent (..),
     BuildFailure (..),
+    CheckFailure (..),
+    judgeCheck,
+    checkTimeLimit,
+    checkIsSlow,
     Failed (..),
     NotKept (..),
     keepsLog,
     failureWord,
     describeEvent,
     describeFailure,
+    describeCheckErrors,
     framedOutput,
     shortPath,
 ) where
@@ -43,9 +49,13 @@ module WMonad.Cli.Build (
 import Data.Kind (Type)
 import Data.List (isPrefixOf)
 import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text qualified as Text
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, (</>))
-import WMonad.Runtime.Diagnostic (spanText)
+import WMonad.Protocol.Generated.Log (LogLocation (LogLocation))
+import WMonad.Runtime.Check (readCheckReport, unreadableMessage)
+import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode, diagnosticLocation, diagnosticNext, diagnosticWhat), renderCode, spanText)
 
 -- | Whether the config folder has a @build@ script, and if it may run.
 type BuildScript :: Type
@@ -114,6 +124,11 @@ data Layout = Layout
     left no WM binary. It is @logs\/build-error.log@ in the state folder,
     beside the session logs. The next build that succeeds removes it.
     -}
+    , layoutFailedReport :: FilePath
+    {- ^ The report of the last check at the session's start that found
+    errors in the config, for the compositor to read: @logs\/check-report@
+    in the state folder, as the WM's check writes one.
+    -}
     }
     deriving stock (Eq, Show)
 
@@ -125,6 +140,7 @@ layoutFor config state =
         , layoutFresh = state </> "generations" </> "new"
         , layoutSlot = state </> "generations" </> "1"
         , layoutFailedLog = state </> "logs" </> "build-error.log"
+        , layoutFailedReport = state </> "logs" </> "check-report"
         }
 
 -- | The WM binary inside a slot or a fresh build folder.
@@ -134,6 +150,12 @@ slotBinary folder = folder </> "wmonad"
 -- | The build's log inside a slot or a fresh build folder.
 buildLog :: FilePath -> FilePath
 buildLog folder = folder </> "build.log"
+
+{- | Where the new WM's check writes its report, in the folder a build
+writes to. The build reads it, then removes it.
+-}
+checkReport :: FilePath -> FilePath
+checkReport folder = folder </> "check-report"
 
 -- | A program that a build step runs.
 type Tool :: Type
@@ -224,6 +246,18 @@ data BuildEvent
       StepStarted Step
     | -- | A step succeeded after this many seconds.
       StepSucceeded Step Double
+    | -- | The new WM binary, at this path, starts to check its config's values.
+      CheckStarted FilePath
+    | -- | The new WM's check found no error, after this many seconds.
+      CheckSucceeded FilePath Double
+    | {- | The new WM's check ended, and the config fails it, after this
+      many seconds.
+      -}
+      CheckFailedAfter FilePath Double
+    | {- | The new WM's check ran this many seconds, more than half of its
+      time limit, the last number ('checkIsSlow').
+      -}
+      CheckSlow FilePath Double Double
     | -- | The build failed, and the last good WM in the slot starts.
       StartingLastGood
     | -- | There is no config to build, and the stock WM starts.
@@ -266,7 +300,73 @@ data BuildFailure
       NoBinary Route
     | -- | The build could not write this folder, for this reason.
       CannotWrite FilePath String
+    | {- | The new WM binary, at this path, failed its check of the config's
+      values with @--check@, so it does not replace the WM that built
+      before.
+      -}
+      CheckFailed FilePath CheckFailure
     deriving stock (Eq, Show)
+
+-- | How the new WM's check of its config's values failed.
+type CheckFailure :: Type
+data CheckFailure
+    = {- | The config fails to load, and the check reports each error, in
+      its order.
+      -}
+      CheckFound (NonEmpty Diagnostic)
+    | {- | The check exited 0 or 1, as a check that ends does, but a line
+      of its report cannot be read, for this reason.
+      -}
+      CheckUnreadable String
+    | {- | The check ended without a report: it exited with this code, or
+      was killed by the signal of its negative, for this reason.
+      -}
+      CheckGaveNoReport Int String
+    | {- | The check did not finish within this many seconds, so the build
+      stopped it.
+      -}
+      CheckTimedOut Double
+    deriving stock (Eq, Show)
+
+{- | How long the new WM's check may run, in seconds, before the build
+stops it: a config value that never ends, or a main that waits before
+it calls wmonad, would hang the rebuild and the session's start. It is
+fixed, not a config value: at the session's start no config has loaded
+yet, and on mod+q the config under check would set its own guard.
+-}
+checkTimeLimit :: Double
+checkTimeLimit = 10
+
+{- | Whether a check that ran this many seconds, the second number, took
+more than half of its time limit, the first.
+-}
+checkIsSlow :: Double -> Double -> Bool
+checkIsSlow limit seconds = seconds > limit / 2
+
+{- | How the new WM's check went, from its exit code and its report's
+text, or why the report could not be read: nothing for a config that
+loads, which exits 0 with an empty report, and the failure otherwise. A
+check that exits 0 or 1 reports each error, and a line of its report
+that cannot be read is a report that does not read. A report that lists
+errors fails the check, whatever its exit code. A check that exits 0 or
+1 with no report, one that exits 1 and reports no error, and any other
+exit are checks that gave no report.
+-}
+judgeCheck :: ExitCode -> Either String String -> Maybe CheckFailure
+judgeCheck code report = case code of
+    ExitSuccess -> case readCheckReport <$> report of
+        Right (Right []) -> Nothing
+        _ -> Just (reported 0)
+    ExitFailure 1 -> Just (reported 1)
+    ExitFailure n
+        | n < 0 -> Just (CheckGaveNoReport n ("it was killed by signal " <> show (negate n)))
+        | otherwise -> Just (CheckGaveNoReport n ("it exited with code " <> show n))
+  where
+    reported :: Int -> CheckFailure
+    reported exitCode = case readCheckReport <$> report of
+        Right (Right found) -> maybe (CheckGaveNoReport exitCode "it reported no error") CheckFound (NonEmpty.nonEmpty found)
+        Right (Left unreadable) -> CheckUnreadable (unreadableMessage unreadable)
+        Left why -> CheckGaveNoReport exitCode ("its report could not be read: " <> why)
 
 -- | A build that made no WM: why, and where its build log is.
 type Failed :: Type
@@ -289,6 +389,7 @@ keepsLog :: BuildFailure -> Bool
 keepsLog = \case
     StepFailed{} -> True
     NoBinary{} -> True
+    CheckFailed{} -> True
     _ -> False
 
 {- | The word that names the kind of a failure in the result of
@@ -302,6 +403,11 @@ failureWord = \case
     StepFailed{} -> "step-failed"
     NoBinary{} -> "left-no-wm"
     CannotWrite{} -> "cannot-write"
+    CheckFailed _ failure -> case failure of
+        CheckFound{} -> "check-found-errors"
+        CheckUnreadable{} -> "check-unreadable"
+        CheckGaveNoReport{} -> "check-gave-no-report"
+        CheckTimedOut{} -> "check-timed-out"
 
 {- | The message for an event. Paths under the home folder, the first
 argument, show as @~@.
@@ -321,6 +427,19 @@ describeEvent home layout = \case
     StepStarted step -> Message Notice ("running " <> stepLine step)
     StepSucceeded step seconds ->
         Message Success (stepLine step <> ": done in " <> duration seconds)
+    CheckStarted binary -> Message Notice ("checking the config's values: " <> checkLine binary)
+    CheckSucceeded binary seconds -> Message Success (checkLine binary <> ": done in " <> duration seconds)
+    CheckFailedAfter binary seconds -> Message Notice (checkLine binary <> ": ended in " <> duration seconds)
+    CheckSlow binary seconds limit ->
+        Message
+            Warning
+            ( checkLine binary
+                <> ": took "
+                <> duration seconds
+                <> ", more than half of its "
+                <> duration limit
+                <> " time limit, past which the build fails. Look for a config value that is slow to compute."
+            )
     StartingLastGood ->
         Message
             Warning
@@ -380,7 +499,9 @@ describeEvent home layout = \case
         GhcRoute -> "with ghc, because it has no build script and no stack.yaml"
 
 {- | The message for a failed build: what failed, where, and what to do
-next. Paths under the home folder, the first argument, show as @~@.
+next. Paths under the home folder, the first argument, show as @~@. For
+a check that found errors in the config, it says how many, and
+'describeCheckErrors' gives each.
 -}
 describeFailure :: FilePath -> Layout -> Failed -> Message
 describeFailure home layout Failed{failedWhy, failedLog} =
@@ -417,6 +538,31 @@ describeFailure home layout Failed{failedWhy, failedLog} =
                 <> ". "
                 <> noBinaryWhy route
                 <> outputIn
+        CheckFailed binary (CheckFound found) ->
+            checkLine (short binary)
+                <> ": the config fails to load, with "
+                <> errorsWord (length found)
+                <> ", so the WM that built before stays."
+                <> outputIn
+        CheckFailed binary (CheckUnreadable why) ->
+            checkLine (short binary)
+                <> ": the new WM's check of its config wrote a report that wmonad cannot read, because "
+                <> why
+                <> ", so the WM that built before stays."
+                <> outputIn
+        CheckFailed binary (CheckTimedOut limit) ->
+            checkLine (short binary)
+                <> ": the new WM's check of its config did not finish within "
+                <> duration limit
+                <> ", so wmonad stopped it, and the WM that built before stays."
+                <> " Look for a config value that never ends, such as a list without end, or a main that waits before it calls wmonad."
+                <> outputIn
+        CheckFailed binary (CheckGaveNoReport _ why) ->
+            checkLine (short binary)
+                <> ": the new WM's check of its config ended without a report, because "
+                <> why
+                <> ", so the WM that built before stays."
+                <> outputIn
   where
     outputIn = maybe "" (\logPath -> " Its output is in " <> short logPath <> ".") failedLog
     config = layoutConfig layout
@@ -441,6 +587,37 @@ framedOutput home logPath =
     ( "--- build log, " <> shortPath home logPath <> " ---"
     , "--- end of the build log ---"
     )
+
+{- | A message for each error of the config that a failed check found,
+in its order: its code, its place in the config, what is wrong and what
+to do next. A failure of another kind has none.
+-}
+describeCheckErrors :: Failed -> [Message]
+describeCheckErrors Failed{failedWhy} = case failedWhy of
+    CheckFailed _ (CheckFound found) -> map (Message Failure . diagnosticWords) (NonEmpty.toList found)
+    _ -> []
+
+-- | The check of the WM binary at the path, as a person would type it.
+checkLine :: FilePath -> String
+checkLine binary = binary <> " --check"
+
+-- | A count of errors in words, such as @1 error@ or @3 errors@.
+errorsWord :: Int -> String
+errorsWord = \case
+    1 -> "1 error"
+    n -> show n <> " errors"
+
+{- | A diagnostic of the check as one sentence group: its code, its place
+in the config, what is wrong and what to do next.
+-}
+diagnosticWords :: Diagnostic -> String
+diagnosticWords diagnostic =
+    Text.unpack (renderCode (diagnosticCode diagnostic))
+        <> maybe "" (\(LogLocation file line) -> " at " <> Text.unpack file <> ":" <> show line) (diagnosticLocation diagnostic)
+        <> ": "
+        <> Text.unpack (diagnosticWhat diagnostic)
+        <> " "
+        <> Text.unpack (diagnosticNext diagnostic)
 
 -- | A path, with the home folder as @~@.
 shortPath :: FilePath -> FilePath -> FilePath

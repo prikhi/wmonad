@@ -11,12 +11,13 @@ module WMonad.Cli.Build.Run (
     searchPath,
     inspect,
     build,
+    buildWithin,
 ) where
 
 import Control.Exception (IOException, onException, try)
 import Control.Monad (when)
 import Data.ByteString qualified as BS
-import Data.Foldable (foldlM)
+import Data.Foldable (foldlM, traverse_)
 import Data.Kind (Type)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -32,6 +33,7 @@ import System.Directory (
     getPermissions,
     getXdgDirectory,
     makeAbsolute,
+    removeFile,
     removePathForcibly,
     renameDirectory,
     renameFile,
@@ -40,8 +42,10 @@ import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (splitSearchPath, takeDirectory, (</>))
 import System.IO (IOMode (AppendMode), withFile)
-import System.IO.Error (ioeGetErrorString, isPermissionError)
+import System.Posix.Signals (sigKILL, signalProcess)
 import System.Process.Typed (
+    ProcessConfig,
+    getPid,
     nullStream,
     proc,
     runProcess,
@@ -51,11 +55,15 @@ import System.Process.Typed (
     setStdout,
     setWorkingDir,
     useHandleOpen,
+    waitExitCode,
+    withProcessTerm,
  )
+import System.Timeout (timeout)
 import WMonad.Cli.Build (
-    BuildEvent (Building, LogNotKept, LogPathTaken, OldLogNotRemoved, ScriptSkipped, StepStarted, StepSucceeded),
-    BuildFailure (CannotWrite, MissingConfig, MissingTool, NoBinary, StepFailed),
+    BuildEvent (Building, CheckFailedAfter, CheckSlow, CheckStarted, CheckSucceeded, LogNotKept, LogPathTaken, OldLogNotRemoved, ScriptSkipped, StepStarted, StepSucceeded),
+    BuildFailure (CannotWrite, CheckFailed, MissingConfig, MissingTool, NoBinary, StepFailed),
     BuildScript (BuildScriptExecutable, BuildScriptNotExecutable, NoBuildScript),
+    CheckFailure (CheckGaveNoReport, CheckTimedOut),
     Failed (Failed),
     Folder (Folder, folderBuildScript),
     Layout (layoutConfig, layoutFailedLog, layoutFresh, layoutSlot),
@@ -64,7 +72,11 @@ import WMonad.Cli.Build (
     Step (stepArgs, stepTool),
     Tool (BuildScriptTool),
     buildLog,
+    checkIsSlow,
+    checkReport,
+    checkTimeLimit,
     choose,
+    judgeCheck,
     keepsLog,
     layoutFor,
     slotBinary,
@@ -72,6 +84,8 @@ import WMonad.Cli.Build (
     steps,
     toolName,
  )
+import WMonad.Runtime.Check (checkFlag)
+import WMonad.Runtime.Console (ioReason)
 
 -- | What the build reads from the world it runs in.
 type Environment :: Type
@@ -135,15 +149,25 @@ inspect config = do
         | otherwise = BuildScriptNotExecutable
 
 {- | Build the config, telling @report@ each event. Give the WM binary in
-the slot, or why the build made none. A failed build leaves the slot as
+the slot, or why the build made none. Before the new WM binary replaces
+the slot's, it checks its config's values with @--check@, in the config
+folder, and one whose config fails to load is a failed build, whose log
+holds what the check wrote on stderr. A failed build leaves the slot as
 it was. A build whose step fails, or whose steps leave no WM binary,
 moves its build log to the layout's 'layoutFailedLog'. So the next build
 does not empty it. A build that succeeds removes that log. A log that
 cannot move stays in the fresh folder, and a log that cannot be removed
-stays. Each is a warning event, and the build's own result stands.
+stays. Each is a warning event, and the build's own result stands. A
+check that runs past 'checkTimeLimit' is stopped, and the build fails.
 -}
 build :: Environment -> (BuildEvent -> IO ()) -> IO (Either Failed FilePath)
-build env report = do
+build = buildWithin checkTimeLimit
+
+{- | 'build', with the check stopped after this many seconds in place of
+'checkTimeLimit'.
+-}
+buildWithin :: Double -> Environment -> (BuildEvent -> IO ()) -> IO (Either Failed FilePath)
+buildWithin limit env report = do
     folder <- inspect (layoutConfig layout)
     when (folderBuildScript folder == BuildScriptNotExecutable) (report ScriptSkipped)
     built <- case choose folder of
@@ -181,7 +205,7 @@ build env report = do
         case result of
             Right code -> pure code
             -- The program could not start: its reason goes in the log.
-            Left (err :: IOException) -> ExitFailure 127 <$ logLine (show err)
+            Left (err :: IOException) -> ExitFailure 127 <$ logLine (program <> " could not start: " <> ioReason err)
     -- The log holds UTF-8, as the tools write it, whatever the locale.
     logLine line = BS.appendFile (buildLog (layoutFresh layout)) (TE.encodeUtf8 (T.pack (line <> "\n")))
     stepProcess program step output =
@@ -193,7 +217,40 @@ build env report = do
             $ proc program (stepArgs step)
     finish route = do
         made <- doesFileExist (slotBinary (layoutFresh layout))
-        if made then writing (layoutSlot layout) (replaceSlot layout) else pure (Left (NoBinary route))
+        if made
+            then check (slotBinary (layoutFresh layout)) >>= maybe (writing (layoutSlot layout) (replaceSlot layout)) (pure . Left . CheckFailed (slotBinary (layoutFresh layout)))
+            else pure (Left (NoBinary route))
+    -- The new WM's check of its config, with its report in a file of its
+    -- own and its stdout and stderr in the build log. It reports its time,
+    -- and a warning when it took more than half of its limit.
+    check binary = do
+        report (CheckStarted binary)
+        let written = checkReport (layoutFresh layout)
+        logLine ("$ " <> binary <> " " <> checkFlag <> " " <> written)
+        started <- getMonotonicTime
+        result <- withFile (buildLog (layoutFresh layout)) AppendMode (try . runWithin limit . checkProcess binary written)
+        seconds <- subtract started <$> getMonotonicTime
+        verdict <- case result of
+            Right (Just code) -> judgeCheck code <$> readReport written
+            -- It ran past its limit, and was killed.
+            Right Nothing -> pure (Just (CheckTimedOut limit))
+            -- The binary could not start: its reason goes in the log.
+            Left (err :: IOException) -> Just (CheckGaveNoReport 127 "it could not start") <$ logLine (binary <> " could not start: " <> ioReason err)
+        removeQuietly written
+        case verdict of
+            Nothing -> report (CheckSucceeded binary seconds)
+            -- Its failure names the limit it ran to.
+            Just (CheckTimedOut _) -> pure ()
+            Just _ -> report (CheckFailedAfter binary seconds)
+        when (checkIsSlow limit seconds) (report (CheckSlow binary seconds limit))
+        pure verdict
+    checkProcess binary written output =
+        setWorkingDir (layoutConfig layout)
+            . setEnv (envVariables env)
+            . setStdin nullStream
+            . setStdout (useHandleOpen output)
+            . setStderr (useHandleOpen output)
+            $ proc binary [checkFlag, written]
     kept = layoutFailedLog layout
     keepLog failure
         | keepsLog failure = do
@@ -222,11 +279,29 @@ build env report = do
 writing :: FilePath -> IO a -> IO (Either BuildFailure a)
 writing folder action = either (Left . CannotWrite folder . ioReason) Right <$> try action
 
--- | Why an IO action failed, in a person's words.
-ioReason :: IOException -> String
-ioReason err
-    | isPermissionError err = "permission denied"
-    | otherwise = ioeGetErrorString err
+{- | Run the process until it exits, and give its exit code, or kill it
+once it runs past this many seconds, wait for it, and give nothing.
+-}
+runWithin :: Double -> ProcessConfig () () () -> IO (Maybe ExitCode)
+runWithin limit config = withProcessTerm config $ \process -> do
+    ended <- timeout (round (limit * 1_000_000)) (waitExitCode process)
+    case ended of
+        Just code -> pure (Just code)
+        Nothing -> do
+            getPid process >>= traverse_ (signalProcess sigKILL)
+            Nothing <$ waitExitCode process
+
+{- | The text of the check's report at the path, or why it could not be
+read.
+-}
+readReport :: FilePath -> IO (Either String String)
+readReport path = either (Left . ioReason) (Right . T.unpack . TE.decodeUtf8Lenient) <$> try (BS.readFile path)
+
+{- | Remove the file at the path, if it is there. A file that cannot go
+stays: the next build empties its folder.
+-}
+removeQuietly :: FilePath -> IO ()
+removeQuietly path = either (\(_ :: IOException) -> ()) id <$> try (removeFile path)
 
 {- | Empty the fresh build folder, making it if it is missing. A slot that
 a stopped run left in @old@ goes back first.

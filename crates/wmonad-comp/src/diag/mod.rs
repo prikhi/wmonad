@@ -119,6 +119,14 @@ impl DiagnosticRing {
         }
     }
 
+    /// Raise each of `diagnostics`, in its order, as [`Self::raise`]
+    /// raises one.
+    pub fn raise_each(&mut self, diagnostics: impl IntoIterator<Item = Diagnostic>) {
+        for diagnostic in diagnostics {
+            self.raise(diagnostic);
+        }
+    }
+
     /// Keep `diagnostic`, and write its log record. A repeat within
     /// [`REPEAT_WINDOW`] of the same diagnostic's first coming bumps that
     /// one's count, and that one's texts become the repeat's: what went

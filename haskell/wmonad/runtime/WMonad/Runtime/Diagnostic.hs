@@ -16,6 +16,7 @@ module WMonad.Runtime.Diagnostic (
     Code (..),
     Severity (..),
     LogLocation (..),
+    wireLocation,
 
     -- * Showing a code
     renderCode,
@@ -35,20 +36,38 @@ module WMonad.Runtime.Diagnostic (
     logRecordThrew,
     logRecordOverBudget,
 
+    -- * The config's load
+    ValueFailure (..),
+    configValueFailed,
+    keyNotAKey,
+    keyBoundTwice,
+    keyReserved,
+
     -- * Showing a time span
     spanText,
 ) where
 
+import Data.Char (toUpper)
+import Data.Foldable (toList)
+import Data.Kind (Type)
 import Data.List (mapAccumL)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word32)
 import WMonad.Core.Budget (FaultBudget, StepBudget, faultBudgetFailures, faultBudgetWindow, stepBudgetMillis)
-import WMonad.Core.ConfigCode (Blame (blameLocation, blameSubject), Slot (ChoiceSlot, LayoutSlot), Subject, subjectText)
+import WMonad.Core.ConfigCode (Blame (blameLocation, blameSubject), Slot (ChoiceSlot, LayoutSlot), Subject, codePlace, subjectText)
+import WMonad.Core.Key (KeyError (keyErrorProblem, keyErrorText), KeyProblem (UnknownName), keyErrorMessage, keyText)
+import WMonad.Core.Keymap (
+    Binding (bindingAction, bindingDescription, bindingKey),
+    ReservedBinding (ReservedBinding, reservedBinding, reservedChord),
+    ReservedChord (QuitChord, RestartChord, RevertChord),
+    TwiceBound (TwiceBound, twiceAgain, twiceFirst, twiceKey),
+    reservedChordOf,
+ )
 import WMonad.Core.Log (Location (Location, locationFile, locationLine))
 import WMonad.Core.Model.Tag (TagId (tagName, tagOutput), outputIdText, tagNameText)
 import WMonad.Protocol.Generated.Diagnostics (
-    Code (CodeFaultBudgetSpent, CodeHelloRefused, CodeLogRecordOverBudget, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited),
+    Code (CodeConfigValueRanPast, CodeConfigValueThrew, CodeFaultBudgetSpent, CodeHelloRefused, CodeKeyBoundTwice, CodeKeyNotAKey, CodeKeyReserved, CodeKeyUnknownName, CodeLogRecordOverBudget, CodeLogRecordThrew, CodeStepOverBudget, CodeStepThrew, CodeWmExited),
     Diagnostic (Diagnostic, diagnosticCode, diagnosticLocation, diagnosticNext, diagnosticOutput, diagnosticSeverity, diagnosticSubject, diagnosticWhat),
     Severity (SeverityError, SeverityWarning),
  )
@@ -119,7 +138,7 @@ threwDiagnostic step by at what =
 
 -- | Where the config made the blamed code, on the wire.
 blameWireLocation :: Blame -> Maybe LogLocation
-blameWireLocation = fmap (\Location{locationFile, locationLine} -> LogLocation locationFile locationLine) . blameLocation
+blameWireLocation = fmap wireLocation . blameLocation
 
 {- | The error diagnostic for a step that ran past its time budget. When
 the budget stopped it in config code, its subject is the diagnostic's,
@@ -265,6 +284,144 @@ logRecordOverBudget location =
         , diagnosticSubject = Nothing
         , diagnosticOutput = Nothing
         }
+
+-- | How a value of the config failed when the WM's load forced it.
+type ValueFailure :: Type
+data ValueFailure
+    = -- | It threw, with this error's text.
+      ValueThrew !Text
+    | -- | It ran past this step budget, so the load stopped it.
+      ValueRanPast !StepBudget
+    deriving stock (Eq, Show)
+
+{- | The error diagnostic for a value of the config, as @what@ names it,
+that failed when the WM's load forced it, at the place of the binding
+that holds it, if a binding does. A throw and a run past the step budget
+have codes of their own. An error's text is cut to 'whatCap' characters.
+The config fails to load.
+-}
+configValueFailed :: Text -> Maybe Location -> ValueFailure -> Diagnostic
+configValueFailed what place failure =
+    Diagnostic
+        { diagnosticCode = case failure of
+            ValueThrew _ -> CodeConfigValueThrew
+            ValueRanPast _ -> CodeConfigValueRanPast
+        , diagnosticSeverity = SeverityError
+        , diagnosticWhat = case failure of
+            ValueThrew err -> capitalized what <> " threw when the WM loaded the config, so the config fails to load: " <> cut err
+            ValueRanPast budget -> capitalized what <> " ran past the step budget of " <> spanText (stepBudgetMillis budget) <> " when the WM loaded the config, so the config fails to load."
+        , diagnosticNext = "Fix " <> what <> " so that it gives a value, then rebuild the config."
+        , diagnosticLocation = wireLocation <$> place
+        , diagnosticSubject = Just what
+        , diagnosticOutput = Nothing
+        }
+
+{- | The error diagnostic for a binding whose key is a plain string that
+is no key, with the binding's description and the place the config made
+it. A keysym name that xkbcommon does not have has a code of its own. The
+config fails to load.
+-}
+keyNotAKey :: Text -> Maybe Location -> KeyError -> Diagnostic
+keyNotAKey description place err =
+    Diagnostic
+        { diagnosticCode = case keyErrorProblem err of
+            UnknownName _ -> CodeKeyUnknownName
+            _ -> CodeKeyNotAKey
+        , diagnosticSeverity = SeverityError
+        , diagnosticWhat = "The key of " <> bindingAt place <> " is " <> keyErrorMessage err <> " So the config fails to load."
+        , diagnosticNext = "Write the key as the message says, then rebuild the config."
+        , diagnosticLocation = wireLocation <$> place
+        , diagnosticSubject = Just (subjectOf (keyErrorText err) description)
+        , diagnosticOutput = Nothing
+        }
+
+{- | The error diagnostic for a key that more than one binding binds, at
+the first binding's place. A diagnostic has one place, so its text names
+the place of each binding. It also names the key of each later binding
+that the config wrote in another way. When the key is a reserved chord,
+the next step says to give every binding another key. The config fails to
+load.
+-}
+keyBoundTwice :: TwiceBound -> Diagnostic
+keyBoundTwice TwiceBound{twiceFirst, twiceAgain, twiceKey} =
+    Diagnostic
+        { diagnosticCode = CodeKeyBoundTwice
+        , diagnosticSeverity = SeverityError
+        , diagnosticWhat = "The key " <> written <> normalized <> " is bound more than once, so the config fails to load: by " <> bindingAt (placeOf twiceFirst) <> ", then by " <> listed (map later (toList twiceAgain)) <> "."
+        , diagnosticNext = case reservedChordOf twiceKey of
+            -- Any binding of a reserved chord fails the load, so none of them can stay.
+            Just _ -> "Give every binding of the key another key, since the compositor keeps this chord for itself, then rebuild the config."
+            Nothing -> "Keep one of the key's bindings, and give each other one another key, then rebuild the config."
+        , diagnosticLocation = wireLocation <$> placeOf twiceFirst
+        , diagnosticSubject = Just (bindingSubject twiceFirst)
+        , diagnosticOutput = Nothing
+        }
+  where
+    written = keyText (bindingKey twiceFirst)
+    normalized
+        | keyText twiceKey == written = ""
+        | otherwise = ", which is " <> keyText twiceKey <> ","
+    later binding
+        | keyText (bindingKey binding) == written = bindingAt (placeOf binding)
+        | otherwise = bindingAt (placeOf binding) <> " as " <> keyText (bindingKey binding)
+
+-- | The texts as a list in a sentence: joined with commas, and "and" before the last.
+listed :: [Text] -> Text
+listed texts = case reverse texts of
+    lastText : earlier@(_ : _) -> Text.intercalate ", " (reverse earlier) <> " and " <> lastText
+    _ -> mconcat texts
+
+{- | The error diagnostic for a chord the compositor keeps for itself, at
+the place of its first binding. The config fails to load.
+-}
+keyReserved :: ReservedBinding -> Diagnostic
+keyReserved ReservedBinding{reservedBinding, reservedChord} =
+    Diagnostic
+        { diagnosticCode = CodeKeyReserved
+        , diagnosticSeverity = SeverityError
+        , diagnosticWhat = "The key " <> keyText (bindingKey reservedBinding) <> " of " <> bindingAt (placeOf reservedBinding) <> " is a chord the compositor keeps for itself: " <> chordWork <> ". So the config fails to load."
+        , diagnosticNext = "Bind another key, then rebuild the config."
+        , diagnosticLocation = wireLocation <$> placeOf reservedBinding
+        , diagnosticSubject = Just (bindingSubject reservedBinding)
+        , diagnosticOutput = Nothing
+        }
+  where
+    chordWork = case reservedChord of
+        RestartChord -> "it rebuilds the config and restarts the WM"
+        QuitChord -> "it ends the session"
+        RevertChord -> "it goes back to the last good config"
+
+-- | Where the config made the binding, if the call stack held it.
+placeOf :: Binding -> Maybe Location
+placeOf = codePlace . bindingAction
+
+{- | A binding as a diagnostic's subject: its key as the config wrote it,
+in double quotes, then its description in parentheses, if it has one.
+-}
+bindingSubject :: Binding -> Text
+bindingSubject binding = subjectOf (keyText (bindingKey binding)) (bindingDescription binding)
+
+-- | A key's text in double quotes, then a description in parentheses, if it is not empty.
+subjectOf :: Text -> Text -> Text
+subjectOf written description
+    | Text.null description = quotedKey
+    | otherwise = quotedKey <> " (" <> description <> ")"
+  where
+    quotedKey = "\"" <> written <> "\""
+
+-- | A binding as a user reads it: at its place in the source, if it has one.
+bindingAt :: Maybe Location -> Text
+bindingAt = maybe "a binding" (\Location{locationFile, locationLine} -> "the binding at " <> locationFile <> ":" <> Text.pack (show locationLine))
+
+-- | A place in the source, on the wire.
+wireLocation :: Location -> LogLocation
+wireLocation Location{locationFile, locationLine} = LogLocation locationFile locationLine
+
+-- | The text with its first letter in upper case, to start a sentence.
+capitalized :: Text -> Text
+capitalized text = case Text.uncons text of
+    Just (first, rest) -> Text.cons (toUpper first) rest
+    Nothing -> text
 
 {- | Milliseconds as a time span that @wmonad log --since@ takes: each
 whole unit from the largest down, with no space, such as @50ms@, @1m@ or

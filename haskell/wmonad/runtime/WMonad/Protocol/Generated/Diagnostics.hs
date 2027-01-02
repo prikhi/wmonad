@@ -143,6 +143,72 @@ data Code
       source as its location, if it has one.
       -}
       CodeLogRecordOverBudget
+    | {- | A binding\'s key is a plain string that is no key, such as \"M-Q-x\". The
+      WM\'s load raises it, with the string and what is wrong with it, and the
+      place the config made the binding as its location. The config fails to
+      load: the rebuild\'s check keeps the old WM, and a WM that starts with
+      it exits after its first answer.
+      -}
+      CodeKeyNotAKey
+    | {- | A binding\'s key is a plain string with a keysym name in angle brackets
+      that xkbcommon does not have, such as \"M-\<Rteurn\>\". The WM\'s load
+      raises it, as for a string that is no key, above, and the config fails
+      to load the same way.
+      -}
+      CodeKeyUnknownName
+    | {- | More than one binding has the same key once each is normalized. A
+      keysym with a lower case form becomes that form with Shift, so \"M-A\"
+      and \"M-S-a\" are one key. The WM\'s load raises it once for each such
+      key, with the first binding\'s place as its location. A diagnostic has
+      one location, so its text names the place of each later binding.
+      The config fails to load as for a string that is no key, above.
+      -}
+      CodeKeyBoundTwice
+    | {- | A binding\'s key is a chord the compositor keeps for itself: mod+q,
+      mod+shift+q or ctrl+mod+Escape. The WM\'s load raises it once for each
+      such key, with its first binding\'s place as its location. The config
+      fails to load as for a string that is no key, above.
+      -}
+      CodeKeyReserved
+    | {- | A value of the config threw when the WM\'s load forced it. Such a value
+      is the config itself, its tags, its layouts and their names, or a
+      binding\'s action, key, description or group. The WM\'s load raises it.
+      Its subject is what threw, and its location is the binding\'s place when
+      a binding threw. The config fails to load as for a string that is no
+      key, above.
+      -}
+      CodeConfigValueThrew
+    | {- | The new WM\'s check of its config failed and gave no diagnostic the
+      compositor could read. The check is its --check run, on mod+q or at the
+      session\'s start. It ended without a report, as when it crashed, was
+      killed or could not start. Or it wrote a report that does not read, or
+      the lines of its diagnostics did not come whole.
+
+      On mod+q the old WM keeps running. At the session\'s start the last WM
+      that built starts. The compositor raises it, with what says which. Its
+      next step names the kept build log, which holds the check\'s stdout and
+      stderr. A check whose diagnostics read raises no code of its own: each of
+      them enters the ring.
+      -}
+      CodeBuildCheckFailed
+    | {- | A value of the config ran past the config\'s step budget when the WM\'s
+      load forced it, so the load stopped it. It covers each value the code
+      for a value that threw, above, names. The WM\'s load raises it. Its
+      subject and its location are as for a throw. A throw and a run past the
+      budget count apart. The config fails to load as for a string that is no
+      key, above.
+      -}
+      CodeConfigValueRanPast
+    | {- | The new WM\'s check of its config did not finish within the front door\'s
+      time limit, so the front door stopped it. The check is its --check run,
+      on mod+q or at the session\'s start. On mod+q the old WM keeps running.
+      At the session\'s start the last WM that built starts.
+
+      The compositor raises it, with a next step that names what to look for.
+      That is a config value that never ends, or a main that waits before it
+      calls wmonad. The next step also names the kept build log.
+      -}
+      CodeBuildCheckTimedOut
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
 instance Wire.Numbered Code where
@@ -161,6 +227,14 @@ instance Wire.Numbered Code where
     number CodeBuildNoResult = 12
     number CodeBuildDidNotStart = 13
     number CodeLogRecordOverBudget = 14
+    number CodeKeyNotAKey = 15
+    number CodeKeyUnknownName = 16
+    number CodeKeyBoundTwice = 17
+    number CodeKeyReserved = 18
+    number CodeConfigValueThrew = 19
+    number CodeBuildCheckFailed = 20
+    number CodeConfigValueRanPast = 21
+    number CodeBuildCheckTimedOut = 22
 
 instance Wire.Since Code where
     since CodeStepThrew = 5
@@ -178,6 +252,14 @@ instance Wire.Since Code where
     since CodeBuildNoResult = 7
     since CodeBuildDidNotStart = 7
     since CodeLogRecordOverBudget = 7
+    since CodeKeyNotAKey = 8
+    since CodeKeyUnknownName = 8
+    since CodeKeyBoundTwice = 8
+    since CodeKeyReserved = 8
+    since CodeConfigValueThrew = 8
+    since CodeBuildCheckFailed = 8
+    since CodeConfigValueRanPast = 8
+    since CodeBuildCheckTimedOut = 8
 
 instance Wire.Wire Code where
     encodeWire = Wire.enumValue . Wire.number
@@ -197,6 +279,14 @@ instance Wire.Wire Code where
         12 -> Just CodeBuildNoResult
         13 -> Just CodeBuildDidNotStart
         14 -> Just CodeLogRecordOverBudget
+        15 -> Just CodeKeyNotAKey
+        16 -> Just CodeKeyUnknownName
+        17 -> Just CodeKeyBoundTwice
+        18 -> Just CodeKeyReserved
+        19 -> Just CodeConfigValueThrew
+        20 -> Just CodeBuildCheckFailed
+        21 -> Just CodeConfigValueRanPast
+        22 -> Just CodeBuildCheckTimedOut
         _ -> Nothing
 
 -- | How severe a diagnostic is.

@@ -5,22 +5,24 @@ the steps it runs, the build into the generation slot with fake tools on
 module FrontDoorTest (tests, standIns) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
-import Control.Exception (finally)
+import Control.Exception (IOException, finally)
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as BS
+import Data.ByteString.Lazy qualified as BL
 import Data.ByteString.Lazy.Char8 qualified as BLC
 import Data.Char (chr, ord)
 import Data.Foldable (for_)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.String (fromString)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Word (Word8)
-import GHC.Stack (HasCallStack)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getPermissions, removeFile, setOwnerWritable, setPermissions)
+import GHC.Stack (HasCallStack, SrcLoc (SrcLoc), fromCallSiteList)
+import System.Directory (createDirectoryIfMissing, createFileLink, doesDirectoryExist, doesFileExist, findExecutable, getPermissions, removeFile, setOwnerWritable, setPermissions)
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, (</>))
@@ -28,19 +30,36 @@ import System.IO (hGetLine)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (createNamedPipe)
 import System.Posix.IO (OpenMode (WriteOnly), closeFd, defaultFileFlags, fdWrite, openFd)
+import System.Posix.Signals (nullSignal, signalProcess)
+import System.Posix.Types (CPid)
 import System.Process.Typed (createPipe, getStdout, readProcessStdout, setStdout, setWorkingDir, waitExitCode, withProcessTerm)
-import Test.Assert (assertAll, assertContains, assertLeft, assertLeft_, assertMatch, assertNotContains, assertOne, assertRight, assertRight_, matching, satisfying)
+import Test.Assert (assertAll, assertContains, assertJust, assertLeft, assertLeft_, assertLength, assertMatch, assertMatch_, assertNotContains, assertNothing, assertOne, assertPredicate, assertRight, assertRight_, assertThrows, matching, satisfying)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
+import Text.Read (readMaybe)
 import WMonad.Cli (Backend (Nested), Command (Start), parseCommand, stockWmRole)
 import WMonad.Cli.Build
-import WMonad.Cli.Build.Run (Environment (..), build, configDirVariable, layoutOf)
+import WMonad.Cli.Build.Run (Environment (..), buildWithin, configDirVariable, layoutOf)
 import WMonad.Cli.Main qualified as Cli
 import WMonad.Cli.Start (asciiLine, buildResult, compositorName, messageObject, start)
+import WMonad.Core (Config (configKeys, configStepBudget), defaultConfig)
+import WMonad.Core.Budget (stepBudget)
+import WMonad.Core.ConfigCode (configCode)
+import WMonad.Core.Key (KeyError (KeyError), KeyProblem (NotOneKey, UnknownName), modKey, (#))
+import WMonad.Core.Keymap (Binding (Binding, bindingAction, bindingDescription, bindingGroup, bindingKey), bind)
+import WMonad.Core.Keysyms (xK_x)
+import WMonad.Core.Log (Location (Location))
+import WMonad.Protocol.Wire (toBytes)
+import WMonad.Runtime.Check (reportLine)
+import WMonad.Runtime.Diagnostic (Diagnostic, keyNotAKey)
 import WMonad.Runtime.Hello (helloBytes)
+import WMonad.Runtime.Hex (hex)
+import WMonad.Runtime.Run (runWm)
+import WMonad.Test (valid)
 import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (withinDeadline)
-import WMonad.Test.FakeTool (Call (Call, callArgs, callFolder), fakeToolCalls, writeFakeTool, writesAfterFlag, writesFirstArgument)
+import WMonad.Test.FakeTool (Call (Call, callArgs, callFolder), fakeToolCalls, writeExecutable, writeFakeTool, writesFakeAfterFlag, writesFakeToFirstArgument)
+import WMonad.Test.Golden (typedGoldenIO)
 import WMonad.Test.Socket (recvExactly)
 import WMonad.Test.StandIn (roleProcess, runRole, withStandIn)
 
@@ -55,6 +74,7 @@ tests =
         , testCase "paths under the home folder show as ~" homePaths
         , testCase "each kind of failure has a word of its own, and only a failed step or steps that leave no WM binary keep a log" failureWords
         , testCase "a failed step's message gives its time as wmonad log --since takes one, and names the kept log" failedStepMessage
+        , testCase "a failed check's message gives each diagnostic, and says why a check gave no report" failedCheckMessage
         , -- These run fake tools as child processes.
           localOption (mkTimeout 10_000_000) $
             testGroup
@@ -65,6 +85,7 @@ tests =
                 , testCase "a build script that is not executable is skipped with a warning" scriptSkipped
                 , testCase "a missing tool is refused by name" missingTool
                 , testCase "a failed step keeps the slot and logs the tool's output" failedStep
+                , testCase "a tool that cannot start fails its step, and its log says why in words" toolCannotStart
                 , testCase "a failed build's log stays at its fixed path through a build that runs no tool, until a build succeeds" keptLog
                 , testCase "a failed build whose log cannot be kept keeps its own failure, with its log in the fresh folder" logNotKept
                 , testCase "a good build whose old kept log cannot be removed still gives its WM" oldLogNotRemoved
@@ -76,6 +97,16 @@ tests =
                 , testCase "a state folder that cannot be written is refused" cannotWrite
                 , testCase "a slot that a stopped run left behind comes back" strandedSlot
                 , testCase "stack missing is refused with the stack route's advice" missingStack
+                , testCase "a new WM whose config fails its check keeps the old WM, with each diagnostic and the check's stderr kept" checkFinds
+                , testCase "a new WM whose check crashes keeps the old WM" checkCrashes
+                , testCase "a new WM killed during its check keeps the old WM" checkKilled
+                , testCase "a new WM that cannot start its check keeps the old WM, and its log says why in words" checkCannotStart
+                , testCase "a new WM whose check report cannot be read keeps the old WM" checkUnreadable
+                , testCase "a new WM that reports no error but exits 1 keeps the old WM" checkReportsNothing
+                , testCase "a new WM whose check exits 0 but writes no report keeps the old WM" checkPassesWithoutReport
+                , testCase "a new WM whose check exits 0 but lists errors keeps the old WM, with each error" checkPassesListingErrors
+                , testCase "a config that prints before its check still reports each error" checkAfterPrinting
+                , testCase "a new WM whose check never ends is stopped at its time limit, and the old WM stays" checkNeverEnds
                 ]
         , localOption (mkTimeout 10_000_000) $
             testGroup
@@ -96,6 +127,13 @@ tests =
                 , testCase "a missing compositor exits 1 before any build" exitsWithoutCompositor
                 , testCase "wmonad build --json reports each step, then the WM that built" buildJsonBuilt
                 , testCase "wmonad build --json reports a failed build with its log, and exits 1" buildJsonFailed
+                , testCase "wmonad build --json reports a failed check with each diagnostic, and exits 1" buildJsonCheckFailed
+                , testCase "wmonad build --json reports a check that exits 0 with no report as one that gave none" buildJsonCheckWithoutReport
+                , testCase "wmonad build --json keeps a report line too long for the compositor out of its result" buildJsonLongUnreadableLine
+                , buildJsonHundredErrors
+                , testCase "a failed check at the session's start starts the last WM that built" startsLastGoodAfterCheck
+                , testCase "a check at the session's start that finds a hundred errors hands the compositor each" startHandsOverEachCheckError
+                , testCase "a check report that the session's start cannot write gets a warning that says why in words" startReportNotWritten
                 , testCase "wmonad build --json with no config says so, names the stock WM, and exits 1" buildJsonNoConfig
                 , testCase "wmonad build --json writes each step as it happens" buildJsonStreams
                 , testCase "WMONAD_CONFIG_DIR names the config folder in place of XDG's" configDirNamesFolder
@@ -158,7 +196,7 @@ fake tools, which is the whole @PATH@.
 type Scratch :: Type
 type Scratch = (Environment, FilePath)
 
-withScratch :: (Scratch -> IO a) -> IO a
+withScratch :: (HasCallStack) => (Scratch -> IO a) -> IO a
 withScratch test = withSystemTempDirectory "wmonad-front-door" $ \home -> do
     let env =
             Environment
@@ -168,6 +206,9 @@ withScratch test = withSystemTempDirectory "wmonad-front-door" $ \home -> do
                 , envVariables = [("PATH", home </> "bin")]
                 }
     mapM_ (createDirectoryIfMissing True) [envConfig env, home </> "bin"]
+    -- A fake build tool makes its fake WM executable with the test's own chmod.
+    chmod <- assertJust "chmod on the test's PATH" =<< findExecutable "chmod"
+    createFileLink chmod (home </> "bin" </> "chmod")
     test (env, home </> "bin")
 
 -- | Write a config file into the scratch config folder.
@@ -176,18 +217,32 @@ configFile env name = writeFile (envConfig env </> name)
 
 -- | Build, and give the result with every event reported.
 buildIn :: Environment -> IO (Either Failed FilePath, [BuildEvent])
-buildIn env = do
+buildIn = buildInWithin checkTimeLimit
+
+-- | 'buildIn', with the check stopped after this many seconds.
+buildInWithin :: Double -> Environment -> IO (Either Failed FilePath, [BuildEvent])
+buildInWithin limit env = do
     events <- newTVarIO []
-    result <- build env (\event -> atomically (modifyTVar' events (event :)))
+    result <- buildWithin limit env (\event -> atomically (modifyTVar' events (event :)))
     (,) result . reverse <$> readTVarIO events
 
 -- | Each event, without the seconds a step took.
 withoutTimes :: [BuildEvent] -> [BuildEvent]
-withoutTimes = map (\case StepSucceeded step _ -> StepSucceeded step 0; event -> event)
+withoutTimes = map (\case StepSucceeded step _ -> StepSucceeded step 0; CheckSucceeded binary _ -> CheckSucceeded binary 0; CheckFailedAfter binary _ -> CheckFailedAfter binary 0; event -> event)
 
 -- | A fake ghc that writes a WM where @-o@ says.
 fakeGhc :: FilePath -> IO FilePath
-fakeGhc bin = writeFakeTool bin "ghc" (writesAfterFlag "-o" "new wm")
+fakeGhc bin = writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" (fakeWm "new wm"))
+
+{- | The body of a fake WM named @name@: a comment that names it, then an
+exit with 0, so its check of its config passes, with an empty report.
+-}
+fakeWm :: String -> String
+fakeWm name = "# " <> name <> "\nif [ \"$1\" = --check ]; then : > \"$2\"; fi\nexit 0"
+
+-- | The WM binary at the path is the fake WM named @name@.
+isWm :: (HasCallStack) => String -> FilePath -> Assertion
+isWm name path = readFile path >>= assertContains "the WM binary" ("# " <> name <> "\n")
 
 ghcBuild :: Assertion
 ghcBuild = withScratch $ \(env, bin) -> do
@@ -198,11 +253,17 @@ ghcBuild = withScratch $ \(env, bin) -> do
         slot = layoutSlot layout
     built <- assertRight "the ghc build" result
     built @?= slotBinary slot
-    readFile built >>= (@?= "new wm")
+    isWm "new wm" built
     calls <- fakeToolCalls ghc
     calls @?= map (Call (envConfig env) . stepArgs) (NonEmpty.toList (steps GhcRoute layout))
+    -- The new WM checked its config in the config folder, before it moved
+    -- into the slot, with a report in the fresh folder, which then went.
+    fakeToolCalls built >>= (@?= [Call (envConfig env) ["--check", checkReport (layoutFresh layout)]])
+    doesFileExist (checkReport slot) >>= (@?= False)
     let step = NonEmpty.head (steps GhcRoute layout)
-    withoutTimes events @?= [Building GhcRoute, StepStarted step, StepSucceeded step 0]
+        fresh = slotBinary (layoutFresh layout)
+    -- A quick check reports its time, and no warning that it was slow.
+    withoutTimes events @?= [Building GhcRoute, StepStarted step, StepSucceeded step 0, CheckStarted fresh, CheckSucceeded fresh 0]
     readFile (buildLog slot) >>= assertContains "the slot's build log" "$ ghc --make wmonad.hs -threaded -fno-omit-yields"
     doesDirectoryExist (layoutFresh layout) >>= (@?= False)
 
@@ -210,11 +271,11 @@ stackBuild :: Assertion
 stackBuild = withScratch $ \(env, bin) -> do
     configFile env "wmonad.hs" "main = pure ()"
     configFile env "stack.yaml" "snapshot: lts"
-    stack <- writeFakeTool bin "stack" (writesAfterFlag "-o" "stack wm")
+    stack <- writeFakeTool bin "stack" (writesFakeAfterFlag "-o" (fakeWm "stack wm"))
     ghc <- fakeGhc bin
     (result, _) <- buildIn env
     built <- assertRight "the stack build" result
-    readFile built >>= (@?= "stack wm")
+    isWm "stack wm" built
     calls <- fakeToolCalls stack
     calls @?= map (Call (envConfig env) . stepArgs) (NonEmpty.toList (steps StackRoute (layoutOf env)))
     fakeToolCalls ghc >>= (@?= [])
@@ -222,11 +283,11 @@ stackBuild = withScratch $ \(env, bin) -> do
 scriptBuild :: Assertion
 scriptBuild = withScratch $ \(env, bin) -> do
     configFile env "stack.yaml" "snapshot: lts"
-    script <- writeFakeTool (envConfig env) "build" (writesFirstArgument "script wm")
+    script <- writeFakeTool (envConfig env) "build" (writesFakeToFirstArgument (fakeWm "script wm"))
     ghc <- fakeGhc bin
     (result, events) <- buildIn env
     built <- assertRight "the script build" result
-    readFile built >>= (@?= "script wm")
+    isWm "script wm" built
     fakeToolCalls script >>= (@?= [Call (envConfig env) [slotBinary (layoutFresh (layoutOf env))]])
     fakeToolCalls ghc >>= (@?= [])
     take 1 events @?= [Building ScriptRoute]
@@ -276,6 +337,23 @@ failedStep = withScratch $ \(env, bin) -> do
     readFile (layoutFailedLog (layoutOf env))
         >>= assertContains "the kept build log" "Variable not in scope: oops"
     doesFileExist (buildLog (layoutFresh (layoutOf env))) >>= (@?= False)
+
+{- | A tool whose interpreter is missing cannot start: its step fails with
+127, and the kept log says why in words, never GHC's form of the error
+with the functions that raised it.
+-}
+toolCannotStart :: Assertion
+toolCannotStart = withScratch $ \(env, bin) -> do
+    configFile env "wmonad.hs" "main = pure ()"
+    let ghc = bin </> "ghc"
+    writeExecutable ghc "#!/nonexistent/interpreter\n"
+    (result, _) <- buildIn env
+    failure <- assertLeft "the build whose tool cannot start" result
+    assertMatch "the failure" (matching "a failed step that exited 127" (\case StepFailed _ 127 _ -> Just (); _ -> Nothing)) (failedWhy failure)
+    kept <- readFile (layoutFailedLog (layoutOf env))
+    assertContains "the kept build log" (ghc <> " could not start: does not exist") kept
+    for_ ["posix_spawn", "exec", "(No such file"] $ \shown ->
+        assertNotContains "the kept build log" shown kept
 
 {- | A failed build's log outlives the next build that runs no tool, whose
 fresh folder is emptied, and the next build that succeeds removes it.
@@ -337,7 +415,7 @@ oldLogNotRemoved = withScratch $ \(env, bin) -> do
     setPermissions logs (setOwnerWritable False writable)
     (built, events) <- buildIn env `finally` setPermissions logs writable
     wm <- assertRight "the build that succeeds" built
-    readFile wm >>= (@?= "new wm")
+    isWm "new wm" wm
     [path | OldLogNotRemoved path _ <- events] @?= [layoutFailedLog (layoutOf env)]
     -- Positive control: writable again, the next good build removes it.
     (again, _) <- buildIn env
@@ -394,9 +472,19 @@ failedStepMessage = do
 
 failureWords :: Assertion
 failureWords = do
-    let failures = [MissingConfig, MissingTool GhcRoute GhcTool, StepFailed (Step GhcTool []) 1 0, NoBinary GhcRoute, CannotWrite "/f" "full"]
-    map failureWord failures @?= ["missing-config", "tool-missing", "step-failed", "left-no-wm", "cannot-write"]
-    map keepsLog failures @?= [False, False, True, True, False]
+    let failures =
+            [ MissingConfig
+            , MissingTool GhcRoute GhcTool
+            , StepFailed (Step GhcTool []) 1 0
+            , NoBinary GhcRoute
+            , CannotWrite "/f" "full"
+            , CheckFailed "/wm" (CheckFound checkErrors)
+            , CheckFailed "/wm" (CheckUnreadable "a line is not hexadecimal")
+            , CheckFailed "/wm" (CheckGaveNoReport 3 "it exited with code 3")
+            , CheckFailed "/wm" (CheckTimedOut 10)
+            ]
+    map failureWord failures @?= ["missing-config", "tool-missing", "step-failed", "left-no-wm", "cannot-write", "check-found-errors", "check-unreadable", "check-gave-no-report", "check-timed-out"]
+    map keepsLog failures @?= [False, False, True, True, False, True, True, True, True]
 
 noBinary :: Assertion
 noBinary = withScratch $ \(env, _) -> do
@@ -432,7 +520,7 @@ replaces = withScratch $ \(env, bin) -> do
     _ <- fakeGhc bin
     (result, _) <- buildIn env
     assertRight "the second build" result >>= (@?= old)
-    readFile old >>= (@?= "new wm")
+    isWm "new wm" old
     doesDirectoryExist (envState env </> "generations" </> "old") >>= (@?= False)
 
 cannotWrite :: Assertion
@@ -479,11 +567,397 @@ missingStack = withScratch $ \(env, bin) -> do
         "remove stack.yaml to build with plain ghc"
         (messageText (describeFailure (envHome env) (layoutOf env) failure))
 
+-- | Two diagnostics a check reports: a string that is no key, and a reserved chord.
+checkErrors :: NonEmpty Diagnostic
+checkErrors =
+    keyNotAKey (T.pack "bad string") (Just (Location (T.pack "wmonad.hs") 3)) (KeyError (T.pack "M-Q-x") NotOneKey)
+        :| [keyNotAKey (T.pack "misspelt") (Just (Location (T.pack "wmonad.hs") 4)) (KeyError (T.pack "M-<Rteurn>") (UnknownName (T.pack "Rteurn")))]
+
+{- | The body of a fake WM whose check writes @report@, each line of it,
+in the report its second argument names, a line on stdout and a line on
+stderr, and exits with @code@. Any other run exits with 0.
+-}
+checkingWm :: [String] -> Int -> String
+checkingWm report code =
+    unlines
+        [ "# checking wm"
+        , "if [ \"$1\" = --check ]; then"
+        , "  : > \"$2\""
+        , concatMap (\line -> "  echo '" <> line <> "' >> \"$2\"\n") report <> "  echo 'the check printed this'\n  echo 'the check says why' >&2"
+        , "  exit " <> show code
+        , "fi"
+        , "exit 0"
+        ]
+
+{- | Build with a fake ghc that makes a WM of the body, over an earlier WM,
+and give the failure, the old WM and the kept log's text.
+-}
+buildChecking :: (HasCallStack) => String -> Scratch -> IO (Failed, FilePath, String)
+buildChecking body (env, bin) = do
+    configFile env "wmonad.hs" "main = pure ()"
+    old <- earlierWm env
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" body)
+    (result, events) <- buildIn env
+    failure <- assertLeft "the build whose check fails" result
+    -- A check that ended reports its time, as one that passes does.
+    let fresh = slotBinary (layoutFresh (layoutOf env))
+    assertOne "the time of the check" [binary | CheckFailedAfter binary _ <- events] >>= (@?= fresh)
+    -- The old WM stays in the slot.
+    readFile old >>= (@?= "old wm")
+    failedLog failure @?= Just (layoutFailedLog (layoutOf env))
+    kept <- readFile (layoutFailedLog (layoutOf env))
+    assertContains "the kept build log" ("$ " <> slotBinary (layoutFresh (layoutOf env)) <> " --check") kept
+    pure (failure, old, kept)
+
+checkFinds :: Assertion
+checkFinds = withScratch $ \scratch@(env, _) -> do
+    (failure, _, kept) <- buildChecking (checkingWm (map reportLine (NonEmpty.toList checkErrors)) 1) scratch
+    failedWhy failure @?= CheckFailed (slotBinary (layoutFresh (layoutOf env))) (CheckFound checkErrors)
+    -- Its stdout and stderr go in the build log.
+    for_ ["the check printed this", "the check says why"] $ \line -> assertContains "the kept build log" line kept
+
+checkCrashes :: Assertion
+checkCrashes = withScratch $ \scratch@(env, _) -> do
+    (failure, _, _) <- buildChecking (checkingWm [] 3) scratch
+    failedWhy failure @?= CheckFailed (slotBinary (layoutFresh (layoutOf env))) (CheckGaveNoReport 3 "it exited with code 3")
+
+checkKilled :: Assertion
+checkKilled = withScratch $ \scratch@(env, _) -> do
+    (failure, _, _) <- buildChecking "if [ \"$1\" = --check ]; then kill -9 $$; fi\nexit 0" scratch
+    failedWhy failure @?= CheckFailed (slotBinary (layoutFresh (layoutOf env))) (CheckGaveNoReport (-9) "it was killed by signal 9")
+
+{- | A new WM that is not executable cannot start its check: the old WM
+stays, and the kept log says why in words, never GHC's form of the error
+with the functions that raised it.
+-}
+checkCannotStart :: Assertion
+checkCannotStart = withScratch $ \(env, bin) -> do
+    configFile env "wmonad.hs" "main = pure ()"
+    old <- earlierWm env
+    -- The fake ghc makes the WM, then takes its execute bit away.
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" "exit 0" <> "chmod u-x \"$out\"\n")
+    (result, _) <- buildIn env
+    failure <- assertLeft "the build whose check cannot start" result
+    let fresh = slotBinary (layoutFresh (layoutOf env))
+    failedWhy failure @?= CheckFailed fresh (CheckGaveNoReport 127 "it could not start")
+    readFile old >>= (@?= "old wm")
+    kept <- readFile (layoutFailedLog (layoutOf env))
+    assertContains "the kept build log" (fresh <> " could not start: permission denied") kept
+    for_ ["posix_spawn", "exec", "(Permission denied)"] $ \shown ->
+        assertNotContains "the kept build log" shown kept
+
+checkUnreadable :: Assertion
+checkUnreadable = withScratch $ \scratch -> do
+    -- Each message names the line by its number and says why in words,
+    -- never the line itself or how the code shows the error.
+    let cases =
+            [ (["zz"], "line 1 of the report holds a character that is not a hexadecimal digit", "zz")
+            , ([reportLine (NonEmpty.head checkErrors), "abc"], "line 2 of the report has an odd count of hexadecimal digits", "abc")
+            , ([reportLine (NonEmpty.head checkErrors), "00"], "line 2 of the report holds no diagnostic that this wmonad reads, since its bytes are not the CBOR of a diagnostic", "NotCbor")
+            , (["a0"], "line 1 of the report holds no diagnostic that this wmonad reads, since its diagnostic breaks the schema's rules", "Refused")
+            , ([reportLine (NonEmpty.head checkErrors) <> "00"], "since more bytes follow its diagnostic", "Trailing")
+            ]
+    for_ cases $ \(report, said, unsaid) -> do
+        (failure, _, _) <- buildChecking (checkingWm report 1) scratch
+        why <-
+            assertMatch
+                "the failure"
+                (matching "a report that does not read" (\case CheckFailed _ (CheckUnreadable why) -> Just why; _ -> Nothing))
+                (failedWhy failure)
+        assertContains "why the report does not read" said why
+        assertNotContains "why the report does not read" unsaid why
+
+checkReportsNothing :: Assertion
+checkReportsNothing = withScratch $ \scratch@(env, _) -> do
+    -- What the check printed on stdout is no part of the report.
+    (failure, _, _) <- buildChecking (checkingWm [] 1) scratch
+    failedWhy failure @?= CheckFailed (slotBinary (layoutFresh (layoutOf env))) (CheckGaveNoReport 1 "it reported no error")
+    -- A check that wrote no report at all gave none either.
+    (missing, _, _) <- buildChecking "if [ \"$1\" = --check ]; then exit 1; fi\nexit 0" scratch
+    assertMatch
+        "the failure"
+        (matching "a check that gave no report" (\case CheckFailed _ (CheckGaveNoReport 1 why) -> Just why; _ -> Nothing))
+        (failedWhy missing)
+        >>= assertContains "why the check gave no report" "its report could not be read"
+
+{- | A main that exits 0 before it reaches wmonad, or a program that is no
+wmonad WM, loads no config, so its check passes only with a report.
+-}
+checkPassesWithoutReport :: Assertion
+checkPassesWithoutReport = withScratch $ \scratch@(env, _) -> do
+    (failure, _, _) <- buildChecking "if [ \"$1\" = --check ]; then exit 0; fi\nexit 0" scratch
+    assertMatch
+        "the failure"
+        (matching "a check that exited 0 and gave no report" (\case CheckFailed binary (CheckGaveNoReport 0 why) | binary == slotBinary (layoutFresh (layoutOf env)) -> Just why; _ -> Nothing))
+        (failedWhy failure)
+        >>= assertContains "why the check gave no report" "its report could not be read"
+
+-- | A report that lists errors fails the check, whatever its exit code.
+checkPassesListingErrors :: Assertion
+checkPassesListingErrors = withScratch $ \scratch@(env, _) -> do
+    (failure, _, _) <- buildChecking (checkingWm (map reportLine (NonEmpty.toList checkErrors)) 0) scratch
+    failedWhy failure @?= CheckFailed (slotBinary (layoutFresh (layoutOf env))) (CheckFound checkErrors)
+    (unreadable, _, _) <- buildChecking (checkingWm ["zz"] 0) scratch
+    assertMatch_
+        "the failure of a report that does not read"
+        (matching "a report that does not read" (\case CheckFailed _ (CheckUnreadable _) -> Just (); _ -> Nothing))
+        (failedWhy unreadable)
+
+checkNeverEnds :: Assertion
+checkNeverEnds = withScratch $ \(env, bin) -> do
+    exe <- getExecutablePath
+    configFile env "wmonad.hs" "main = pure ()"
+    old <- earlierWm env
+    -- The WM writes its pid, then becomes the stand-in, which keeps it.
+    let pidFile = envHome env </> "check.pid"
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" ("echo $$ > '" <> pidFile <> "'\n" <> standInWm exe neverEndsRole))
+    -- A check the build fails to stop fails the test at its own deadline.
+    (result, events) <- withinDeadline (("the check wrote its pid: " <>) . show <$> doesFileExist pidFile) (buildInWithin 1 env)
+    failure <- assertLeft "the build whose check never ends" result
+    let fresh = slotBinary (layoutFresh (layoutOf env))
+    failedWhy failure @?= CheckFailed fresh (CheckTimedOut 1)
+    -- It ran past half its limit, so a warning names its time and the limit.
+    (binary, seconds, limit) <- assertOne "the warning of a slow check" [(slow, took, of') | CheckSlow slow took of' <- events]
+    (binary, limit) @?= (fresh, 1)
+    assertPredicate "the slow check's time" (satisfying "at least its limit" (>= 1)) seconds
+    readFile old >>= (@?= "old wm")
+    -- The check is gone: the build killed it and waited for it.
+    pid <- assertJust "the check's pid" . readMaybe =<< readFile pidFile
+    _ :: IOException <- assertThrows "a signal to the check's pid" (signalProcess nullSignal (pid :: CPid))
+    -- Its message says what to look for.
+    let message = messageText (describeFailure (envHome env) (layoutOf env) failure)
+    for_ ["did not finish within 1s", "a config value that never ends", "a main that waits before it calls wmonad"] $ \fragment ->
+        assertContains "the message of a check that did not finish" fragment message
+
+checkAfterPrinting :: Assertion
+checkAfterPrinting = withScratch $ \scratch -> do
+    exe <- getExecutablePath
+    -- The config's main prints a part of a line before it calls wmonad.
+    (failure, _, kept) <- buildChecking ("printf 'printed first'\n" <> standInWm exe hundredErrorsRole) scratch
+    found <- assertMatch "the failure" (matching "a check that found errors" (\case CheckFailed _ (CheckFound errors) -> Just errors; _ -> Nothing)) (failedWhy failure)
+    assertLength "the errors the check found" 100 found
+    -- What the config printed goes in the build log.
+    assertContains "the kept build log" "printed first" kept
+
+failedCheckMessage :: Assertion
+failedCheckMessage = do
+    let layout = layoutFor "/home/u/.config/wmonad" "/home/u/.local/state/wmonad"
+        kept = Just (layoutFailedLog layout)
+        binary = slotBinary (layoutFresh layout)
+        failed = Failed (CheckFailed binary (CheckFound checkErrors)) kept
+        found = messageText (describeFailure "/home/u" layout failed)
+    found @?= "~/.local/state/wmonad/generations/new/wmonad --check: the config fails to load, with 2 errors, so the WM that built before stays. Its output is in ~/.local/state/wmonad/logs/build-error.log."
+    -- Each error is a message of its own, in its order.
+    let errors = describeCheckErrors failed
+    assertLength "the messages of the check's errors" 2 errors
+    for_ (zip errors ["WMONAD-0015 at wmonad.hs:3: The key of the binding at wmonad.hs:3 is not a key: \"M-Q-x\"", "WMONAD-0016 at wmonad.hs:4: "]) $ \(message, fragment) -> do
+        messageSeverity message @?= Failure
+        assertContains "the message of an error the check found" fragment (messageText message)
+    describeCheckErrors (Failed (NoBinary GhcRoute) kept) @?= []
+    let crashed = messageText (describeFailure "/home/u" layout (Failed (CheckFailed binary (CheckGaveNoReport 3 "it exited with code 3")) kept))
+    assertContains "the message of a check that crashed" "ended without a report, because it exited with code 3, so the WM that built before stays." crashed
+    let unreadable = messageText (describeFailure "/home/u" layout (Failed (CheckFailed binary (CheckUnreadable "a line is not hexadecimal")) kept))
+    assertContains "the message of a report that does not read" "wrote a report that wmonad cannot read, because a line is not hexadecimal, so the WM that built before stays." unreadable
+    messageText (describeEvent "/home/u" layout (CheckStarted binary)) @?= "checking the config's values: /home/u/.local/state/wmonad/generations/new/wmonad --check"
+    messageText (describeEvent "/home/u" layout (CheckFailedAfter binary 0.25)) @?= "/home/u/.local/state/wmonad/generations/new/wmonad --check: ended in 250ms"
+    let slow = describeEvent "/home/u" layout (CheckSlow binary 6.5 10)
+    messageSeverity slow @?= Warning
+    for_ ["--check: took 6s500ms, more than half of its 10s time limit", "a config value that is slow to compute"] $ \fragment ->
+        assertContains "the warning of a slow check" fragment (messageText slow)
+    -- Past half the limit, and only past it, a check is slow.
+    map (checkIsSlow 10) [4.99, 5, 5.01] @?= [False, False, True]
+
+-- | The stand-in role of a WM whose config is 'neverEnds'.
+neverEndsRole :: String
+neverEndsRole = "check-never-ends"
+
+{- | A config whose keys never end: a binding again and again. The load
+counts them in a loop that the step budget cannot stop, since it never
+yields.
+-}
+neverEnds :: Config
+neverEnds = defaultConfig{configKeys = repeat (bind (modKey # xK_x) (T.pack "x") (T.pack "a group") (pure ()))}
+
+-- | The stand-in role of a WM whose config has 'hundredErrors' as its keys.
+hundredErrorsRole :: String
+hundredErrorsRole = "check-hundred-errors"
+
+{- | A config with a hundred bindings whose keys are no keys, each at a
+line of its own in @wmonad.hs@, with a description of its own. The ring
+keeps each of their diagnostics apart, and the places do not move when
+this module does.
+-}
+hundredErrors :: Config
+hundredErrors = defaultConfig{configKeys = map badBinding [1 .. 100], configStepBudget = valid (stepBudget 3_600_000)}
+  where
+    badBinding :: Int -> Binding
+    badBinding n =
+        Binding
+            { bindingKey = fromString ("M-bad" <> show n)
+            , bindingDescription = T.pack ("binding " <> show n)
+            , bindingGroup = T.pack "a group"
+            , bindingAction = configCode (fromCallSiteList [("bind", SrcLoc "main" "Main" "wmonad.hs" n 5 n 40)]) (pure ())
+            }
+
+{- | The body of a fake WM that runs this test program as the stand-in of
+@role@, with its arguments.
+-}
+standInWm :: FilePath -> String -> String
+standInWm exe role = unlines ["export WMONAD_TEST_ROLE=" <> role <> " HPCTIXFILE=/dev/null", "exec '" <> exe <> "' \"$@\""]
+
+{- | The output of @wmonad build --json@ for a new WM whose check finds the
+hundred errors of 'hundredErrors'. The compositor's tests read the same
+file (`crates/wmonad-comp/tests/control_errors.rs`), so it is the real
+front door's output that they read.
+-}
+buildJsonHundredErrors :: TestTree
+buildJsonHundredErrors =
+    typedGoldenIO "wmonad build --json lists each of a hundred errors that a check finds" hundredErrorsGolden parseJsonLines renderJsonLines $
+        withScratch $ \scratch@(env, bin) -> do
+            standInConfigFile env
+            _ <- earlierWm (standInEnv env)
+            exe <- getExecutablePath
+            _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" (standInWm exe hundredErrorsRole))
+            (code, json) <- runBuildJson scratch
+            code @?= ExitFailure 1
+            pure (map (withoutScratch (envHome env)) json)
+
+-- | The golden file of 'buildJsonHundredErrors'.
+hundredErrorsGolden :: FilePath
+hundredErrorsGolden = "test/golden/build-json-check-found-errors.txt"
+
+-- | Lines of JSON, one value each, or nothing when one is no JSON.
+parseJsonLines :: String -> Maybe [Aeson.Value]
+parseJsonLines = traverse (Aeson.decodeStrict . TE.encodeUtf8 . T.pack) . lines
+
+-- | Values as lines of JSON, one each.
+renderJsonLines :: [Aeson.Value] -> String
+renderJsonLines = unlines . map (T.unpack . TE.decodeUtf8 . BL.toStrict . Aeson.encode)
+
+{- | A value of @wmonad build --json@ as it would be for any scratch home:
+the home as @\/home\/u@, and each time a step took as @0ms@.
+-}
+withoutScratch :: FilePath -> Aeson.Value -> Aeson.Value
+withoutScratch home = \case
+    Aeson.String text -> Aeson.String (zeroTimes (T.replace (T.pack home) (T.pack "/home/u") text))
+    Aeson.Object object -> Aeson.Object (fmap (withoutScratch home) object)
+    Aeson.Array values -> Aeson.Array (fmap (withoutScratch home) values)
+    other -> other
+  where
+    zeroTimes text = foldr (zeroAfter . T.pack) text ["done in ", "ended in "]
+    zeroAfter marker text = case T.breakOn marker text of
+        (before, rest)
+            | T.null rest -> before
+            | otherwise -> before <> marker <> T.pack "0ms" <> zeroAfter marker (T.dropWhile (/= ' ') (T.drop (T.length marker) rest))
+
+buildJsonCheckFailed :: Assertion
+buildJsonCheckFailed = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    old <- earlierWm (standInEnv env)
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" (checkingWm (map reportLine (NonEmpty.toList checkErrors)) 1))
+    (code, json) <- runBuildJson scratch
+    code @?= ExitFailure 1
+    let result = last json
+    field "failure" result @?= textField "check-found-errors"
+    field "log" result @?= Just (Aeson.String (T.pack (layoutFailedLog (layoutOf (standInEnv env)))))
+    -- The result counts the diagnostics, and the lines before it list each.
+    field "diagnostics" result @?= Just (Aeson.toJSON (2 :: Int))
+    map (field "diagnostic") (drop (length json - 3) (init json)) @?= [Just (Aeson.String (T.pack (hex (toBytes d)))) | d <- NonEmpty.toList checkErrors]
+    readFile old >>= (@?= "old wm")
+
+buildJsonCheckWithoutReport :: Assertion
+buildJsonCheckWithoutReport = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    old <- earlierWm (standInEnv env)
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" "if [ \"$1\" = --check ]; then exit 0; fi\nexit 0")
+    (code, json) <- runBuildJson scratch
+    code @?= ExitFailure 1
+    field "failure" (last json) @?= textField "check-gave-no-report"
+    readFile old >>= (@?= "old wm")
+
+{- | A report line far past the compositor's cap on a line, 16 KiB
+(`MESSAGE_MAX` in `crates/wmonad-comp/src/log/record.rs`), that does not
+read: the result says so, and no line of the output grows with it, so the
+result still reaches the compositor whole.
+-}
+buildJsonLongUnreadableLine :: Assertion
+buildJsonLongUnreadableLine = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    _ <- earlierWm (standInEnv env)
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" (checkingWm [replicate (64 * 1024) 'z'] 1))
+    (code, out, _) <- runRole "front-door-build-json" (buildVariablesWith [] scratch)
+    code @?= ExitFailure 1
+    let outLines = filter (not . null) (lines out)
+    assertAll "the length of each line of the output" (satisfying "at most 16 KiB" (<= 16 * 1024)) (map (BS.length . TE.encodeUtf8 . T.pack) outLines)
+    result <- jsonLine (last outLines)
+    field "failure" result @?= textField "check-unreadable"
+
+startsLastGoodAfterCheck :: Assertion
+startsLastGoodAfterCheck = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    old <- earlierWm (standInEnv env)
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" (checkingWm (map reportLine (NonEmpty.toList checkErrors)) 1))
+    compositor <- fakeCompositor bin
+    (code, err) <- runFrontDoor scratch
+    code @?= ExitSuccess
+    _ <- startedAfterFailure compositor [old]
+    assertContains "the stderr" "the check says why" err
+    assertContains "the stderr" "the config fails to load, with 2 errors" err
+    assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
+
+{- | At the session's start, a new WM whose check finds a hundred errors
+hands the compositor each of them: the failed result names a report that
+lists each, as the WM's check writes it, in the order that
+@wmonad build --json@ lists them ('hundredErrorsGolden').
+-}
+startHandsOverEachCheckError :: Assertion
+startHandsOverEachCheckError = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    old <- earlierWm (standInEnv env)
+    exe <- getExecutablePath
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" (standInWm exe hundredErrorsRole))
+    compositor <- fakeCompositor bin
+    (code, _) <- runFrontDoor scratch
+    code @?= ExitSuccess
+    result <- startedAfterFailure compositor [old]
+    field "failure" result @?= textField "check-found-errors"
+    field "diagnostics" result @?= Just (Aeson.toJSON (100 :: Int))
+    report <- assertMatch "the report the result names" (matching "a path" (\case Just (Aeson.String path) -> Just (T.unpack path); _ -> Nothing)) (field "report" result)
+    golden <- assertJust "the golden lines" . parseJsonLines =<< readFile hundredErrorsGolden
+    reported <- lines <$> readFile report
+    reported @?= [T.unpack line | Just (Aeson.String line) <- map (field "diagnostic") golden]
+
+{- | At the session's start, a report that cannot be written leaves the
+result without one, and the warning says why in words, never as the code
+shows the exception.
+-}
+startReportNotWritten :: Assertion
+startReportNotWritten = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    old <- earlierWm (standInEnv env)
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" (checkingWm (map reportLine (NonEmpty.toList checkErrors)) 1))
+    -- The report of an earlier start, which cannot be written over.
+    let report = layoutFailedReport (layoutOf (standInEnv env))
+    createDirectoryIfMissing True (takeDirectory report)
+    writeFile report ""
+    getPermissions report >>= setPermissions report . setOwnerWritable False
+    compositor <- fakeCompositor bin
+    (code, err) <- runFrontDoor scratch
+    code @?= ExitSuccess
+    result <- startedAfterFailure compositor [old]
+    assertNothing "the report the result names" (field "report" result)
+    for_ ["could not write the check's report", "because permission denied, so wmonad msg errors"] $ \fragment ->
+        assertContains "the stderr" fragment err
+    for_ ["withFile", "openFile", "(Permission denied)"] $ \shown ->
+        assertNotContains "the stderr" shown err
+
 -- | Each stand-in role of these tests, and what it runs.
 standIns :: [(String, IO ())]
 standIns =
     [ ("front-door-nested", start Nested)
     , ("front-door-build-result", buildResultLines)
+    , (hundredErrorsRole, runWm hundredErrors)
+    , (neverEndsRole, runWm neverEnds)
     , ("front-door-build-json", withArgs ["build", "--json"] Cli.main)
     , ("front-door-stock-wm", withArgs [stockWmRole] Cli.main)
     , ("front-door-log", withArgs ("log" : logFlags) Cli.main)
@@ -695,8 +1169,8 @@ buildJsonBuilt = withScratch $ \scratch@(env, bin) -> do
     code @?= ExitSuccess
     let wm = slotBinary (layoutSlot (layoutOf (standInEnv env)))
     last json @?= Aeson.object [Key.fromString "result" Aeson..= ("built" :: String), Key.fromString "wm" Aeson..= [wm]]
-    map (field "event") (init json) @?= map textField ["notice", "notice", "success"]
-    readFile wm >>= (@?= "new wm")
+    map (field "event") (init json) @?= map textField ["notice", "notice", "success", "notice", "success"]
+    isWm "new wm" wm
 
 buildJsonFailed :: Assertion
 buildJsonFailed = withScratch $ \scratch@(env, bin) -> do
@@ -771,7 +1245,7 @@ startsBuilt = withScratch $ \scratch@(env, bin) -> do
     code @?= ExitSuccess
     let wm = slotBinary (layoutSlot (layoutOf (standInEnv env)))
     startedNestedWith compositor [wm]
-    readFile wm >>= (@?= "new wm")
+    isWm "new wm" wm
 
 {- | The fake compositor ran once, started as the front door starts a
 nested session with the WM @wm@ after a failed build: the failed result,
@@ -780,6 +1254,19 @@ holds a measured duration, so the test decodes it and checks its fields.
 -}
 startedFailedWith :: (HasCallStack) => FilePath -> [String] -> FilePath -> Assertion
 startedFailedWith compositor wm logPath = do
+    result <- startedAfterFailure compositor wm
+    field "failure" result @?= textField "step-failed"
+    field "log" result @?= Just (Aeson.String (T.pack logPath))
+    message <- assertMatch "the failed result's message" (matching "a text" (\case Just (Aeson.String message) -> Just message; _ -> Nothing)) (field "message" result)
+    assertContains "the failed result's message" "ghc --make" (T.unpack message)
+
+{- | The failed result that the fake compositor got, once it ran once,
+started as the front door starts a nested session with the WM @wm@
+after a failed build: the failed result, as JSON, follows
+@--build-failed@ and precedes @--wm@.
+-}
+startedAfterFailure :: (HasCallStack) => FilePath -> [String] -> IO Aeson.Value
+startedAfterFailure compositor wm = do
     self <- getExecutablePath
     call <- assertOne "the fake compositor's calls" =<< fakeToolCalls compositor
     let (headArgs, rest) = splitAt 4 (callArgs call)
@@ -789,10 +1276,7 @@ startedFailedWith compositor wm logPath = do
     wmArgs @?= wm
     result <- jsonLine line
     field "result" result @?= textField "failed"
-    field "failure" result @?= textField "step-failed"
-    field "log" result @?= Just (Aeson.String (T.pack logPath))
-    message <- assertMatch "the failed result's message" (matching "a text" (\case Just (Aeson.String message) -> Just message; _ -> Nothing)) (field "message" result)
-    assertContains "the failed result's message" "ghc --make" (T.unpack message)
+    pure result
 
 {- | Bare @wmonad@ with the variable @given@ set to @value@, and the other
 of the two unset, becomes the compositor with the built WM, as
