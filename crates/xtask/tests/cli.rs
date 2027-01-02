@@ -401,11 +401,7 @@ fn waits_commit_msg_refuses_a_bad_message_unless_git_is_merging() {
         0,
         &commit_msg(dir, "Fix The Crash\n\nWhy.\n")
     );
-    let head = repo.git(&["rev-parse", "HEAD"]);
-    write_file(
-        &dir.join(".git/MERGE_HEAD"),
-        &String::from_utf8_lossy(&head.stdout),
-    );
+    write_file(&dir.join(".git/MERGE_HEAD"), &repo.head());
     assert_exit!(
         "the run on the bad message while git merges",
         0,
