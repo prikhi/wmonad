@@ -99,7 +99,7 @@ genWithFloats :: Gen Model
 genWithFloats = do
     built <- genModel
     more <- Gen.frequency [(1, pure []), (4, pure [window 90, window 91])]
-    let model = foldl (\m w -> fromRight m (openWindow defaultArrival landPointed byShownOrder w (plainProps "more") m)) built more
+    let model = foldl (\m w -> fromRight m (unlogged (openWindow defaultArrival landPointed byShownOrder w (plainProps "more") m))) built more
     count <- Gen.frequency [(1, pure 0), (4, Gen.int (Range.linear 1 2))]
     picks <- Gen.shuffle (shownTiled model)
     -- Each output keeps a tiled window, where it has one.
@@ -330,7 +330,7 @@ framesHoldFloats = property $ do
 
 -- | Two outputs, the left one 1920 by 1080 and the right one beside it 800 by 600, with window 1 on the left output's @term@.
 twoSizes :: Model
-twoSizes = valid (insertWindow defaultArrival (window 1) (plainProps "one") termTag (connectOutput defaultConnection spec right (Rect 1920 0 800 600) (connectOutput defaultConnection spec left screen emptyModel)))
+twoSizes = valid (insertWindow defaultArrival (window 1) (plainProps "one") termTag (unlogged (connectOutput defaultConnection spec right (Rect 1920 0 800 600) (unlogged (connectOutput defaultConnection spec left screen emptyModel)))))
 
 -- | Where a window shows on an output.
 frameOf :: (HasCallStack) => Config -> OutputId -> WindowId -> Model -> IO Rect
@@ -507,7 +507,7 @@ floatRecords = do
 refusals :: Assertion
 refusals = do
     let hidden = valid (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
-        waiting = valid (openWindow defaultArrival landPointed byShownOrder (window 5) (plainProps "five") emptyModel)
+        waiting = valid (unlogged (openWindow defaultArrival landPointed byShownOrder (window 5) (plainProps "five") emptyModel))
     floated <- assertRight "window 1 floating" (unlogged (floatTiled config (window 1) hidden))
     assertLeft "the float of a window on a hidden tag" (unlogged (floatTiled config (window 2) hidden)) >>= (@?= FloatTiledHidden (window 2))
     assertLeft "the float of a floating window" (unlogged (floatTiled config (window 1) floated)) >>= (@?= FloatTiledFloats (window 1))
@@ -522,7 +522,7 @@ stackedUnderFloat :: Assertion
 stackedUnderFloat = do
     let full' = config{configLayouts = full :| []}
         floated = valid (unlogged (floatTiled full' (window 1) base))
-        opened = valid (openWindow defaultArrival landPointed byShownOrder (window 2) (plainProps "two") floated)
+        opened = valid (unlogged (openWindow defaultArrival landPointed byShownOrder (window 2) (plainProps "two") floated))
         raises m = [w | Raise w <- commands full' m]
     -- Positive control: the float alone is raised.
     raises floated @?= [window 1]
@@ -603,14 +603,14 @@ leavingKeepsStackedTop :: Assertion
 leavingKeepsStackedTop = do
     let stacking = config{configLayouts = full :| []}
         opened = foldl (\m (n, tag) -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag m)) baseShowingWww [(2, termTag), (3, wwwTag), (4, wwwTag), (5, wwwTag)]
-        onGhost = valid (toggleTag defaultArrival{arrivalFocus = False} focusNeighbor byShownOrder ghostTag (window 4) opened)
+        onGhost = valid (unlogged (toggleTag defaultArrival{arrivalFocus = False} focusNeighbor byShownOrder ghostTag (window 4) opened))
         floated = valid (unlogged (floatTiled stacking (window 2) (foldl (\m n -> valid (focusShown byShownOrder (window n) m)) onGhost [3, 5, 4, 1])))
         seen m = (outputFocus byShownOrder left m, focusOn wwwTag m, layersTop (shownLayers (shownOn stacking m left screen)))
     windowsOn wwwTag floated @?= Just [window 5, window 4, window 3]
     seen floated @?= (Just (window 2), Just (window 4), Just (window 1))
-    seen (removeWindow focusNeighbor byShownOrder (window 4) floated) @?= (Just (window 2), Just (window 3), Just (window 1))
+    seen (unlogged (removeWindow focusNeighbor byShownOrder (window 4) floated)) @?= (Just (window 2), Just (window 3), Just (window 1))
     seen (valid (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder ghostTag (window 4) floated))) @?= (Just (window 2), Just (window 3), Just (window 1))
-    seen (valid (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 4) floated)) @?= (Just (window 2), Just (window 3), Just (window 1))
+    seen (valid (unlogged (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 4) floated))) @?= (Just (window 2), Just (window 3), Just (window 1))
 
 movesCrossFloats :: Assertion
 movesCrossFloats = do
@@ -670,7 +670,7 @@ restoreKeepsStacking = do
         -- Window 1 floats on the left output, then windows 3 and 2 on the right one, which keeps the focus.
         live = floatNew (Rect 1000 0 1000 800) (TagId right term) 2 (floatNew (Rect 1000 0 1000 800) (TagId right term) 3 (floatNew (Rect 0 0 1000 800) termTag 1 outputs))
         -- The next WM's snapshot: both outputs and the three windows, all tiled, opened in id order.
-        snapshot = foldl (\m n -> valid (openWindow defaultArrival landPointed byShownOrder (window n) (plainProps "w") m)) outputs [1, 2, 3]
+        snapshot = foldl (\m n -> valid (unlogged (openWindow defaultArrival landPointed byShownOrder (window n) (plainProps "w") m))) outputs [1, 2, 3]
         restored = fst (updateUnlogged config (Event (Time 9) (StateRestored (savedState config live))) snapshot)
     floatsLying live @?= [window 1, window 3, window 2]
     (floatsLying restored, focusedOutput restored, outputFocus byShownOrder right restored) @?= ([window 1, window 3, window 2], Just right, Just (window 2))
@@ -698,7 +698,7 @@ restoreUncoversFocused = do
         -- Window 2 floats on the right output, then window 1 on the left one, which has the focus.
         live = floatNew (Rect 0 0 1000 800) termTag 1 (floatNew (Rect 1000 0 1000 800) (TagId right term) 2 outputs)
         -- The right output is gone after the restart: window 2 lands on the left one.
-        snapshot = foldl (\m n -> valid (openWindow defaultArrival landPointed byShownOrder (window n) (plainProps "w") m)) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel) [1, 2]
+        snapshot = foldl (\m n -> valid (unlogged (openWindow defaultArrival landPointed byShownOrder (window n) (plainProps "w") m))) (unlogged (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)) [1, 2]
         restored with = fst (updateUnlogged with (Event (Time 9) (StateRestored (savedState with live))) snapshot)
         focused m = focusedOutput m >>= \o -> outputFocus byShownOrder o m
         onTop m = listToMaybe (reverse (floatsLying m))
@@ -716,7 +716,7 @@ restoreAfterCloseUncovers = do
         floated = floatNew (Rect 1000 0 1000 800) (TagId right term) 3 (floatNew (Rect 0 0 1000 800) termTag 1 outputs)
         live = valid (focusShown byShownOrder (window 2) (valid (insertWindow defaultArrival (window 2) (plainProps "w") termTag floated)))
         -- Window 2 closes while no WM runs: the next WM's snapshot holds both outputs and windows 1 and 3.
-        snapshot = foldl (\m n -> valid (openWindow defaultArrival landPointed byShownOrder (window n) (plainProps "w") m)) outputs [1, 3]
+        snapshot = foldl (\m n -> valid (unlogged (openWindow defaultArrival landPointed byShownOrder (window n) (plainProps "w") m))) outputs [1, 3]
         restored = fst (updateUnlogged config (Event (Time 9) (StateRestored (savedState config live))) snapshot)
         focused m = focusedOutput m >>= \o -> outputFocus byShownOrder o m
     (focused live, floatsLying live) @?= (Just (window 2), [window 1, window 3])
@@ -738,7 +738,7 @@ focusedNeverCovered = withTests 1000 . property $ do
 
 -- | Two outputs side by side, each 1000 by 800, the left one focused, with no windows.
 sideBySide :: Model
-sideBySide = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+sideBySide = unlogged (connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (unlogged (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)))
 
 -- | A new window on a tag, floated 300 by 300 at the middle of the output with this rectangle.
 floatNew :: Rect -> TagId -> Word64 -> Model -> Model

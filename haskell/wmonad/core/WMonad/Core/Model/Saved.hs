@@ -384,7 +384,14 @@ restoreSaved arrival landing order names saved model = withLayouts <$> foldM rel
             (\built (w, placement) -> maybe built (\props -> putWindow w Window{windowProps = props, windowPlacement = placement} built) (propsOf w model))
             (foldl (flip deleteWindow) withOutputs (map fst others))
             (Map.toList restored)
-    reland built (w, props) = floatAgain w (fromRight built (openWindow arrival landing order w props built))
+    reland built (w, props) = do
+        opened <- openWindow arrival landing order w props built
+        floatAgain
+            w
+            ( case opened of
+                Right placed -> placed
+                Left _ -> built
+            )
     {- A window that floated, on an output that is gone or while it waited,
     floats again where it landed, or waits on with its float. -}
     floatAgain w built = case (Map.lookup w (savedWindows saved), IndexedMap.lookup w (modelWindows built)) of

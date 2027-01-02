@@ -53,6 +53,7 @@ import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Ord (Down (Down))
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue, WindowValue), logWith, target)
 import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, deleteWindow, focusOn, focusSpot, modelOutputs, modelWindows, nextFocus, onSpot, pointedOn, putWindow, tagWindows, unfocusedAt, viewedOn, windowsOn)
@@ -77,7 +78,7 @@ import WMonad.Core.Model.Stored (
     Window (Window, windowPlacement, windowProps),
     WindowGroup (ByFocus, ByRank),
  )
-import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, outputIdText)
+import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, outputIdText, tagNameText)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 
@@ -130,25 +131,41 @@ arrival takes the focus takes the output's focus too, as
 'focusShownOn' gives it in the view order: the output keeps pointing at
 its tag if the window landed there. With no output connected, the window
 waits for one (ADR 0033): 'placeWaiting' lands it once one connects.
+Each open that lands makes one debug record under @wm.core@ with the
+window, the output and the tags it landed on. Each open that waits makes
+one debug record under @wm.core@ with the window. A refusal makes none.
 -}
-openWindow :: Arrival -> Landing -> ViewOrder -> WindowId -> WindowProps -> Model -> Either OpenError Model
+openWindow :: Arrival -> Landing -> ViewOrder -> WindowId -> WindowProps -> Model -> LogW (Either OpenError Model)
 openWindow arrival landing order window props model
-    | isJust (IndexedMap.lookup window (modelWindows model)) = Left (OpenWindowExists window)
-    | otherwise = Right (fromMaybe waiting (land arrival landing order window props model))
+    | isJust (IndexedMap.lookup window (modelWindows model)) = pure (Left (OpenWindowExists window))
+    | otherwise = case land arrival landing order window props model of
+        Just (landed, picked) -> do
+            logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (tagOutput (NonEmpty.head picked)))), Field "tags" (TextValue (Text.intercalate ", " (map (tagNameText . tagName) (toList picked))))] "a new window lands on an output"
+            pure (Right landed)
+        Nothing -> do
+            logWith Debug (target "wm.core") [Field "window" (WindowValue window)] "a new window waits for an output"
+            pure (Right waiting)
   where
     waiting = putWindow window Window{windowProps = props, windowPlacement = Waiting (aboveAll (map waitOrder (waitingInOrder model))) Nothing} model
 
 {- | Land the waiting windows, the one that opened first first, as
 'openWindow' lands a new window. A window that floated before a restart
 floats on the output it lands on, as 'floatLanded' places it. With no
-output connected they wait on.
+output connected they wait on. Each window that lands without a float
+place makes one debug record under @wm.core@, as 'openWindow' does. A
+window that lands with a float place makes only 'floatLanded''s record.
+A window that still has no output makes none.
 -}
 placeWaiting :: Arrival -> Landing -> ViewOrder -> Model -> LogW Model
 placeWaiting arrival landing order model = foldM landOne model (waitingInOrder model)
   where
     landOne made Waits{waitWindow, waitProps, waitFloat} = case land arrival landing order waitWindow waitProps made of
         Nothing -> pure made
-        Just landed -> maybe (pure landed) (\place -> floatLanded Waited waitWindow place landed) waitFloat
+        Just (landed, picked) -> case waitFloat of
+            Nothing -> do
+                logWith Debug (target "wm.core") [Field "window" (WindowValue waitWindow), Field "output" (TextValue (outputIdText (tagOutput (NonEmpty.head picked)))), Field "tags" (TextValue (Text.intercalate ", " (map (tagNameText . tagName) (toList picked))))] "a waiting window lands on an output"
+                pure landed
+            Just place -> floatLanded Waited waitWindow place landed
 
 {- | Make a window that landed on an output after a restart float there, as
 it floated before. It keeps its middle at the same part of the output it
@@ -200,10 +217,10 @@ waitingInOrder :: Model -> [Waits]
 waitingInOrder model = sortOn waitOrder [Waits{waitOrder = n, waitWindow = window, waitProps = windowProps known, waitFloat = floated} | (window, known@Window{windowPlacement = Waiting n floated}) <- Map.toList (IndexedMap.toMap (modelWindows model))]
 
 {- | Put a window on the tags of the focused output that the 'Landing'
-picks, whatever the model held for it. Nothing when no output shows a
-tag.
+picks, whatever the model held for it, with the tags the pick made, in
+the pick's order. Nothing when no output shows a tag.
 -}
-land :: Arrival -> Landing -> ViewOrder -> WindowId -> WindowProps -> Model -> Maybe Model
+land :: Arrival -> Landing -> ViewOrder -> WindowId -> WindowProps -> Model -> Maybe (Model, NonEmpty TagId)
 land arrival landing order window props model = do
     output <- focusedOutput model
     viewed <- NonEmpty.nonEmpty (viewedOn output model)
@@ -214,7 +231,7 @@ land arrival landing order window props model = do
         home = Home{homeOutput = tagOutput first, homeSpots = NonEmptyMap.singleton (tagName first) spot, homeFloat = Nothing}
         -- Each other picked tag is a viewed tag of the same output, and the window is not on it yet.
         landed = foldl' (\changed tag -> addSpot arrival tag window changed) (putWindow window Window{windowProps = props, windowPlacement = Placed home} made) rest
-    pure (arriveFocus arrival order first window model landed)
+    pure (arriveFocus arrival order first window model landed, first :| rest)
 
 {- | After a window came to a tag, give it the output's focus when its
 'Arrival' takes the focus and the tag's output shows the tag, as
@@ -258,10 +275,14 @@ which window gets it. Where it was an output's focused window, the
 'Departure' picks among every window the output shows, as if one tag held
 them in the order the output shows them, and the window it picks takes
 the output's focus, as 'focusShownOn' gives it. An unknown window changes
-nothing.
+nothing. Each tag's focus that passes to a staying window makes one
+debug record under @wm.core@, and each output's focus that passes to a
+shown window makes one, as 'passFocus' and 'passOutputFocus' do.
 -}
-removeWindow :: Departure -> ViewOrder -> WindowId -> Model -> Model
-removeWindow departure order window model = passOutputFocus departure order window model (deleteWindow window (foldr (passFocus departure window) model (maybe [] toList (tagsOf window model))))
+removeWindow :: Departure -> ViewOrder -> WindowId -> Model -> LogW Model
+removeWindow departure order window model = do
+    after <- foldM (flip (passFocus departure window)) model (maybe [] toList (tagsOf window model))
+    passOutputFocus departure order window model (deleteWindow window after)
 
 {- | After a window left tags, from the model before to the model after,
 give the focus of each output whose focused window it was. A window that
@@ -270,31 +291,40 @@ the first of its shown tags in the view order that holds it. Else the
 'Departure' picks among every window the output showed, as if one tag held
 them in the order the output showed them and by when each last had the
 focus on any of the output's shown tags. The window it picks takes the
-output's focus, as 'focusShownOn' gives it.
+output's focus, as 'focusShownOn' gives it. Where the 'Departure' picks
+a window and it takes the output's focus, this makes one debug record
+under @wm.core@ with the output, the leaving window and the picked one.
 -}
-passOutputFocus :: Departure -> ViewOrder -> WindowId -> Model -> Model -> Model
-passOutputFocus departure order window model changed = foldr passOutput changed (filter (\output -> outputFocus order output model == Just window) (outputIds model))
+passOutputFocus :: Departure -> ViewOrder -> WindowId -> Model -> Model -> LogW Model
+passOutputFocus departure order window model changed = foldM passOutput changed (filter (\output -> outputFocus order output model == Just window) (outputIds model))
   where
-    passOutput output made
-        | window `elem` visibleIn order output made = keepFocus order output window model made
-        | otherwise = fromMaybe made $ do
-            let shown = visibleIn order output model
-            -- The shown windows by when each last had the focus on any tag the output shows.
-            picked <- departing departure model window shown (focusHistoryAcross (viewedOn output model) model)
-            focusShownOn order output picked made
+    passOutput made output
+        | window `elem` visibleIn order output made = pure (keepFocus order output window model made)
+        | otherwise = case departing departure model window (visibleIn order output model) (focusHistoryAcross (viewedOn output model) model) of
+            Just picked -> case focusShownOn order output picked made of
+                Just focused -> do
+                    logWith Debug (target "wm.core") [Field "output" (TextValue (outputIdText output)), Field "window" (WindowValue window), Field "to" (WindowValue picked)] "an output's focus passes to a shown window"
+                    pure focused
+                Nothing -> pure made
+            Nothing -> pure made
 
 {- | Before a window leaves a tag whose focus it has, give the focus to the
 staying window that the 'Departure' picks. The picked window takes the
 leaving window's focus number there, not a new one: the user did not
 focus it, so it must not become the window focused last on the output's
-tags (@docs\/architecture.md@, section 5.3).
+tags (@docs\/architecture.md@, section 5.3). Where the 'Departure' picks
+a staying window, this makes one debug record under @wm.core@ with the
+leaving window, the tag and its output, and the picked window.
 -}
-passFocus :: Departure -> WindowId -> TagId -> Model -> Model
+passFocus :: Departure -> WindowId -> TagId -> Model -> LogW Model
 passFocus departure window tag model = case IndexedMap.groupMax (ByFocus tag) (modelWindows model) of
     Just (focusedAt, focused)
-        | focused == window ->
-            maybe model (\picked -> onSpot picked tag (\spot -> spot{spotFocusedAt = focusedAt}) model) (departing departure model window (tagWindows tag model) (fromMaybe [] (focusHistoryOn tag model)))
-    _ -> model
+        | focused == window -> case departing departure model window (tagWindows tag model) (fromMaybe [] (focusHistoryOn tag model)) of
+            Just picked -> do
+                logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "tag" (TextValue (tagNameText (tagName tag))), Field "output" (TextValue (outputIdText (tagOutput tag))), Field "to" (WindowValue picked)] "a tag's focus passes to a staying window"
+                pure (onSpot picked tag (\spot -> spot{spotFocusedAt = focusedAt}) model)
+            Nothing -> pure model
+    _ -> pure model
 
 {- | The window that the 'Departure' picks when a window leaves an order:
 the order's windows, and the same windows by recent focus, most recent
@@ -347,12 +377,17 @@ spotOn tag known = case windowPlacement known of
     _ -> Nothing
 
 {- | Take a placed window off one of its tags, and pass the tag's focus on
-first. Nothing if the tag is the window's last.
+first. Nothing if the tag is the window's last. Where the tag's focus
+passes to a staying window, or an output's focus to a shown one, this
+makes one debug record under @wm.core@ each, as 'passFocus' and
+'passOutputFocus' do.
 -}
-leaveTag :: Departure -> ViewOrder -> TagId -> WindowId -> Window -> Home -> Model -> Maybe Model
-leaveTag departure order tag window known home model = do
-    rest <- NonEmptyMap.delete (tagName tag) (homeSpots home)
-    pure (passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed home{homeSpots = rest}} (passFocus departure window tag model)))
+leaveTag :: Departure -> ViewOrder -> TagId -> WindowId -> Window -> Home -> Model -> LogW (Maybe Model)
+leaveTag departure order tag window known home model = case NonEmptyMap.delete (tagName tag) (homeSpots home) of
+    Nothing -> pure Nothing
+    Just rest -> do
+        afterTag <- passFocus departure window tag model
+        Just <$> passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed home{homeSpots = rest}} afterTag)
 
 -- | Why a window cannot move to a tag.
 type MoveError :: Type
@@ -373,7 +408,10 @@ tag's, and the output's if the output shows the tag. The tag may be on another c
 the window then changes its home output. A floating window keeps
 floating, and so does a waiting window that floated before a restart. It keeps its middle at the same part of its home output, so it shows
 on the new output as 'WMonad.Core.Stacking.fitFloat' places it; that
-move makes one debug record under @wm.core@. A tag of an output that is
+move makes one debug record under @wm.core@. Each tag's focus that
+passes to a staying window makes one debug record under @wm.core@, and
+each output's focus that passes to a shown window makes one, as
+'passFocus' and 'passOutputFocus' do. A tag of an output that is
 not connected is refused. A window that is on the tag already keeps its
 place there, whatever its output.
 -}
@@ -383,16 +421,15 @@ moveToTag arrival departure order tag window model = case IndexedMap.lookup wind
     Just known
         | isNothing (spotOn tag known) && tagOutput tag `Map.notMember` modelOutputs model -> pure (Left (MoveNotConnected (tagOutput tag)))
         | otherwise -> do
-            let
-                -- An output's focused window keeps the focus where it lands, whatever the arrival says.
-                focused = any (\output -> outputFocus order output model == Just window) (outputIds model)
+            -- An output's focused window keeps the focus where it lands, whatever the arrival says.
+            let focused = any (\output -> outputFocus order output model == Just window) (outputIds model)
                 landing = if focused then arrival{arrivalFocus = True} else arrival
-                passed = foldr (passFocus departure window) model (filter (/= tag) (windowTagIds known))
-                (spot, made) = maybe (arrive landing (windowProps known) tag passed) (,passed) (spotOn tag known)
+            passed <- foldM (flip (passFocus departure window)) model (filter (/= tag) (windowTagIds known))
+            let (spot, made) = maybe (arrive landing (windowProps known) tag passed) (,passed) (spotOn tag known)
                 (floated, from) = case windowPlacement known of
                     Placed home -> (homeFloat home, Just (homeOutput home))
                     Waiting _ waited -> (waited, Nothing)
-                moved = passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot, homeFloat = floated}} made)
+            moved <- passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot, homeFloat = floated}} made)
             when (isJust floated && from /= Just (tagOutput tag)) $
                 logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (tagOutput tag)))] "a floating window moves to another output and keeps its middle at the same part of it; each answer works out where it shows there from that part and the output's size"
             pure . Right $ case spotOn tag known of
@@ -422,17 +459,20 @@ window leaves passes its focus on, and so does an output that no longer
 shows its focused window, as 'removeWindow' passes it. A window that
 joins a shown tag with an 'Arrival' that takes the focus takes its
 output's focus. The window's last
-tag stays.
+tag stays. Where a tag's focus passes to a staying window, or an
+output's focus to a shown one, this makes one debug record under
+@wm.core@ each, as 'passFocus' and 'passOutputFocus' do. Adding a tag
+makes none.
 -}
-toggleTag :: Arrival -> Departure -> ViewOrder -> TagId -> WindowId -> Model -> Either ToggleTagError Model
+toggleTag :: Arrival -> Departure -> ViewOrder -> TagId -> WindowId -> Model -> LogW (Either ToggleTagError Model)
 toggleTag arrival departure order tag window model = case IndexedMap.lookup window (modelWindows model) of
-    Nothing -> Left (ToggleTagUnknownWindow window)
-    Just Window{windowPlacement = Waiting _ _} -> Left (ToggleTagWaiting window)
+    Nothing -> pure (Left (ToggleTagUnknownWindow window))
+    Just Window{windowPlacement = Waiting _ _} -> pure (Left (ToggleTagWaiting window))
     Just known@Window{windowPlacement = Placed home}
-        | homeOutput home /= tagOutput tag -> Left (ToggleTagOtherOutput window (homeOutput home))
+        | homeOutput home /= tagOutput tag -> pure (Left (ToggleTagOtherOutput window (homeOutput home)))
         | otherwise -> case spotOn tag known of
-            Nothing -> Right (arriveFocus arrival order tag window model (addSpot arrival tag window model))
-            Just _ -> maybe (Left (ToggleTagLastTag window tag)) Right (leaveTag departure order tag window known home model)
+            Nothing -> pure (Right (arriveFocus arrival order tag window model (addSpot arrival tag window model)))
+            Just _ -> fmap (maybe (Left (ToggleTagLastTag window tag)) Right) (leaveTag departure order tag window known home model)
 
 -- | Why a window cannot be closed on a tag.
 type CloseHereError :: Type
@@ -456,14 +496,20 @@ data CloseHere
 
 {- | Close a window on one tag only. A window with other tags leaves the
 tag and stays open, and the focus passes as 'toggleTag' passes it. A
-window on this tag alone must close.
+window on this tag alone must close. Where the tag's focus passes to a
+staying window, or an output's focus to a shown one, this makes one
+debug record under @wm.core@ each, as 'passFocus' and
+'passOutputFocus' do. A window on this tag alone makes none here: its
+pass comes later, through 'removeWindow'.
 -}
-closeHere :: Departure -> ViewOrder -> TagId -> WindowId -> Model -> Either CloseHereError CloseHere
+closeHere :: Departure -> ViewOrder -> TagId -> WindowId -> Model -> LogW (Either CloseHereError CloseHere)
 closeHere departure order tag window model = case IndexedMap.lookup window (modelWindows model) of
-    Nothing -> Left (CloseHereUnknownWindow window)
+    Nothing -> pure (Left (CloseHereUnknownWindow window))
     Just known -> case (spotOn tag known, windowPlacement known) of
-        (Just _, Placed home) -> Right (maybe ClosesWindow StaysOpen (leaveTag departure order tag window known home model))
-        _ -> Left (CloseHereNotOnTag window tag)
+        (Just _, Placed home) -> do
+            after <- leaveTag departure order tag window known home model
+            pure (Right (maybe ClosesWindow StaysOpen after))
+        _ -> pure (Left (CloseHereNotOnTag window tag))
 
 -- | Every window, in the order of the ids.
 windowIds :: Model -> [WindowId]

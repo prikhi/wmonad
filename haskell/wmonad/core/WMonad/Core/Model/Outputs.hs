@@ -79,6 +79,7 @@ import GHC.Stack (HasCallStack, callStack, withFrozenCallStack)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
 import WMonad.Core.ConfigCode (ChoiceKind (OutputOrderChoice, ViewOrderChoice), ConfigCode, Subject (ChoiceSubject), call, configCode, forcedEach)
 import WMonad.Core.Layout (Rect (rectX, rectY))
+import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue), logWith, target)
 import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, focusOn, focusSpot, modelOutputs, pointedOn, putOutput, tagWindows, viewedOn)
 import WMonad.Core.Model.Choice (
     Connection (connectionFocus, connectionStart),
@@ -92,7 +93,7 @@ import WMonad.Core.Model.Step (Direction, Stepping, steppingPick, stepsFrom)
 import WMonad.Core.Model.Stored (
     Output (Output, outputFocusedAt, outputRect, outputViews),
  )
-import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, outputIdText)
+import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, outputIdText, tagNameText)
 import WMonad.Core.Model.Window (WindowId)
 import WMonad.Core.PointedMap qualified as PointedMap
 
@@ -101,12 +102,16 @@ output gets a tag for each name it does not have yet. An output that
 connects for the first time shows the tag that the 'Connection' picks,
 which counts as viewing that tag, and takes the focus if the
 'Connection' says so. An output that connects again keeps what it shows
-and its focus.
+and its focus. A first connection makes one debug record under
+@wm.core@ with the output and the tag it shows first. A reconnect makes
+none.
 -}
-connectOutput :: Connection -> NonEmpty TagName -> OutputId -> Rect -> Model -> Model
+connectOutput :: Connection -> NonEmpty TagName -> OutputId -> Rect -> Model -> LogW Model
 connectOutput connection names output rect model = case Map.lookup output (modelOutputs model) of
-    Just known -> withTags (putOutput output known{outputRect = rect} model)
-    Nothing -> markViewed (TagId output start) (withTags (putOutput output new model))
+    Just known -> pure (withTags (putOutput output known{outputRect = rect} model))
+    Nothing -> do
+        logWith Debug (target "wm.core") [Field "output" (TextValue (outputIdText output)), Field "tag" (TextValue (tagNameText start))] "an output connects and shows its first tag"
+        pure (markViewed (TagId output start) (withTags (putOutput output new model)))
   where
     start = outputStartPick (connectionStart connection) NewOutput{newOutputTags = NonEmpty.nub names, newOutputId = output}
     withTags changed = changed{modelTags = modelTags changed <> Set.fromList (map (TagId output) (toList names))}

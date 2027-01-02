@@ -30,6 +30,7 @@ import WMonad.Core.Model.Window (WindowProps (WindowProps), windowIdFromWire)
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Runtime.Frame (encodeFrame)
 import WMonad.Runtime.Manage (wireCommand)
+import WMonad.Test (unlogged)
 
 {- | The model: output @DP-1@ showing tag @1@, and windows 1 to 100, window
 @n@ on the stock tag at @n mod 9@, so tag @1@ holds 11 of them.
@@ -37,7 +38,7 @@ import WMonad.Runtime.Manage (wireCommand)
 cycleModel :: Either NameError Model
 cycleModel = (\output -> foldl' (flip (place output)) (shown output) [1 .. 100]) <$> mkOutputId "DP-1"
   where
-    shown output = connectOutput defaultConnection defaultTagNames output (Rect 0 0 2560 1440) emptyModel
+    shown output = unlogged (connectOutput defaultConnection defaultTagNames output (Rect 0 0 2560 1440) emptyModel)
     place output n model = fromRight model (insertWindow defaultArrival (windowIdFromWire n) (props n) (tagOf output n) model)
 
 -- | Window @n@'s tag: the stock tag at @n mod 9@.

@@ -76,9 +76,9 @@ snapshotOf model = foldl opening outputsOnly (windowIds model)
   where
     outputsOnly = foldl connect emptyModel (outputIds model)
     connect built o = case (rectOf o model, NonEmpty.nonEmpty [tagName t | t <- tagIds model, tagOutput t == o]) of
-        (Just rect, Just tagNames) -> connectOutput defaultConnection tagNames o rect built
+        (Just rect, Just tagNames) -> unlogged (connectOutput defaultConnection tagNames o rect built)
         _ -> built
-    opening built w = maybe built (\props -> fromRight built (openWindow defaultArrival landFirstViewed byShownOrder w props built)) (propsOf w model)
+    opening built w = maybe built (\props -> fromRight built (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props built))) (propsOf w model)
 
 -- | The model restored from its own saved state onto @snapshot@.
 restoredOnto :: Model -> Model -> Model
@@ -132,7 +132,7 @@ crowdedRoundTrip = property $ do
     cover 10 "a window from before is on two tags" (any (\w -> maybe False ((> 1) . length) (tagsOf w model)) (windowIds model))
     when everyHome $ do
         let fresh = take 50 [w | n <- [1 ..], let w = window n, w `notElem` windowIds model]
-            crowded = foldl (\built w -> fromRight built (openWindow defaultArrival landFirstViewed byShownOrder w (plainProps "new") built)) (snapshotOf model) fresh
+            crowded = foldl (\built w -> fromRight built (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w (plainProps "new") built))) (snapshotOf model) fresh
             back = restoredOnto crowded model
             before = filter (`elem` windowIds model)
         length (windowIds back) === length (windowIds model) + 50
@@ -146,14 +146,14 @@ floatsOf model = [(w, floatPlaceOf w model) | w <- windowIds model]
 
 -- | Windows 3, 1 and 2 opened in that order on @term@, each the master as it opened.
 openedOutOfOrder :: Model
-openedOutOfOrder = valid (foldM (\built n -> openWindow defaultArrival landFirstViewed byShownOrder (window n) (plainProps "w") built) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [3, 1, 2])
+openedOutOfOrder = valid (foldM (\built n -> unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window n) (plainProps "w") built)) (unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel)) [3, 1, 2])
 
 underLoad :: Assertion
 underLoad = do
     let before = openedOutOfOrder
     windowsOn termTag before @?= Just [window 2, window 1, window 3]
     -- The snapshot holds 50 windows more, opened while no WM ran.
-    let crowded = valid (foldM (\built n -> openWindow defaultArrival landFirstViewed byShownOrder (window n) (plainProps "new") built) (snapshotOf before) [100 .. 149])
+    let crowded = valid (foldM (\built n -> unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window n) (plainProps "new") built)) (snapshotOf before) [100 .. 149])
         back = restoredOnto crowded before
         three = [window 1, window 2, window 3]
     -- Positive control: the snapshot alone orders the three by their ids.
@@ -270,9 +270,9 @@ layoutsByName = do
 
 focusKept :: Assertion
 focusKept = do
-    let before = connectOutput defaultConnection (term :| []) left screen emptyModel
+    let before = unlogged (connectOutput defaultConnection (term :| []) left screen emptyModel)
         -- The snapshot connects the new output first, so it would have the focus.
-        snapshot = connectOutput defaultConnection (term :| []) left screen (connectOutput defaultConnection (term :| []) right (Rect 1920 0 1920 1080) emptyModel)
+        snapshot = unlogged (connectOutput defaultConnection (term :| []) left screen (unlogged (connectOutput defaultConnection (term :| []) right (Rect 1920 0 1920 1080) emptyModel)))
     focusedOutput snapshot @?= Just right
     focusedOutput (restoredOnto snapshot before) @?= Just left
 
@@ -343,21 +343,21 @@ rightFloat = FloatRect{floatCenter = Fractions{fractionAcross = 3 % 4, fractionD
 floatingOnRight :: Model
 floatingOnRight = valid (unlogged (floatWindow byShownOrder rightFloat (window 2) withRight))
   where
-    withRight = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) (connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 800 600) base))
+    withRight = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) (unlogged (connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 800 600) base)))
 
 floatLandsElsewhere :: Assertion
 floatLandsElsewhere = do
     let
         -- The right output is gone after the restart: the snapshot holds the left output and both windows.
-        snapshot = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floatingOnRight)) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [window 1, window 2]
+        snapshot = foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w floatingOnRight)) (unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel)) [window 1, window 2]
         restoringOnto = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names floatingOnRight)))
         debugFacts :: LogW Model -> [(Level, Text, [Field])]
         debugFacts = map recordFacts . snd . runLogW (Filter (Through Debug) [])
     tagsOf (window 2) (unlogged (restoringOnto snapshot)) @?= Just (termTag :| [])
-    -- It floats there, its middle at the same part of the left output, with one debug record.
+    -- It floats there, its middle at the same part of the left output, with its landing record, then the float's.
     fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto snapshot))) @?= Just rightFloat
-    debugFacts (restoringOnto snapshot) @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])]
-    map recordMessage (snd (runLogW (Filter (Through Debug) []) (restoringOnto snapshot))) @?= ["a floating window whose output is gone lands on another output and keeps its middle at the same part of it"]
+    debugFacts (restoringOnto snapshot) @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])]
+    map recordMessage (snd (runLogW (Filter (Through Debug) []) (restoringOnto snapshot))) @?= ["a new window lands on an output", "a floating window whose output is gone lands on another output and keeps its middle at the same part of it"]
     -- Positive control: a float whose output is still connected comes back where it was, with no record.
     fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto (snapshotOf floatingOnRight)))) @?= Just rightFloat
     debugFacts (restoringOnto (snapshotOf floatingOnRight)) @?= []
@@ -369,7 +369,7 @@ debug record, as a float moved there does.
 -}
 floatWaitsToLand :: Assertion
 floatWaitsToLand = do
-    let noOutput = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floatingOnRight)) emptyModel [window 1, window 2]
+    let noOutput = foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w floatingOnRight)) emptyModel [window 1, window 2]
         restart from = unlogged (restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names from))) noOutput)
         -- The second restart saves the state of the model whose windows wait.
         waiting = restart (restart floatingOnRight)
@@ -385,9 +385,9 @@ floatWaitsToLand = do
     -- Positive control: window 1, which never floated, lands tiled.
     layerOf (window 1) landed @?= Just TiledLayer
     -- A restart whose snapshot holds an output lands the waiting float there, with the same record.
-    let snapshot = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floatingOnRight)) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [window 1, window 2]
+    let snapshot = foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w floatingOnRight)) (unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel)) [window 1, window 2]
         ontoOutput = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names waiting))) snapshot
     fmap floatRect (floatPlaceOf (window 2) (unlogged ontoOutput)) @?= Just rightFloat
-    [recordMessage r | r <- snd (runLogW (Filter (Through Debug) []) ontoOutput), Field "window" (WindowValue (window 2)) `elem` recordFields r] @?= ["a floating window that waited for an output lands on one and keeps its middle at the same part of it"]
+    [recordMessage r | r <- snd (runLogW (Filter (Through Debug) []) ontoOutput), Field "window" (WindowValue (window 2)) `elem` recordFields r] @?= ["a new window lands on an output", "a floating window that waited for an output lands on one and keeps its middle at the same part of it"]
     -- A move to a tag of a connected output places it too, and it floats there.
-    fmap (fmap floatRect . floatPlaceOf (window 2)) (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder termTag (window 2) (connectOutput defaultConnection (term :| [www]) left screen waiting))) @?= Right (Just rightFloat)
+    fmap (fmap floatRect . floatPlaceOf (window 2)) (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder termTag (window 2) (unlogged (connectOutput defaultConnection (term :| [www]) left screen waiting)))) @?= Right (Just rightFloat)
