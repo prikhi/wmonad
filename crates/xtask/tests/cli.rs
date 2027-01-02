@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 
 use std::path::Path;
 
-use support::{Repo, hide, measured_base, measured_out, tree, without_git_env, write_file};
+use support::{Repo, branch, hide, measured_base, measured_out, tree, without_git_env, write_file};
 use test_assert::{
     assert_contains, assert_ends_with, assert_exit, assert_not_contains, assert_starts_with,
 };
@@ -1026,15 +1026,9 @@ fn waits_check_gives_a_branch_check_its_base() {
 
 #[test]
 fn waits_frozen_vectors_checks_the_branch_in_the_current_folder() {
-    let repo = Repo::init();
-    repo.commit(
+    let repo = branch(
         &[("protocol/vectors/1.0/session/Hello.cbor", "base\n")],
-        "base",
-    );
-    repo.git(&["checkout", "-q", "-b", "topic"]);
-    repo.commit(
         &[("protocol/vectors/1.0/session/Hello.cbor", "edited\n")],
-        "edit",
     );
     let out = xtask_in(
         Some(repo.path()),
