@@ -313,7 +313,7 @@ mod tests {
             &["--branch-only", "--base=HEAD^1"][..],
             &["--base", "HEAD^1", "--branch-only"][..],
         ] {
-            let found = assert_ok!("the matches", matches(&args));
+            let found = assert_ok!("the matches", matches(args));
             assert_eq!(found.subcommand_name(), None, "{args:?}");
             assert!(found.get_flag(BRANCH_ONLY), "{args:?}");
             assert_eq!(
