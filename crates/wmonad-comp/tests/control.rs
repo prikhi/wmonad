@@ -551,39 +551,19 @@ fn waits_a_request_after_the_read_budget_is_answered_only_after_the_timer_reads_
     const BLANKS: usize = 64 * 4096;
     const TOTAL: usize = BLANKS + 22;
     let mut fixture = Fixture::new();
-    let mut stream = connect_at(&fixture.path).expect("connect");
+    let mut control = Control::connect(&fixture.path);
     // The send buffer must hold the whole request before the first
     // dispatch that reads. With the default buffer, a dispatch reads
     // what is there, finds the socket empty and puts nothing off, so
     // the timer never runs. The kernel doubles the value set.
     assert_ok!(
         "a send buffer holding the whole request",
-        rustix::net::sockopt::set_socket_send_buffer_size(&stream, TOTAL)
+        rustix::net::sockopt::set_socket_send_buffer_size(control.stream(), TOTAL)
     );
     let mut request = "\n".repeat(BLANKS);
     request.push_str("{\"request\":\"version\"}\n");
     assert_eq!(request.len(), TOTAL);
-    let (written, done) = std::sync::mpsc::channel();
-    let mut writer_stream = stream.try_clone().expect("clone the client's socket");
-    std::thread::spawn(move || {
-        let result = writer_stream.write_all(request.as_bytes());
-        let _unused = written.send(result);
-    });
-    // The writer stops before any dispatch, so no new data can wake
-    // the edge-triggered source after the first dispatch reads.
-    match done.recv_timeout(std::time::Duration::from_secs(10)) {
-        Ok(Ok(())) => {}
-        Ok(Err(err)) => panic!("the writer writing the {TOTAL}-byte request: {err}"),
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            panic!("the writer had not written the {TOTAL}-byte request after 10 s")
-        }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            panic!("the writer ended in a panic")
-        }
-    }
-    stream
-        .set_nonblocking(true)
-        .expect("make the client non-blocking");
+    control.send(&request);
     // One dispatch takes the client, the next reads 64 buffers and
     // puts the rest off. The client reads nothing between them, so
     // no writability edge can fire the source again either.
@@ -591,47 +571,18 @@ fn waits_a_request_after_the_read_budget_is_answered_only_after_the_timer_reads_
         .headless
         .dispatch()
         .expect("dispatch the compositor");
-    fixture
-        .headless
-        .dispatch()
-        .expect("dispatch the compositor");
-    let mut pending: Vec<u8> = Vec::new();
-    let mut replies: Vec<Value> = Vec::new();
-    take_arrived(&mut stream, &mut pending, &mut replies);
-    assert_eq!(replies.len(), 0, "replies before the timer reads the rest");
-    fixture
-        .headless
-        .dispatch()
-        .expect("dispatch the compositor");
-    take_arrived(&mut stream, &mut pending, &mut replies);
-    let [reply] = assert_exactly!("the replies once the timer reads the rest", replies);
+    control.exchange(&mut fixture.headless);
+    assert_eq!(
+        control.take_replies().len(),
+        0,
+        "replies before the timer reads the rest"
+    );
+    control.exchange(&mut fixture.headless);
+    let [reply] = assert_exactly!(
+        "the replies once the timer reads the rest",
+        control.take_replies()
+    );
     assert_eq!(reply["reply"], "version");
-}
-
-/// Read what arrived into `pending`. Move each whole reply line
-/// from it into `replies`. Leave a partial line in `pending`.
-#[track_caller]
-fn take_arrived(stream: &mut UnixStream, pending: &mut Vec<u8>, replies: &mut Vec<Value>) {
-    let mut buf = [0; 4096];
-    loop {
-        match io::Read::read(stream, &mut buf) {
-            Ok(0) => panic!("the compositor closed the connection"),
-            Ok(read) => pending.extend_from_slice(&buf[..read]),
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
-            Err(err) => panic!("read the reply: {err}"),
-        }
-    }
-    let end = pending
-        .iter()
-        .rposition(|byte| *byte == b'\n')
-        .map_or(0, |end| end + 1);
-    let lines: Vec<u8> = pending.drain(..end).collect();
-    for line in lines
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-    {
-        replies.push(serde_json::from_slice(line).expect("a JSON reply"));
-    }
 }
 
 /// A client's threads write blank lines, which get no reply, until the
