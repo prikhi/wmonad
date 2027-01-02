@@ -49,7 +49,7 @@ tests =
         , testCase "a state of another version, or of no version, is refused" refused
         , testCase "version 1 points each output at its first shown tag, and version 2 where it pointed" pointedVersions
         , testCase "version 3 keeps where a window floats, and version 2 gives every window the tiled layer" floatVersions
-        , testCase "a float's size is read where it fits an Int, and refused where it does not" floatSizeBounds
+        , testCase "a float's size is read where it fits an Int and its middle where it lies on its output, and each is refused where it does not" floatSizeBounds
         , testCase "a float whose output is gone floats on the output it lands on, its middle at the same part of it" floatLandsElsewhere
         , testCase "a float restored while no output is connected waits as a float, and floats on the output it lands on" floatWaitsToLand
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
@@ -211,7 +211,14 @@ versionThreeFloating = versionThreeWidth "19012c"
 
 -- | The state of 'versionThreeFloating' with the float's width written as this CBOR value.
 versionThreeWidth :: String -> ByteString.ByteString
-versionThreeWidth widthHex = unhex ("8703" <> "8182018401646c6566748183647465726d0000" <> "818582010c820109" <> widthHex <> "18c800" <> "8282646c656674647465726d82646c65667463777777" <> "8184646c656674008282647465726d01826377777700" <> "647465726d" <> afterOutputs)
+versionThreeWidth = versionThreeFloat "82010c"
+
+{- | The state of 'versionThreeFloating' with the part of the way across
+its output that the float's middle lies at, and its width, written as
+these CBOR values.
+-}
+versionThreeFloat :: String -> String -> ByteString.ByteString
+versionThreeFloat acrossHex widthHex = unhex ("8703" <> "8182018401646c6566748183647465726d0000" <> "8185" <> acrossHex <> "820109" <> widthHex <> "18c800" <> "8282646c656674647465726d82646c65667463777777" <> "8184646c656674008282647465726d01826377777700" <> "647465726d" <> afterOutputs)
 
 floatVersions :: Assertion
 floatVersions = do
@@ -321,6 +328,10 @@ floatSizeBounds = do
     widest <- assertRight "the state with the largest width an Int holds" (readSaved (versionThreeWidth "1b7fffffffffffffff"))
     fmap (floatWidth . floatRect) (floatPlaceOf (window 1) (unlogged $ restoreSaved defaultArrival landFirstViewed byShownOrder names widest (snapshotOf base))) @?= Just maxBound
     assertLeft "the state with a width one above the largest Int" (readSaved (versionThreeWidth "1b8000000000000000")) >>= assertMatch_ "an unreadable state" unreadable
+    -- In CBOR, 820101 is the part 1 / 1, 820302 is 3 / 2 and 822002 is -1 / 2: a part of an output is from 0 to 1.
+    assertRight_ "the state whose float's middle lies at the output's far edge" (readSaved (versionThreeFloat "820101" "19012c"))
+    assertLeft "the state whose float's middle lies past the output's far edge" (readSaved (versionThreeFloat "820302" "19012c")) >>= assertMatch_ "an unreadable state" unreadable
+    assertLeft "the state whose float's middle lies before the output's near edge" (readSaved (versionThreeFloat "822002" "19012c")) >>= assertMatch_ "an unreadable state" unreadable
 
 {- | Where window 2 floats in 'floatingOnRight': its middle three quarters
 across its output and a third down, and 300 by 200.
