@@ -183,11 +183,14 @@ list of its own, so it stays as it is.
   the folders: the real schema's 7 files and the fixture's 2 gave equal
   descriptor sets, source info included. Its control, one file changed
   in memory, gave unequal sets. The spike was a scratch crate run with
-  `cargo run --offline -- ~/Projects/wmonad`, outside the repository.
+  `cargo run --offline -- ~/Projects/wmonad`, outside the repository,
+  and its control with `SPIKE_CONTROL=1` set.
 - Today's listing is a walk of its own: `files::under`
   (`crates/xtask/src/files.rs`, line 207, same commit) recurses through
-  a folder and keeps one extension, and the schema loader calls it
-  (`codegen/schema.rs`, line 537). No workspace crate depends on a glob
+  a folder and keeps one extension. The schema loader calls it
+  (`codegen/schema.rs`, line 537), and so do five checks (`core_reexports`,
+  `doc_snippets`, `unsafe_placement`, `banned_call_locations` and
+  `internal_fences`). No workspace crate depends on a glob
   crate: `glob-match` 0.2.1 is in `Cargo.lock` only as a dependency of
   `tango-bench`.
 - `xtask gen` on an unchanged tree, with xtask built: 3.97 s, 4.00 s
@@ -210,12 +213,13 @@ and the keysym loop shows a drift that the current shape allowed.
 **A build system in the manner of Shake**, tracking each output's inputs
 and rebuilding only what changed. A lighter form keeps the hashes of the
 inputs in each output, as hpack keeps its own in a cabal file. Both lose
-because a whole run takes 4 s, and a run is needed only after a schema
-or header change. A generator's code is an input too, so a stale hash
-would need a version bumped by hand. The vectors are binary, with no
-place for a hash. The flake check would have to skip the cache to stay a
-check. Tripwire: `just gen` takes over 10 s warm with nothing changed.
-Then the harness skips an entry whose inputs did not change.
+because a whole run takes 4 s, and a run is needed only after a schema,
+a header, a generator or a formatter changes. A generator's code is an
+input too, so a stale hash would need a version bumped by hand. The
+vectors are binary, with no place for a hash. The flake check would have
+to skip the cache to stay a check. Tripwire: `just gen` takes over 10 s
+warm with nothing changed. Then the harness skips an entry whose inputs
+did not change.
 
 **A crate of its own**, as `check-engine` is. It loses because only
 xtask uses the harness, and it needs no test-support crate. Tripwire: a
@@ -241,8 +245,9 @@ the parts cannot see them.
   scripted formatters move to the harness's tests.
 - A glob crate joins xtask's dependencies, picked by a hands-on trial
   in the pull request that builds the harness, with its health reported
-  there. `files::under` and its callers move to it in the same pull
-  request.
+  there. The protocol generator's listing moves to it. The five checks
+  that call `files::under` move in a pull request of their own, asked of
+  the owner first, since it changes the checks.
 - No `xtask gen --check` is built. It would still need to format the
   parts somewhere before it compares them, and the flake check already
   covers it.
