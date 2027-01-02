@@ -848,8 +848,11 @@ The WM saves one state with the compositor: its model's tags, orders,
 focus, views, per-tag layouts and floats, as opaque bytes the compositor
 never reads. It sends the state with a `ManageFinish` when the state changes.
 The compositor keeps the newest one and hands it to the next WM in its
-first `ManageStart`, after the snapshot's events. So state survives mod+q
-and crashes with no state file. There are no per-window states: the WM
+first `ManageStart`, after the snapshot's events. So state survives
+mod+q and crashes with no state file. A window whose output is gone
+lands again as a new window does. A float among them floats on the
+output it lands on, placed as a float moved to another output is
+(section 5.2). There are no per-window states: the WM
 drops a closed window from its own state.
 
 The state is at most the schema's state cap, a per-major option beside

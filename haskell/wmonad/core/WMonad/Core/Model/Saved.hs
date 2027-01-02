@@ -37,7 +37,7 @@ import Codec.CBOR.Decoding (Decoder, decodeInteger, decodeListLen, decodeListLen
 import Codec.CBOR.Encoding (Encoding, encodeInteger, encodeListLen, encodeString, encodeWord, encodeWord64)
 import Codec.CBOR.Read (deserialiseFromBytes)
 import Codec.CBOR.Write (toStrictByteString)
-import Control.Monad (replicateM, when)
+import Control.Monad (foldM, replicateM, when)
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Either (fromRight)
@@ -58,6 +58,7 @@ import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Fractions (Fractions, fractionAcross, fractionDown), LayoutName, MasterRatio, countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
+import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue, WindowValue), logWith, target)
 import WMonad.Core.Model.Base (Model (modelLayouts, modelTags, modelViewedAt), deleteWindow, modelOutputs, modelWindows, putOutput, putWindow, windowsOn)
 import WMonad.Core.Model.Choice (Arrival, Landing)
 import WMonad.Core.Model.Outputs (ViewOrder)
@@ -337,9 +338,14 @@ commands set on it, its layout moved by name to its place in this
 config's list (ADR 0042): it keeps its place where the name there is the
 same, takes the first place of that name otherwise, and the first layout
 when the list no longer has the name.
+
+A window that floated on an output that is no longer connected floats on
+the output it lands on, as a float moved to another output does: its
+middle at the same part of that output, and its size. Each makes one
+debug record under @wm.core@.
 -}
-restoreSaved :: Arrival -> Landing -> ViewOrder -> [NonEmpty LayoutName] -> Saved -> Model -> Model
-restoreSaved arrival landing order names saved model = withLayouts relanded
+restoreSaved :: Arrival -> Landing -> ViewOrder -> [NonEmpty LayoutName] -> Saved -> Model -> LogW Model
+restoreSaved arrival landing order names saved model = withLayouts <$> foldM reland placed others
   where
     connected o = Map.member o (modelOutputs model)
     {- The outputs, the tags and when each tag was last viewed. An output or
@@ -377,7 +383,13 @@ restoreSaved arrival landing order names saved model = withLayouts relanded
             (\built (w, placement) -> maybe built (\props -> putWindow w Window{windowProps = props, windowPlacement = placement} built) (propsOf w model))
             (foldl (flip deleteWindow) withOutputs (map fst others))
             (Map.toList restored)
-    relanded = foldl (\built (w, props) -> fromRight built (openWindow arrival landing order w props built)) placed others
+    reland built (w, props) = floatAgain w (fromRight built (openWindow arrival landing order w props built))
+    -- A window that floated on an output that is gone floats again where it landed.
+    floatAgain w built = case (Map.lookup w (savedWindows saved), IndexedMap.lookup w (modelWindows built)) of
+        (Just (Placed Home{homeFloat = Just place}), Just known@Window{windowPlacement = Placed landed}) -> do
+            logWith Debug (target "wm.core") [Field "window" (WindowValue w), Field "output" (TextValue (outputIdText (homeOutput landed)))] "a floating window whose output is gone lands on another output and keeps its middle at the same part of it"
+            pure (putWindow w known{windowPlacement = Placed landed{homeFloat = Just place}} built)
+        _ -> pure built
     withLayouts built =
         built
             { modelLayouts =

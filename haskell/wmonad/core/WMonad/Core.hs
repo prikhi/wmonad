@@ -332,7 +332,7 @@ apply config kind model = case kind of
             pure model
     WindowClosed window -> pure (removeWindow (configDeparture config) (configViewOrder config) window model)
     StateRestored bytes -> case readSaved bytes of
-        Right saved -> pure (restoreSaved (configArrival config) (configLanding config) (configViewOrder config) (layoutNamesOf config) saved model)
+        Right saved -> restoreSaved (configArrival config) (configLanding config) (configViewOrder config) (layoutNamesOf config) saved model
         Left err -> do
             logWith Warn (target "wm.core") [Field "why" (TextValue (savedErrorText err))] "the state the last WM saved cannot be read; the model is rebuilt from the windows"
             pure model
