@@ -32,8 +32,8 @@ use tracing::{error, warn};
 use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
 
 pub use own::{
-    BuildOutput, build_did_not_start, build_excerpt, build_failed, build_no_result, hello_refused,
-    restart_next, shown_path, wm_did_not_start, wm_ended, wm_exited,
+    BuildAt, BuildOutput, build_did_not_start, build_excerpt, build_failed, build_no_result,
+    hello_refused, restart_next, shown_path, wm_did_not_start, wm_ended, wm_exited,
 };
 
 use crate::clock::Clock;

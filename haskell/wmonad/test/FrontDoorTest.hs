@@ -11,12 +11,14 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy.Char8 qualified as BLC
+import Data.Char (chr, ord)
 import Data.Foldable (for_)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Data.Word (Word8)
 import GHC.Stack (HasCallStack)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getPermissions, removeFile, setOwnerWritable, setPermissions)
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
@@ -27,15 +29,16 @@ import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (createNamedPipe)
 import System.Posix.IO (OpenMode (WriteOnly), closeFd, defaultFileFlags, fdWrite, openFd)
 import System.Process.Typed (createPipe, getStdout, readProcessStdout, setStdout, setWorkingDir, waitExitCode, withProcessTerm)
-import Test.Assert (assertContains, assertLeft, assertLeft_, assertMatch, assertNotContains, assertRight, assertRight_, matching)
+import Test.Assert (assertAll, assertContains, assertLeft, assertLeft_, assertMatch, assertNotContains, assertOne, assertRight, assertRight_, matching, satisfying)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Cli (Backend (Nested), Command (Start), parseCommand, stockWmRole)
 import WMonad.Cli.Build
 import WMonad.Cli.Build.Run (Environment (..), build, configDirVariable, layoutOf)
 import WMonad.Cli.Main qualified as Cli
-import WMonad.Cli.Start (compositorName, start)
+import WMonad.Cli.Start (asciiLine, buildResult, compositorName, messageObject, start)
 import WMonad.Runtime.Hello (helloBytes)
+import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeTool (Call (Call, callArgs, callFolder), fakeToolCalls, writeFakeTool, writesAfterFlag, writesFirstArgument)
 import WMonad.Test.Socket (recvExactly)
@@ -82,6 +85,10 @@ tests =
                 , testCase "bare wmonad under Wayland starts nested" (bareStartsNested "BARE_WAYLAND_DISPLAY" "wayland-7")
                 , testCase "bare wmonad on a bare terminal exits 1 before any build" bareRefusesTerminal
                 , testCase "a failed build starts the last WM that built" startsLastGood
+                , testCase "a failed build from a home past ASCII starts the last WM, with its log uncorrupted" startsLastGoodUtf8Home
+                , testCase "a failed build from a home past ASCII starts the last WM under the C locale, with its log uncorrupted" startsLastGoodCLocale
+                , testCase "a result under the C locale names its log, message and WM paths as written, as ASCII" buildResultUnderCLocale
+                , testCase "an ASCII line escapes a character past the BMP as a surrogate pair" asciiLineEscapesAstral
                 , testCase "a missing config starts the stock WM, with no build" startsStock
                 , testCase "wmonad stock-wm runs the stock WM, which says its hello" runsStock
                 , testCase "a failed build with no WM before exits 1" exitsWithoutWm
@@ -476,11 +483,55 @@ missingStack = withScratch $ \(env, bin) -> do
 standIns :: [(String, IO ())]
 standIns =
     [ ("front-door-nested", start Nested)
+    , ("front-door-build-result", buildResultLines)
     , ("front-door-build-json", withArgs ["build", "--json"] Cli.main)
     , ("front-door-stock-wm", withArgs [stockWmRole] Cli.main)
     , ("front-door-log", withArgs ("log" : logFlags) Cli.main)
     , ("front-door-bare", bareFrontDoor)
     ]
+
+{- | Print an event line and the results @buildResult@ words, one ASCII
+line each, as the test of the C locale runs it: an event whose message
+holds a path past ASCII, a failed build with paths past ASCII in its
+log and message, a failed build whose log and message hold a byte
+that is not UTF-8, a failed build whose message holds a literal past
+ASCII beside a path past ASCII, a built WM, and no config. Each path
+is as a read under a filesystem encoding that is not UTF-8 gives it:
+its UTF-8 bytes as surrogate escapes, or the byte itself.
+-}
+buildResultLines :: IO ()
+buildResultLines = do
+    messageObject (Message Notice ("building " <> cLocaleForm "/home/café/config" <> " with ghc")) >>= sayLine . asciiLine
+    mapM_
+        printLine
+        [ Left
+            ( Failed (NoBinary GhcRoute) (Just (cLocaleForm "/home/café/logs/build-error.log"))
+            , Message Failure ("cannot write " <> cLocaleForm "/home/café/state" <> ": permission denied.")
+            )
+        , Left
+            ( Failed (NoBinary GhcRoute) (Just ("/home/" <> [chr 0xDCFF] <> "/log"))
+            , Message Failure ("cannot write /home/" <> [chr 0xDCFF] <> "/state: permission denied.")
+            )
+        , Right (cLocaleForm "/home/café/wm")
+        , Left (Failed MissingConfig Nothing, Message Failure ("cannot build " <> cLocaleForm "/home/café/config" <> ": no config."))
+        , Left
+            ( Failed (NoBinary GhcRoute) (Just (cLocaleForm "/home/café/logs/build-error.log"))
+            , Message Failure ("cannot write " <> cLocaleForm "/home/café/state" <> " — é: permission denied.")
+            )
+        ]
+  where
+    printLine input = buildResult [cLocaleForm "/home/café/front-door", "stock-wm"] input >>= sayLine . asciiLine
+
+{- | A path as a read under an ASCII filesystem encoding gives it: each
+UTF-8 byte past ASCII as a surrogate escape.
+-}
+cLocaleForm :: String -> String
+cLocaleForm = map byte . BS.unpack . TE.encodeUtf8 . T.pack
+  where
+    byte :: Word8 -> Char
+    byte b
+        | b < 128 = chr (fromIntegral b)
+        | otherwise = chr (0xDC00 + fromIntegral b)
 
 {- | Bare @wmonad@, with @DISPLAY@ and @WAYLAND_DISPLAY@ set from
 @BARE_DISPLAY@ and @BARE_WAYLAND_DISPLAY@, and unset when those are: a
@@ -722,6 +773,27 @@ startsBuilt = withScratch $ \scratch@(env, bin) -> do
     startedNestedWith compositor [wm]
     readFile wm >>= (@?= "new wm")
 
+{- | The fake compositor ran once, started as the front door starts a
+nested session with the WM @wm@ after a failed build: the failed result,
+as JSON, follows @--build-failed@ and precedes @--wm@. Its message
+holds a measured duration, so the test decodes it and checks its fields.
+-}
+startedFailedWith :: (HasCallStack) => FilePath -> [String] -> FilePath -> Assertion
+startedFailedWith compositor wm logPath = do
+    self <- getExecutablePath
+    call <- assertOne "the fake compositor's calls" =<< fakeToolCalls compositor
+    let (headArgs, rest) = splitAt 4 (callArgs call)
+        (lineAndWm, wmArgs) = splitAt 2 rest
+    headArgs @?= ["--nested", "--build", self, "--build-failed"]
+    line <- assertMatch "the failed result before --wm" (matching "the failed result and --wm" (\case [line, "--wm"] -> Just line; _ -> Nothing)) lineAndWm
+    wmArgs @?= wm
+    result <- jsonLine line
+    field "result" result @?= textField "failed"
+    field "failure" result @?= textField "step-failed"
+    field "log" result @?= Just (Aeson.String (T.pack logPath))
+    message <- assertMatch "the failed result's message" (matching "a text" (\case Just (Aeson.String message) -> Just message; _ -> Nothing)) (field "message" result)
+    assertContains "the failed result's message" "ghc --make" (T.unpack message)
+
 {- | Bare @wmonad@ with the variable @given@ set to @value@, and the other
 of the two unset, becomes the compositor with the built WM, as
 @wmonad --nested@ does.
@@ -755,10 +827,90 @@ startsLastGood = withScratch $ \scratch@(env, bin) -> do
     compositor <- fakeCompositor bin
     (code, err) <- runFrontDoor scratch
     code @?= ExitSuccess
-    startedNestedWith compositor [old]
+    startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv env)))
     assertContains "the stderr" "wmonad.hs: parse error" err
     assertContains "the stderr" "wmonad: error: ghc --make" err
     assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
+
+{- | A failed build from a home past ASCII starts the last WM that
+built, with the failed result's log as written: the @--build-failed@
+line is a @String@ for @executeFile@, so its JSON bytes must decode as
+UTF-8, not as Latin-1, or every non-ASCII byte doubles on the way out.
+-}
+startsLastGoodUtf8Home :: Assertion
+startsLastGoodUtf8Home = startsLastGoodPastAscii []
+
+{- | A failed build from a home past ASCII under the C locale starts
+the last WM that built, with the failed result's log as written. Under
+the C locale the filesystem encoding is ASCII, so the home read from the
+environment holds surrogate escapes for its non-ASCII bytes. The
+@--build-failed@ line must still encode for @executeFile@, and its
+@log@ must decode to the real path.
+-}
+startsLastGoodCLocale :: Assertion
+startsLastGoodCLocale = startsLastGoodPastAscii [("LC_ALL", "C"), ("LANG", "C")]
+
+{- | A failed build from a home past ASCII, with these variables set,
+starts the last WM that built, with the failed result's log as written.
+-}
+startsLastGoodPastAscii :: (HasCallStack) => [(String, String)] -> Assertion
+startsLastGoodPastAscii extra = withScratch $ \(env, bin) -> do
+    let home = envHome env </> "café"
+        homeEnv = env{envHome = home}
+    createDirectoryIfMissing True home
+    standInConfigFile homeEnv
+    old <- earlierWm (standInEnv homeEnv)
+    _ <- writeFakeTool bin "ghc" "echo 'wmonad.hs: parse error'\nexit 1"
+    compositor <- fakeCompositor bin
+    (code, err) <- runFrontDoorWith extra (homeEnv, bin)
+    code @?= ExitSuccess
+    startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv homeEnv)))
+    assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
+
+{- | An event line and the results @buildResult@ words under the C
+locale, whose filesystem encoding is ASCII: a path past ASCII in the
+event's @message@, in the @log@, the @message@ and the @wm@ comes
+back as written, a byte that is not UTF-8 shows as U+FFFD, a literal
+past ASCII in a @message@ beside a path past ASCII comes back as
+written, and each line for @executeFile@ is ASCII.
+-}
+buildResultUnderCLocale :: Assertion
+buildResultUnderCLocale = do
+    (code, out, _) <- runRole "front-door-build-result" [("LC_ALL", "C"), ("LANG", "C")]
+    code @?= ExitSuccess
+    (eventLine, cafeLine, untextLine, builtLine, noConfigLine, literalLine) <- assertMatch "the build-result lines" (matching "six lines" (\case [event, cafe, untext, built, noConfig, literal] -> Just (event, cafe, untext, built, noConfig, literal); _ -> Nothing)) (lines out)
+    event <- asciiResult eventLine
+    field "event" event @?= textField "notice"
+    field "message" event @?= textField "building /home/café/config with ghc"
+    cafe <- asciiResult cafeLine
+    field "result" cafe @?= textField "failed"
+    field "log" cafe @?= textField "/home/café/logs/build-error.log"
+    field "message" cafe @?= textField "cannot write /home/café/state: permission denied."
+    untext <- asciiResult untextLine
+    field "log" untext @?= textField "/home/\xFFFD/log"
+    field "message" untext @?= textField "cannot write /home/\xFFFD/state: permission denied."
+    built <- asciiResult builtLine
+    field "result" built @?= textField "built"
+    field "wm" built @?= Just (Aeson.toJSON ["/home/café/wm" :: String])
+    noConfig <- asciiResult noConfigLine
+    field "result" noConfig @?= textField "no-config"
+    field "message" noConfig @?= textField "cannot build /home/café/config: no config."
+    field "wm" noConfig @?= Just (Aeson.toJSON ["/home/café/front-door", "stock-wm" :: String])
+    literal <- asciiResult literalLine
+    field "result" literal @?= textField "failed"
+    field "log" literal @?= textField "/home/café/logs/build-error.log"
+    field "message" literal @?= textField "cannot write /home/café/state — é: permission denied."
+  where
+    -- A line is ASCII, and decodes to the value it words.
+    asciiResult :: (HasCallStack) => String -> IO Aeson.Value
+    asciiResult line = do
+        assertAll "the line" (satisfying "an ASCII character" (\c -> ord c < 128)) line
+        jsonLine line
+
+asciiLineEscapesAstral :: Assertion
+asciiLineEscapesAstral =
+    asciiLine (Aeson.String (T.pack ['a', chr 0x1F600, 'b']))
+        @?= "\"a\\ud83d\\ude00b\""
 
 startsStock :: Assertion
 startsStock = withScratch $ \scratch@(_, bin) -> do
@@ -798,7 +950,7 @@ showsUtf8Log = withScratch $ \scratch@(env, bin) -> do
     compositor <- fakeCompositor bin
     (code, err) <- runFrontDoorWith [("LANG", "C"), ("LC_ALL", "C")] scratch
     code @?= ExitSuccess
-    startedNestedWith compositor [old]
+    startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv env)))
     assertContains "the stderr" "Not in scope: \226\128\152oops" err
 
 exitsWithoutCompositor :: Assertion

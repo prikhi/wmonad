@@ -26,6 +26,9 @@ use crate::turns::until_filled;
 /// arrive.
 pub const ROUNDS: usize = 8;
 
+/// The `errors` request, as `wmonad msg errors` sends it.
+pub const ERRORS: &str = r#"{"request":"errors"}"#;
+
 /// A fresh runtime folder with its control folder, watched.
 ///
 /// The control folder, `wmonad`, exists already with its private mode, and

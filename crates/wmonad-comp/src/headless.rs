@@ -146,20 +146,30 @@ impl Headless {
     /// log hub and a log filter set, the WM's stdout and stderr join the
     /// hub as `wm.stderr` lines; else they are this process's.
     pub fn supervise_wm(&mut self, command: WmCommand) {
-        let handle = self.event_loop.handle();
-        self.session
-            .comp
-            .supervise_wm(&handle, command, false, None);
+        self.supervise_wm_with_failed_build(command, None, None);
     }
 
     /// [`Headless::supervise_wm`], with `build` as the front door whose
     /// `build --json` rebuilds the config on a restart, before the WM that
     /// built starts.
     pub fn supervise_wm_rebuilt_by(&mut self, command: WmCommand, build: PathBuf) {
+        self.supervise_wm_with_failed_build(command, Some(build), None);
+    }
+
+    /// [`Headless::supervise_wm`], with `build` as the front door that
+    /// rebuilds the config on a restart, and `failed` as the failed
+    /// build's result at the session's start, if one failed. Its
+    /// diagnostic is raised once, at the start.
+    pub fn supervise_wm_with_failed_build(
+        &mut self,
+        command: WmCommand,
+        build: Option<PathBuf>,
+        failed: Option<String>,
+    ) {
         let handle = self.event_loop.handle();
         self.session
             .comp
-            .supervise_wm(&handle, command, false, Some(build));
+            .supervise_wm(&handle, command, false, build, failed);
     }
 
     /// Plug in one more virtual output, at 60 Hz, and return its name.

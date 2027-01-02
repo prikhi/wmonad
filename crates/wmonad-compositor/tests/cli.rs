@@ -54,6 +54,7 @@ fn waits_the_help_names_every_command_and_flag() {
         "--nested",
         "--headless",
         "--build",
+        "--build-failed",
         "--wm",
         "--version",
         "log",

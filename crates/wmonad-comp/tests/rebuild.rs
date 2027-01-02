@@ -22,13 +22,13 @@ use smithay::input::keyboard::Keysym;
 use wmonad_comp::chords::{BusyPolicy, Chord, Mods, ReservedAction, ReservedChords};
 use wmonad_comp::diag::build_excerpt;
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::{Draft, Hub, Level, Value};
+use wmonad_comp::log::{Draft, Hub, Level};
 use wmonad_comp::wm::supervisor::WmCommand;
 use wmonad_proto::generated::session::{HelloAck, ManageStart, SessionStart};
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::build::{FakeBuild, Gate};
 use wmonad_test_support::keys::{LEFT_ALT, LEFT_META, Q, R, chord};
-use wmonad_test_support::log::{capturing, field, with_message};
+use wmonad_test_support::log::{capturing, text, with_message};
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeWmProgram, frame_types, version};
 
@@ -162,16 +162,8 @@ fn starts(record: &Path) -> usize {
 fn diagnostic_codes(rig: &Rig<'_>) -> Vec<String> {
     rig.logged("a diagnostic")
         .iter()
-        .filter_map(|draft| text_of(draft, "code"))
+        .filter_map(|draft| text(draft, "code").map(str::to_owned))
         .collect()
-}
-
-/// The text field `name` of `draft`, if it has one.
-fn text_of(draft: &Draft, name: &str) -> Option<String> {
-    match field(draft, name) {
-        Some(Value::Text(text)) => Some(text.clone()),
-        _ => None,
-    }
 }
 
 #[test]
@@ -187,8 +179,8 @@ fn waits_mod_q_rebuilds_the_config_and_restarts_the_wm_that_built() {
         assert_eq!(rig.logged(BUILT).len(), 1);
         let step = rig.until_logged("the config's build", 1);
         assert_eq!(
-            (step.level, text_of(&step, "said")),
-            (Level::Info, Some("building the config".to_owned()))
+            (step.level, text(&step, "said")),
+            (Level::Info, Some("building the config"))
         );
         assert_eq!(starts(&started.old), 1);
     });
@@ -203,23 +195,20 @@ fn waits_a_failed_build_keeps_the_old_wm_and_logs_why() {
         rig.mod_q();
         let failed = rig.until_logged("the config's build failed; the WM keeps running", 1);
         assert_eq!(failed.level, Level::Warn);
-        assert_eq!(
-            text_of(&failed, "said"),
-            Some("the build failed".to_owned())
-        );
-        assert_eq!(text_of(&failed, "log"), Some("/build.log".to_owned()));
-        assert_eq!(text_of(&failed, "failure"), Some("step-failed".to_owned()));
+        assert_eq!(text(&failed, "said"), Some("the build failed"));
+        assert_eq!(text(&failed, "log"), Some("/build.log"));
+        assert_eq!(text(&failed, "failure"), Some("step-failed"));
         // The log does not exist: the record says why it has no output.
-        assert_eq!(text_of(&failed, "output"), None);
+        assert_eq!(text(&failed, "output"), None);
         assert!(
-            text_of(&failed, "unread").is_some(),
+            text(&failed, "unread").is_some(),
             "the record says the log could not be read"
         );
         assert_eq!(diagnostic_codes(&rig), ["WMONAD-0008"]);
         let step = rig.until_logged("the config's build", 1);
         assert_eq!(
-            (step.level, text_of(&step, "said")),
-            (Level::Warn, Some("wmonad.hs: parse error".to_owned()))
+            (step.level, text(&step, "said")),
+            (Level::Warn, Some("wmonad.hs: parse error"))
         );
         // The old WM was never ended, and no other WM started.
         assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
@@ -243,10 +232,7 @@ fn waits_a_build_with_no_result_keeps_the_old_wm() {
         );
         assert_eq!(ended.level, Level::Warn);
         let printed = rig.until_logged("the config's build printed", 1);
-        assert_eq!(
-            text_of(&printed, "line"),
-            Some("\"not an object\"".to_owned())
-        );
+        assert_eq!(text(&printed, "line"), Some("\"not an object\""));
         assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
         assert!(!started.new.exists(), "no new WM started");
         assert_eq!(diagnostic_codes(&rig), ["WMONAD-0012"]);
@@ -270,10 +256,10 @@ fn waits_a_failed_builds_record_carries_the_diagnostics_excerpt_and_the_kept_log
         // kept log the record names.
         let (excerpt, _) = build_excerpt(&output);
         assert!(excerpt.len() < output.len(), "the excerpt is cut");
-        assert_eq!(text_of(&failed, "output"), Some(excerpt));
-        assert_eq!(text_of(&failed, "unread"), None);
+        assert_eq!(text(&failed, "output"), Some(excerpt.as_str()));
+        assert_eq!(text(&failed, "unread"), None);
         let log = started.build.log().expect("the fake's build log");
-        assert_eq!(text_of(&failed, "log"), log.to_str().map(str::to_owned));
+        assert_eq!(text(&failed, "log"), log.to_str());
         assert_eq!(diagnostic_codes(&rig), ["WMONAD-0008"]);
         assert_eq!(starts(&started.old), 1);
     });
@@ -290,8 +276,8 @@ fn waits_with_no_config_mod_q_starts_the_stock_wm_the_build_names() {
         rig.joined(&started.new);
         let notice = rig.until_logged("there is no config to build; restarting the stock WM", 1);
         assert_eq!(
-            (notice.level, text_of(&notice, "said")),
-            (Level::Info, Some("no config to build".to_owned()))
+            (notice.level, text(&notice, "said")),
+            (Level::Info, Some("no config to build"))
         );
     });
 }

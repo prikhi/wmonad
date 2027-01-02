@@ -50,7 +50,7 @@ use wmonad_proto::generated::diagnostics::Diagnostic;
 use super::start::{kill_and_reap, pidfd_of, when_exited};
 use super::supervisor::WmCommand;
 use crate::chords::BusyPolicy;
-use crate::diag::{self, BuildOutput};
+use crate::diag::{self, BuildAt, BuildOutput};
 use crate::log::MESSAGE_MAX;
 
 /// The longest line of the build's output that is kept, the log hub's cap
@@ -148,13 +148,25 @@ enum Heard {
     Output(io::Result<BuildOutput>),
 }
 
+/// The failure a line says the build failed with, its message and the
+/// log it names, when the line is a `failed` result. Any other line, a
+/// non-JSON line, an event, a `built` or `no-config` result, or a kind
+/// this reader does not know, gives none.
+pub(crate) fn failed_from_line(line: &str) -> Option<(BuildFailure, String, Option<String>)> {
+    match read_said(line) {
+        Some(Said::Result(Outcome::Failed {
+            failure,
+            message,
+            log,
+        })) => Some((failure, message, log)),
+        _ => None,
+    }
+}
+
 /// The log path of a line that says the build failed in a step, or left
 /// no WM.
 fn failed_log(line: &str) -> Option<String> {
-    match read_said(line) {
-        Some(Said::Result(Outcome::Failed { log, .. })) => log,
-        _ => None,
-    }
+    failed_from_line(line).and_then(|(_, _, log)| log)
 }
 
 /// The build log at `path`, as the reader reads it: whole when it
@@ -162,7 +174,7 @@ fn failed_log(line: &str) -> Option<String> {
 /// its first read up to its last newline, and its last read from its first
 /// whole line, or the whole last read when no line starts in it. A byte
 /// that is not UTF-8 shows as U+FFFD.
-fn read_log(path: &str) -> io::Result<BuildOutput> {
+pub(crate) fn read_log(path: &str) -> io::Result<BuildOutput> {
     let mut file = File::open(path)?;
     let length = file.metadata()?.len();
     let mut head = Vec::new();
@@ -625,6 +637,62 @@ fn finish_if_done<D: 'static>(shared: &Rc<Shared<D>>, id: u64, data: &mut D) {
     }
 }
 
+/// The diagnostic and the log record of a build that failed, from its
+/// `failed` result and the read of the log it names.
+///
+/// `read` is what [`read_log`] gave of the log: `None` when the result
+/// named no log, `Some(Ok)` with what it read, or `Some(Err)` when the
+/// log could not be read. A path under `home` shows with `~`, and the
+/// diagnostic names `restart`, the session's restart chord. `at` picks
+/// the words: mod+q's rebuild keeps the running WM, the session's start
+/// starts the last WM that built. Both paths call this one, so a failed
+/// build is worded once.
+pub fn failed_diagnostic(
+    failure: BuildFailure,
+    message: &str,
+    log: Option<&str>,
+    read: Option<io::Result<BuildOutput>>,
+    home: Option<&std::ffi::OsStr>,
+    restart: Option<&str>,
+    at: BuildAt,
+) -> Diagnostic {
+    let (output, unread) = match read {
+        Some(Ok(output)) => (Some(output), None),
+        Some(Err(err)) => (None, Some(err.to_string())),
+        None => (None, None),
+    };
+    let shown = log.map(|log| diag::shown_path(log, home));
+    let diagnostic = diag::build_failed(
+        failure,
+        message,
+        shown.as_deref(),
+        output.as_ref(),
+        restart,
+        at,
+    );
+    // The record carries the diagnostic's excerpt: the whole output
+    // is in the kept log it names.
+    match at {
+        BuildAt::Rebuild => warn!(
+            failure = failure.word(),
+            said = %message,
+            log,
+            output = diagnostic.output.as_deref(),
+            unread,
+            "the config's build failed; the WM keeps running"
+        ),
+        BuildAt::Start => warn!(
+            failure = failure.word(),
+            said = %message,
+            log,
+            output = diagnostic.output.as_deref(),
+            unread,
+            "the config's build failed; the last WM that built starts"
+        ),
+    }
+    diagnostic
+}
+
 /// How a build that ended ends, with its log lines: the WM it restarts, the
 /// diagnostic of its failure, or nothing when it named no WM. A path under
 /// `home` shows with `~`, and the diagnostic names `restart`, the
@@ -661,32 +729,15 @@ fn end_of(
             failure,
             message,
             log,
-        }) => {
-            let (output, unread) = match ended.output {
-                Some(Ok(output)) => (Some(output), None),
-                Some(Err(err)) => (None, Some(err.to_string())),
-                None => (None, None),
-            };
-            let shown = log.as_deref().map(|log| diag::shown_path(log, home));
-            let diagnostic = diag::build_failed(
-                failure,
-                &message,
-                shown.as_deref(),
-                output.as_ref(),
-                restart,
-            );
-            // The record carries the diagnostic's excerpt: the whole output
-            // is in the kept log it names.
-            warn!(
-                failure = failure.word(),
-                said = %message,
-                log,
-                output = diagnostic.output.as_deref(),
-                unread,
-                "the config's build failed; the WM keeps running"
-            );
-            Some(BuildEnd::Failed(diagnostic))
-        }
+        }) => Some(BuildEnd::Failed(failed_diagnostic(
+            failure,
+            &message,
+            log.as_deref(),
+            ended.output,
+            home,
+            restart,
+            BuildAt::Rebuild,
+        ))),
         None => {
             warn!(status = ?status, "the config's build ended without a result; the WM keeps running");
             Some(BuildEnd::Failed(diag::build_no_result(status, restart)))

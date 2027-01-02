@@ -16,9 +16,9 @@ use test_assert::{
 };
 use wmonad_comp::clock::Clock;
 use wmonad_comp::diag::{
-    BuildOutput, CUT_MARKER, DiagnosticRing, Kept, REPEAT_WINDOW, RING_DIAGNOSTICS, TEXT_CAP,
-    build_did_not_start, build_excerpt, build_failed, build_no_result, cut_escaped, render_code,
-    restart_next, shown_path,
+    BuildAt, BuildOutput, CUT_MARKER, DiagnosticRing, Kept, REPEAT_WINDOW, RING_DIAGNOSTICS,
+    TEXT_CAP, build_did_not_start, build_excerpt, build_failed, build_no_result, cut_escaped,
+    render_code, restart_next, shown_path,
 };
 use wmonad_comp::wm::rebuild::BuildFailure;
 use wmonad_comp::wm::supervisor::RestartPolicy;
@@ -143,6 +143,7 @@ fn a_second_build_error_at_one_place_within_30_s_shows_its_own_output() {
         None,
         Some(&BuildOutput::whole(log("Variable not in scope: tal"))),
         Some("super+q"),
+        BuildAt::Rebuild,
     );
     let second = build_failed(
         BuildFailure::StepFailed,
@@ -150,6 +151,7 @@ fn a_second_build_error_at_one_place_within_30_s_shows_its_own_output() {
         None,
         Some(&BuildOutput::whole(log("Couldn't match type"))),
         Some("super+q"),
+        BuildAt::Rebuild,
     );
     assert_eq!(first.location, second.location, "one place");
     ring.raise(first);
@@ -585,6 +587,7 @@ fn a_failed_steps_diagnostic_names_the_kept_log_and_carries_the_excerpt_at_its_p
         Some("~/.local/state/wmonad/logs/build-error.log"),
         Some(&BuildOutput::whole(log.clone())),
         Some("super+q"),
+        BuildAt::Rebuild,
     );
     let (excerpt, place) = build_excerpt(&log);
     assert_eq!(
@@ -610,7 +613,7 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
         BuildFailure::CannotWrite,
     ]
     .into_iter()
-    .map(|failure| build_failed(failure, "m", None, None, None).code)
+    .map(|failure| build_failed(failure, "m", None, None, None, BuildAt::Rebuild).code)
     .chain([
         build_no_result(None, None).code,
         build_did_not_start("no such file", None).code,
@@ -633,6 +636,7 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
         None,
         Some(&BuildOutput::whole(String::new())),
         None,
+        BuildAt::Rebuild,
     );
     assert_eq!((missing.output, missing.location), (None, None));
     assert_contains!(
@@ -643,17 +647,41 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
     assert_contains!(
         "a full disk's next step",
         "Make room",
-        &build_failed(BuildFailure::CannotWrite, "m", None, None, None).next
+        &build_failed(
+            BuildFailure::CannotWrite,
+            "m",
+            None,
+            None,
+            None,
+            BuildAt::Rebuild
+        )
+        .next
     );
     assert_contains!(
         "no WM's next step",
         "leave the WM",
-        &build_failed(BuildFailure::LeftNoWm, "m", None, None, None).next
+        &build_failed(
+            BuildFailure::LeftNoWm,
+            "m",
+            None,
+            None,
+            None,
+            BuildAt::Rebuild
+        )
+        .next
     );
     assert_contains!(
         "no WM's what",
         "made no WM",
-        &build_failed(BuildFailure::LeftNoWm, "m", None, None, None).what
+        &build_failed(
+            BuildFailure::LeftNoWm,
+            "m",
+            None,
+            None,
+            None,
+            BuildAt::Rebuild
+        )
+        .what
     );
     assert_contains!(
         "a reaped build with no result",
@@ -680,10 +708,38 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
 /// whose restart chord is `restart`.
 fn each_failed_build(restart: Option<&str>) -> [Diagnostic; 6] {
     [
-        build_failed(BuildFailure::StepFailed, "m", None, None, restart),
-        build_failed(BuildFailure::LeftNoWm, "m", None, None, restart),
-        build_failed(BuildFailure::ToolMissing, "m", None, None, restart),
-        build_failed(BuildFailure::CannotWrite, "m", None, None, restart),
+        build_failed(
+            BuildFailure::StepFailed,
+            "m",
+            None,
+            None,
+            restart,
+            BuildAt::Rebuild,
+        ),
+        build_failed(
+            BuildFailure::LeftNoWm,
+            "m",
+            None,
+            None,
+            restart,
+            BuildAt::Rebuild,
+        ),
+        build_failed(
+            BuildFailure::ToolMissing,
+            "m",
+            None,
+            None,
+            restart,
+            BuildAt::Rebuild,
+        ),
+        build_failed(
+            BuildFailure::CannotWrite,
+            "m",
+            None,
+            None,
+            restart,
+            BuildAt::Rebuild,
+        ),
         build_no_result(None, restart),
         build_did_not_start("no such file", restart),
     ]
@@ -709,6 +765,45 @@ fn each_failed_builds_next_step_with_no_restart_chord_says_to_restart_the_sessio
             &d.next
         );
         assert_not_contains!("a failed build's next step", "press", &d.next);
+    }
+}
+
+#[test]
+fn a_failed_build_at_start_says_the_last_wm_starts() {
+    for failure in [
+        BuildFailure::StepFailed,
+        BuildFailure::LeftNoWm,
+        BuildFailure::ToolMissing,
+        BuildFailure::CannotWrite,
+    ] {
+        let d = build_failed(
+            failure,
+            "m",
+            Some("~/.local/state/wmonad/logs/build-error.log"),
+            None,
+            Some("super+q"),
+            BuildAt::Start,
+        );
+        assert_contains!(
+            "a failed build at the session's start",
+            "the last WM that built starts",
+            &d.what
+        );
+        assert_not_contains!(
+            "a failed build at the session's start",
+            "keeps running",
+            &d.what
+        );
+        assert_contains!(
+            "a failed build at the session's start",
+            "then press super+q to build again.",
+            &d.next
+        );
+        assert_contains!(
+            "a failed build at the session's start",
+            "The build's whole output is in ~/.local/state/wmonad/logs/build-error.log.",
+            &d.next
+        );
     }
 }
 

@@ -11,19 +11,26 @@ module WMonad.Cli.Start (
     start,
     buildOnly,
     buildResult,
+    asciiLine,
     compositorName,
     compositorArgs,
     findCompositor,
+    messageObject,
 ) where
 
+import Control.Exception (IOException, throwIO, try)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as BS
+import Data.ByteString.Lazy qualified as BL
+import Data.Char (ord)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import GHC.IO.Exception (IOErrorType (InvalidArgument))
 import System.Directory (doesFileExist, findExecutablesInDirectories)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitWith)
+import System.IO.Error (ioeGetErrorType, ioeGetLocation)
 import System.Posix.Process (executeFile)
 import WMonad.Cli (Backend (Nested), BuildOutput (BuildJson, BuildText), stockWmRole)
 import WMonad.Cli.Build (
@@ -41,6 +48,8 @@ import WMonad.Cli.Build (
  )
 import WMonad.Cli.Build.Run (Environment (envHome, envVariables), build, layoutOf, readEnvironment, searchPath)
 import WMonad.Cli.Console (showMessage, showOutput, showReply)
+import WMonad.Cli.SocketPath (filesystemByteChars)
+import WMonad.Runtime.Console (paddedHex)
 
 -- | The compositor's program, found on @PATH@.
 compositorName :: String
@@ -48,11 +57,18 @@ compositorName = "wmonad-compositor"
 
 {- | The compositor's arguments that start it on the backend with the WM,
 its program then the program's arguments, and with this front door, whose
-`build` the compositor runs on mod+q.
+`build` the compositor runs on mod+q. A failed build that starts the
+last WM that built also hands the compositor the failed result, as
+`buildResult` words it, with `--build-failed`, before `--wm`, which
+takes every word after it.
 -}
-compositorArgs :: Backend -> FilePath -> [String] -> [String]
-compositorArgs backend frontDoor wm = case backend of
-    Nested -> "--nested" : "--build" : frontDoor : "--wm" : wm
+compositorArgs :: Backend -> FilePath -> Maybe String -> [String] -> [String]
+compositorArgs backend frontDoor failed wm = case backend of
+    Nested ->
+        ["--nested", "--build", frontDoor]
+            <> maybe [] (\line -> ["--build-failed", line]) failed
+            <> ["--wm"]
+            <> wm
 
 {- | Build the config and become the compositor with the WM. Exit 1 when
 the compositor is not on @PATH@, or no WM can start.
@@ -66,18 +82,24 @@ start backend = do
     compositor <- findCompositor env
     built <- build env say
     self <- getExecutablePath
-    wm <- case built of
-        Right wm -> pure [wm]
+    (wm, failed) <- case built of
+        Right wm -> pure ([wm], Nothing)
         Left Failed{failedWhy = MissingConfig} -> do
             say StartingStockWm
-            pure [self, stockWmRole]
+            pure ([self, stockWmRole], Nothing)
         Left failure -> do
             showLogOf env failure
-            showMessage (describeFailure home layout failure)
+            let message = describeFailure home layout failure
+            showMessage message
             let lastGood = slotBinary (layoutSlot layout)
             hasLastGood <- doesFileExist lastGood
-            if hasLastGood then [lastGood] <$ say StartingLastGood else exitWith (ExitFailure 1)
-    executeFile compositor False (compositorArgs backend self wm) (Just (envVariables env))
+            if hasLastGood
+                then do
+                    say StartingLastGood
+                    result <- buildResult [self, stockWmRole] (Left (failure, message))
+                    pure ([lastGood], Just (asciiLine result))
+                else exitWith (ExitFailure 1)
+    executeFile compositor False (compositorArgs backend self failed wm) (Just (envVariables env))
 
 {- | The compositor on the search path of the environment. Exit 1 with a
 message that says where to find it when it is not there.
@@ -121,7 +143,9 @@ buildOnly output = do
         home = envHome env
         say = case output of
             BuildText -> showMessage
-            BuildJson -> showReply . Aeson.encode . messageObject
+            BuildJson -> \message -> do
+                object <- messageObject message
+                showReply (Aeson.encode object)
     built <- build env (say . describeEvent home layout)
     self <- getExecutablePath
     case output of
@@ -130,9 +154,10 @@ buildOnly output = do
             Left failure -> do
                 showLogOf env failure
                 say (describeFailure home layout failure)
-        BuildJson ->
+        BuildJson -> do
             let described = either (\failure -> Left (failure, describeFailure home layout failure)) Right built
-             in showReply (Aeson.encode (buildResult [self, stockWmRole] described))
+            result <- buildResult [self, stockWmRole] described
+            showReply (Aeson.encode result)
     exitWith (either (const (ExitFailure 1)) (const ExitSuccess) built)
 
 {- | The last line of @wmonad build --json@. For a build that succeeded, it
@@ -141,25 +166,107 @@ build, it is the kind of the failure as 'failureWord' names it, and its
 message. When the step failed or the steps left no WM binary, it also
 names the build log's path. With no config, it names @stock@, the stock
 WM's program and arguments, for the compositor to start in its place.
+The paths it names are read as UTF-8, whatever the filesystem
+encoding, so a home past ASCII gives the path as written. A literal
+past ASCII in its message also reads as written, so the result never
+throws under a locale whose encoding is ASCII.
 -}
-buildResult :: [String] -> Either (Failed, Message) FilePath -> Aeson.Value
+buildResult :: [String] -> Either (Failed, Message) FilePath -> IO Aeson.Value
 buildResult stock = \case
-    Right wm -> Aeson.object ["result" .= ("built" :: String), "wm" .= [wm]]
-    Left (Failed{failedWhy = MissingConfig}, message) ->
-        Aeson.object ["result" .= ("no-config" :: String), "message" .= messageText message, "wm" .= stock]
-    Left (Failed{failedWhy, failedLog}, message) ->
-        Aeson.object
-            ( ["result" .= ("failed" :: String), "failure" .= failureWord failedWhy, "message" .= messageText message]
-                <> ["log" .= logPath | Just logPath <- [failedLog]]
+    Right wm -> do
+        wmText <- utf8Text wm
+        pure (Aeson.object ["result" .= ("built" :: String), "wm" .= [wmText]])
+    Left (Failed{failedWhy = MissingConfig}, message) -> do
+        text <- utf8Text (messageText message)
+        stockTexts <- traverse utf8Text stock
+        pure (Aeson.object ["result" .= ("no-config" :: String), "message" .= text, "wm" .= stockTexts])
+    Left (Failed{failedWhy, failedLog}, message) -> do
+        text <- utf8Text (messageText message)
+        logText <- traverse utf8Text failedLog
+        pure
+            ( Aeson.object
+                ( ["result" .= ("failed" :: String), "failure" .= failureWord failedWhy, "message" .= text]
+                    <> ["log" .= logPath | Just logPath <- [logText]]
+                )
             )
 
--- | A build message as one JSON object, with its severity.
-messageObject :: Message -> Aeson.Value
-messageObject message =
-    Aeson.object
-        [ "event" .= severityWord (messageSeverity message)
-        , "message" .= messageText message
-        ]
+{- | A JSON value as one ASCII string: each character past ASCII as a
+@\uXXXX@ escape, which JSON readers decode back. The string encodes
+under any filesystem encoding, so @executeFile@ takes it as an
+argument under a locale whose encoding is ASCII.
+-}
+asciiLine :: Aeson.Value -> String
+asciiLine = escapeNonAscii . T.unpack . TE.decodeUtf8 . BL.toStrict . Aeson.encode
+  where
+    escapeNonAscii :: String -> String
+    escapeNonAscii = concatMap escape
+    escape c
+        | ord c < 0x80 = [c]
+        | ord c <= 0xFFFF = "\\u" <> paddedHex (ord c)
+        | otherwise =
+            "\\u" <> paddedHex high <> "\\u" <> paddedHex low
+      where
+        value = ord c - 0x10000
+        high = 0xD800 + value `div` 0x400
+        low = 0xDC00 + value `mod` 0x400
+
+{- | A string that holds paths read from the filesystem, as UTF-8 text.
+A path read under a filesystem encoding that is not UTF-8 holds
+surrogate escapes for bytes past ASCII. Encoding the string back with
+the filesystem encoding recovers the bytes the kernel gave, and
+decoding those bytes as UTF-8 gives the path as written. A message
+also holds literals written in source, and a filesystem encoding
+that cannot encode a literal gives no bytes for the string. Then
+each character reads on its own: a surrogate escape gives its byte,
+and any other character gives its UTF-8 bytes. A byte that is not
+UTF-8 shows as U+FFFD, so the result never throws.
+-}
+utf8Text :: String -> IO T.Text
+utf8Text string = TE.decodeUtf8Lenient <$> filesystemBytes string
+
+{- | The bytes of a string as the filesystem encoding gives them, or
+per character when that encoding cannot encode a character in it.
+-}
+filesystemBytes :: String -> IO BS.ByteString
+filesystemBytes string = do
+    encoded <- try (filesystemByteChars string)
+    case encoded of
+        Right chars -> pure (BS.pack . map (fromIntegral . ord) $ chars)
+        Left err
+            | encodingFailure err -> pure (perCharacterBytes string)
+            | otherwise -> throwIO err
+
+{- | Whether an @encodeFS@ failure is the filesystem encoding's refusal
+of a character it cannot encode.
+-}
+encodingFailure :: IOException -> Bool
+encodingFailure err = ioeGetErrorType err == InvalidArgument && ioeGetLocation err == "recoverEncode"
+
+{- | The bytes of a string, one character at a time: a surrogate escape
+for a byte past ASCII gives that byte, and any other character
+gives its UTF-8 bytes.
+-}
+perCharacterBytes :: String -> BS.ByteString
+perCharacterBytes = BS.concat . map characterByte
+  where
+    characterByte :: Char -> BS.ByteString
+    characterByte c
+        | 0xDC80 <= ord c && ord c <= 0xDCFF = BS.singleton (fromIntegral (ord c - 0xDC00))
+        | otherwise = TE.encodeUtf8 (T.singleton c)
+
+{- | A build message as one JSON object, with its severity. Its
+@message@ is read as UTF-8, as @buildResult@ reads its paths, so a
+path past ASCII in it comes back as written under a locale whose
+encoding is ASCII.
+-}
+messageObject :: Message -> IO Aeson.Value
+messageObject message = do
+    text <- utf8Text (messageText message)
+    pure $
+        Aeson.object
+            [ "event" .= severityWord (messageSeverity message)
+            , "message" .= text
+            ]
   where
     severityWord = \case
         Failure -> "failure" :: String

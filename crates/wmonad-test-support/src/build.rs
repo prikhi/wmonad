@@ -89,15 +89,8 @@ impl FakeBuild {
     #[must_use]
     #[track_caller]
     pub fn failed_with_output(message: &str, output: &str) -> Self {
-        let folder = tempfile::tempdir().expect("a folder for the fake's build log");
-        let log = folder.path().join("build-error.log");
-        fs::write(&log, output).expect("write the fake's build log");
-        let mut fake = Self::answering(
-            &[
-                json!({"result": "failed", "failure": "step-failed", "message": message, "log": utf8(&log)}),
-            ],
-            Gate::Open,
-        );
+        let (result, folder) = failed_result(message, Some(output));
+        let mut fake = Self::answering(&[result], Gate::Open);
         fake.log = Some(folder);
         fake
     }
@@ -105,9 +98,7 @@ impl FakeBuild {
     /// The build log the fake's result names, if the fake wrote one.
     #[must_use]
     pub fn log(&self) -> Option<PathBuf> {
-        self.log
-            .as_ref()
-            .map(|folder| folder.path().join("build-error.log"))
+        self.log.as_ref().map(|folder| build_log_in(folder.path()))
     }
 
     /// Says there is no config, and that the stock WM is `stock`.
@@ -215,6 +206,104 @@ impl FakeBuild {
     fn path(&self, name: &str) -> PathBuf {
         self.folder.path().join(name)
     }
+}
+
+/// A failed build's result, as the front door hands it to the compositor
+/// at the session's start. It owns the log's folder for the test's life,
+/// as [`FakeBuild`] does.
+#[derive(Debug)]
+pub struct StartBuild {
+    /// The result line, as JSON.
+    line: String,
+    /// The folder of the build log the result names, if it wrote one.
+    log: Option<TempDir>,
+}
+
+impl StartBuild {
+    /// A step that failed with the message `message`, with a build log
+    /// that holds `output`.
+    ///
+    /// # Panics
+    ///
+    /// When its folder or its log cannot be made.
+    #[must_use]
+    #[track_caller]
+    pub fn failed_with_output(message: &str, output: &str) -> Self {
+        let (result, folder) = failed_result(message, Some(output));
+        Self {
+            line: result.to_string(),
+            log: Some(folder),
+        }
+    }
+
+    /// A build that failed before it could keep a log: the tool is not
+    /// on `PATH`, so the result names no log.
+    #[must_use]
+    #[track_caller]
+    pub fn failed_without_log() -> Self {
+        let line = json!({
+            "result": "failed",
+            "failure": "tool-missing",
+            "message": "ghc is not on PATH.",
+        })
+        .to_string();
+        Self { line, log: None }
+    }
+
+    /// A step that failed, naming a build log that does not exist.
+    ///
+    /// # Panics
+    ///
+    /// When its folder cannot be made.
+    #[must_use]
+    #[track_caller]
+    pub fn failed_with_missing_log() -> Self {
+        let (result, folder) = failed_result("the build failed", None);
+        Self {
+            line: result.to_string(),
+            log: Some(folder),
+        }
+    }
+
+    /// The failed result line, as the compositor's `--build-failed`
+    /// takes it.
+    #[must_use]
+    pub fn line(&self) -> &str {
+        &self.line
+    }
+
+    /// The build log the result names, if it wrote one.
+    #[must_use]
+    pub fn log(&self) -> Option<PathBuf> {
+        self.log.as_ref().map(|folder| build_log_in(folder.path()))
+    }
+}
+
+/// A failed build's result, as JSON, and the folder of its log: with
+/// `output`, a log in the folder holding it; with none, a log path in
+/// the folder that nothing wrote. The caller keeps the folder for the
+/// life of the result.
+#[track_caller]
+fn failed_result(message: &str, output: Option<&str>) -> (Value, TempDir) {
+    let folder = tempfile::tempdir().expect("a folder for the failed build's log");
+    let log = build_log_in(folder.path());
+    if let Some(output) = output {
+        fs::write(&log, output).expect("write the failed build's log");
+    }
+    (
+        json!({
+            "result": "failed",
+            "failure": "step-failed",
+            "message": message,
+            "log": utf8(&log),
+        }),
+        folder,
+    )
+}
+
+/// The failed build's log in `folder`.
+fn build_log_in(folder: &Path) -> PathBuf {
+    folder.join("build-error.log")
 }
 
 /// How long [`FrontDoor::build`] lets a build run: under nextest's 30 s

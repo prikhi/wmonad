@@ -36,6 +36,9 @@ pub struct Wiring {
     /// The front door whose `build --json` rebuilds the config on a
     /// restart, before the WM that built starts, if any.
     pub build: Option<PathBuf>,
+    /// The failed build's result, as JSON, when the build at the
+    /// session's start failed and the last WM that built starts, if any.
+    pub build_failed: Option<String>,
 }
 
 /// A new event loop and the session it runs: the display and the
@@ -124,7 +127,7 @@ where
     if let Some(command) = wiring.wm {
         session
             .comp
-            .supervise_wm(handle, command, nested, wiring.build);
+            .supervise_wm(handle, command, nested, wiring.build, wiring.build_failed);
     }
     let poll = session
         .display

@@ -36,6 +36,7 @@ enum Backend {
 struct Run {
     backend: Backend,
     build: Option<PathBuf>,
+    build_failed: Option<String>,
     wm: Option<WmCommand>,
 }
 
@@ -76,6 +77,10 @@ struct Cli {
     /// The front door whose build --json mod+q runs to rebuild the config
     #[arg(long, value_name = "PROGRAM", value_parser = NonEmptyStringValueParser::new())]
     build: Option<String>,
+    /// The failed build's result, as JSON, when the build at the
+    /// session's start failed and the last WM that built starts
+    #[arg(long, value_name = "JSON", value_parser = NonEmptyStringValueParser::new())]
+    build_failed: Option<String>,
     /// The WM to start and supervise; every word after it is the WM's
     #[arg(
         long,
@@ -187,6 +192,7 @@ impl Cli {
         Ok(Command::Run(Run {
             backend,
             build: self.build.map(PathBuf::from),
+            build_failed: self.build_failed,
             wm,
         }))
     }
@@ -240,7 +246,14 @@ fn show_log_command(query: &Query) -> ExitCode {
 }
 
 /// Run a session until it ends, with its log.
-fn run_session(Run { backend, build, wm }: Run) -> ExitCode {
+fn run_session(
+    Run {
+        backend,
+        build,
+        build_failed,
+        wm,
+    }: Run,
+) -> ExitCode {
     // Make the signal source before logging starts, so the handlers
     // for SIGINT, SIGTERM and SIGHUP are installed, and a block the
     // parent left on those three is cleared, before the loop runs.
@@ -259,6 +272,7 @@ fn run_session(Run { backend, build, wm }: Run) -> ExitCode {
         log_hub: std::sync::Arc::clone(logging.hub()),
         wm,
         build,
+        build_failed,
     };
     let result = match signals {
         Err(err) => Err(err.to_string()),
@@ -325,6 +339,7 @@ mod tests {
         Command::Run(Run {
             backend,
             build: None,
+            build_failed: None,
             wm: None,
         })
     }
@@ -359,6 +374,7 @@ mod tests {
             Command::Run(Run {
                 backend: Backend::Nested,
                 build: None,
+                build_failed: None,
                 wm: Some(WmCommand {
                     program: OsString::from("/bin/wm"),
                     args: vec![OsString::from("-v"), OsString::from("--wm")],
@@ -374,11 +390,63 @@ mod tests {
             Command::Run(Run {
                 backend: Backend::Nested,
                 build: Some(PathBuf::from("/bin/wmonad")),
+                build_failed: None,
                 wm: Some(WmCommand {
                     program: OsString::from("/bin/wm"),
                     args: Vec::new(),
                 }),
             })
+        );
+    }
+
+    #[test]
+    fn a_failed_build_before_the_wm_is_the_start_build() {
+        assert_eq!(
+            command(&[
+                "--nested",
+                "--build",
+                "/bin/wmonad",
+                "--build-failed",
+                r#"{"result":"failed"}"#,
+                "--wm",
+                "/bin/wm",
+            ]),
+            Command::Run(Run {
+                backend: Backend::Nested,
+                build: Some(PathBuf::from("/bin/wmonad")),
+                build_failed: Some(r#"{"result":"failed"}"#.to_owned()),
+                wm: Some(WmCommand {
+                    program: OsString::from("/bin/wm"),
+                    args: Vec::new(),
+                }),
+            })
+        );
+    }
+
+    #[test]
+    fn a_failed_build_flag_after_the_wm_is_the_wm_s_argument() {
+        let Ok(Command::Run(run)) = parse(args(&[
+            "--headless",
+            "1",
+            "--wm",
+            "/bin/wm",
+            "--build-failed",
+            "x",
+        ])) else {
+            panic!("a WM with arguments did not read as a run");
+        };
+        assert_eq!(run.build_failed, None);
+    }
+
+    #[test]
+    fn a_failed_build_flag_without_a_value() {
+        assert_err!(
+            "the run read from a failed build flag with an empty value",
+            parse(args(&["--nested", "--build-failed", ""]))
+        );
+        assert_err!(
+            "the run read from a failed build flag with no value",
+            parse(args(&["--nested", "--build-failed"]))
         );
     }
 
