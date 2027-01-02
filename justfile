@@ -446,7 +446,8 @@ _base-tree BASE:
 # Measure what the tests cover (docs/agents/benchmarks.md):
 # llvm-cov's summary of the Rust in coverage/rust.txt, its per-line
 # report in coverage/rust.lcov, and hpc's of the Haskell libraries in
-# coverage/haskell.txt. Test code is left out.
+# coverage/haskell.txt, with its per-line report in
+# coverage/haskell.lcov. Test code is left out.
 coverage:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -510,6 +511,20 @@ coverage:
     tix=$(mktemp --suffix=.tix)
     trap 'rm -f "$tix"' EXIT
     hpc sum --union "${excludes[@]}" "$build"/t/*/hpc/vanilla/tix/*.tix --output="$tix"
+    # The per-line Haskell report reads the same summed tix file and
+    # the same hpcdirs as the totals below, so it costs no second
+    # test run. A stale report from an earlier run is removed
+    # first, and a failed report costs only the per-line section:
+    # the totals still print below.
+    rm -f coverage/haskell.lcov
+    hpc_lcov_args=()
+    for hpcdir in "${hpcdirs[@]}"; do
+        hpc_lcov_args+=(--hpcdir "${hpcdir#--hpcdir=}")
+    done
+    if ! cargo run -q --locked -p xtask -- hpc-lcov "$PWD" "$tix" coverage/haskell.lcov "${hpc_lcov_args[@]}"; then
+        rm -f coverage/haskell.lcov
+        echo "coverage: the per-line Haskell report could not be written; the totals go on without it."
+    fi
     hpc report "$tix" "${hpcdirs[@]}" >coverage/haskell.txt
     cat coverage/rust.txt coverage/haskell.txt
 
