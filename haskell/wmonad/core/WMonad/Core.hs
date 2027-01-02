@@ -72,6 +72,7 @@ import WMonad.Core.Internal (
         configFocusClick,
         configFocusRaise,
         configFocusStyle,
+        configKeys,
         configLanding,
         configLayouts,
         configOutputOrder,
@@ -193,7 +194,7 @@ focuses a window passed to its program, no pointer warp, a floating
 window longer than its output from the output's middle, a floating
 window that takes the focus raised above the others, a step budget of
 50 ms, and a fault budget of 10 failures of one kind in 60 s, for each
-layout on each tag and for each choice.
+layout on each tag and for each choice. It binds no key.
 -}
 defaultConfig :: Config
 defaultConfig =
@@ -214,6 +215,7 @@ defaultConfig =
         , configFocusStyle = focusOnEnter
         , configFocusClick = ClickPasses
         , configWarp = noWarp
+        , configKeys = []
         , configStepBudget = defaultStepBudget
         , configFaultBudget = defaultFaultBudget
         , configStandIns = StandInsFor []

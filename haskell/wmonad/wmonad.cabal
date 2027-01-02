@@ -81,6 +81,7 @@ library core
     WMonad.Core.IndexedMap
     WMonad.Core.Internal
     WMonad.Core.Key
+    WMonad.Core.Keymap
     WMonad.Core.Keysym
     WMonad.Core.KeysymCase
     WMonad.Core.Keysyms
@@ -275,6 +276,7 @@ test-suite wmonad-test
     GuardTest
     HelloTest
     IndexedMapTest
+    KeymapTest
     KeysTest
     LayoutCommandsTest
     LayoutTest

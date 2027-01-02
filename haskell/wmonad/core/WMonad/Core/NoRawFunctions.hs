@@ -22,7 +22,7 @@ import Data.Proxy (Proxy (Proxy))
 import Data.Ratio (Ratio)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Word (Word32, Word64)
+import Data.Word (Word32, Word64, Word8)
 import GHC.Generics (C, D, K1, M1, Meta (MetaData, MetaSel), Rep, S, U1, V1, type (:*:), type (:+:))
 import GHC.TypeError (ErrorMessage (Text), TypeError)
 import GHC.TypeLits (AppendSymbol, KnownSymbol, Symbol, symbolVal)
@@ -65,6 +65,7 @@ type family Check field owner seen a where
     Check _ _ _ Int64 = 'True
     Check _ _ _ Integer = 'True
     Check _ _ _ Natural = 'True
+    Check _ _ _ Word8 = 'True
     Check _ _ _ Word32 = 'True
     Check _ _ _ Word64 = 'True
     Check _ _ _ Double = 'True

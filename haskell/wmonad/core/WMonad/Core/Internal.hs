@@ -10,6 +10,7 @@ module WMonad.Core.Internal (
     -- * Config
     Config (..),
     StandIns (..),
+    Binding (..),
 
     -- * Effects
     Effect (..),
@@ -22,9 +23,11 @@ module WMonad.Core.Internal (
 
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty)
+import Data.Text (Text)
 import GHC.Generics (Generic)
 import WMonad.Core.Budget (FaultBudget, StepBudget)
-import WMonad.Core.ConfigCode (Slot)
+import WMonad.Core.ConfigCode (ConfigCode, Slot, codePlace)
+import WMonad.Core.Key (Key)
 import WMonad.Core.Layout (Borders, Layout, Point, Rect, Tiling)
 import WMonad.Core.Log (Filter, LogRecord, Logs (emit, thresholdOf), thresholdFor)
 import WMonad.Core.Model (Arrival, Connection, Departure, Landing, Model, OutputOrder, Refocus, ViewOrder)
@@ -81,6 +84,12 @@ data Config = Config
     -- ^ Whether a click on a window that does not have the focus reaches its program.
     , configWarp :: !Warp
     -- ^ Where the pointer goes when the focus moves without it.
+    , configKeys :: [Binding]
+    {- ^ The keys the config binds, in its order. The WM checks them when
+    it loads the config, and a keymap that fails the check is a config
+    that fails to load. Lazy, so a binding whose key is a plain string
+    that is no key fails in that check, which names it.
+    -}
     , configStepBudget :: !StepBudget
     {- ^ The longest one step of the WM may run before the WM stops it. The
     WM then runs the step once more with the stock config in the place of
@@ -100,6 +109,28 @@ data Config = Config
     -}
     }
     deriving stock (Show, Generic)
+
+{- | A key that the config binds: the key, what it does, and how a list
+of the bindings shows it. Each field is lazy, so a value that throws
+throws when the WM's load forces it, which names the binding by the
+place the config made it. Make one with 'WMonad.Core.Keymap.bind'.
+-}
+type Binding :: Type
+data Binding = Binding
+    { bindingKey :: Key
+    -- ^ The key, as the config wrote it.
+    , bindingDescription :: Text
+    -- ^ What the binding does, in the user's words, such as @shrink the master@.
+    , bindingGroup :: Text
+    -- ^ The group a list of the bindings shows it in, such as @layout@.
+    , bindingAction :: ConfigCode (Act ())
+    -- ^ What the binding does, as config code, with the place the config made the binding.
+    }
+    deriving stock (Generic)
+
+-- | Shown as its place in the config, since its fields may throw and its action is code.
+instance Show Binding where
+    showsPrec d binding = showParen (d > 10) (showString "Binding at " . showsPrec 11 (codePlace (bindingAction binding)))
 
 {- | The config code that the WM replaces with stock code ('standInFor')
 in an attempt at a step.
