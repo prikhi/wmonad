@@ -1,5 +1,5 @@
 //! `frozen-vectors`: a vector the merge base holds never changes or goes
-//! (`docs/agents/protocol.md`, "Rules").
+//! (ADR 0007: a vector is frozen once it is on `master`).
 //!
 //! `just gen` writes a missing vector and never rewrites one. A hand edit
 //! both codecs still decode, or a removed vector, passes `gen`. This

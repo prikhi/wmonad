@@ -69,8 +69,7 @@ File names here are the design. Where the code differs, the code is the truth.
 - Every message that travels in a frame has a vector in
   `protocol/vectors/`, which both sides decode in their tests.
   `protocol/vectors/invalid/` holds frames a frame reader must not take
-  whole. `just gen` writes a missing vector. A vector on `master` is never
-  edited or removed, as with `protocol/versions.lock`.
+  whole. `just gen` writes a missing vector.
 - Change both sides in the same pull request: the schema, the Rust handler, the
   Haskell handler and both test fakes.
 - WM logic never reads the wall clock or a random source. Use the batch's
