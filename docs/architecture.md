@@ -1617,7 +1617,10 @@ A float that takes an output's focus goes above every other float by
 default, for the stacking rule above: with another float on top, the
 focus would be on a window that cannot be seen. That holds for a focus
 step, directional focus, the pointer and any other action, and for a
-float that arrives with the focus from another output. The WM applies
+float that arrives with the focus from another output. It holds too
+when the focus moves to another output whose focused window stays the
+same. An example is the pointer going from one output's float to a
+float that reaches onto that output from its own. The WM applies
 the raise after each event and each change an action makes. Whether it
 does is `configFocusRaise`, a config value (ADR 0015). The default is
 `RaiseOnFocus`. `KeepStacking` leaves the floats as they lie, because

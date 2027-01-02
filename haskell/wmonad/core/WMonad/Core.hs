@@ -314,8 +314,8 @@ output the model does not hold, it changes nothing, with a debug record.
 A step asks for no warp: 'answerWarp' gives a whole answer's. The
 records are made under the session's log filter, and the filter never
 changes the model or the commands. A floating window that the event gives
-an output's focus goes above every other floating window when the
-config's 'FocusRaise' says so ('focusRaise').
+the focus goes above every other floating window when the config's
+'FocusRaise' says so ('focusRaise').
 -}
 update :: Config -> Event -> Model -> LogW (Model, [Effect])
 update config (Event now kind) model = do
@@ -492,8 +492,8 @@ shownOn config model output rect =
             _ -> listToMaybe ([window | tag <- toList (focusSource order output model), window <- fromMaybe [] (focusHistoryOn tag model), window `elem` tiled] <> tiled)
 
 {- | After a change from the model before to the model after, raise each
-floating window that took an output's focus above every other floating
-window, as 'raiseFocused' raises them, when the config's 'FocusRaise' is
+floating window that took the focus above every other floating window,
+as 'raiseFocused' raises them, when the config's 'FocusRaise' is
 'RaiseOnFocus'. With 'KeepStacking', the model after stays as it is.
 -}
 focusRaise :: Config -> Model -> Model -> Model

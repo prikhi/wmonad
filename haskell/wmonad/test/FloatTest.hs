@@ -63,6 +63,7 @@ tests =
         , testCase "a float of a hidden, a floating, an unknown or a waiting window is refused, and so is a sink of a tiled one" refusals
         , testCase "a window opened on a stacked output under a float stays below it" stackedUnderFloat
         , testCase "a float spilling onto a stacked output lies above its top, and floats of two outputs lie by raise number" raisesAcrossOutputs
+        , testCase "the pointer going from a float of one output to a float that spills from another output raises it" pointerRaisesSpilled
         ]
 
 -- | The config of the generated models: 'testLayouts', in the default view order.
@@ -413,6 +414,10 @@ arrivalRaises = do
     floatsLying arrived @?= [window 1, window 2]
     outputFocus byShownOrder right moved @?= Just (window 1)
     floatsLying moved @?= [window 2, window 1]
+    -- With the focus following it to the right output, the focused window stays window 1, and it goes on top too.
+    let followed = acting config arrived (getModel >>= \m -> putModel (valid (focusOutput right (valid (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) m))))))
+    (focusedOutput followed, outputFocus byShownOrder right followed) @?= (Just right, Just (window 1))
+    floatsLying followed @?= [window 2, window 1]
     -- A config that keeps the stacking leaves window 2 on top.
     let keeping = config{configFocusRaise = KeepStacking}
     floatsLying (acting keeping arrived (getModel >>= \m -> putModel (valid (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) m))))) @?= [window 1, window 2]
@@ -537,3 +542,19 @@ raisesAcrossOutputs = do
     bothTop <- assertJust "the right output's top tiled window with two floats" (layersTop (shownLayers (shownOn config both right (Rect 1000 0 1000 800))))
     lying [bothTop, window 1, window 4] both @?= [bothTop, window 1, window 4]
     lying [bothTop, window 1, window 4] (raiseWindow (window 1) both) @?= [bothTop, window 4, window 1]
+
+pointerRaisesSpilled :: Assertion
+pointerRaisesSpilled = do
+    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+        opened = foldl (\m (n, tag) -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag m)) outputs [(1, termTag), (2, TagId right term)]
+        -- Wider than the left output, window 1 floats from that output's middle onto the right one.
+        spilled = valid (unlogged (floatWindow byShownOrder (onOutput (Rect 0 0 1000 800) (Rect 0 0 1200 400)) (window 1) opened))
+        start = valid (unlogged (floatWindow byShownOrder (onOutput (Rect 1000 0 1000 800) (Rect 0 0 300 300)) (window 2) spilled))
+        entered with = fst (updateUnlogged with (Event (Time 5) (PointerEntered (window 1))) start)
+    -- The right output has the focus, on window 2, which floated last and lies on top. The left output's focus is on window 1.
+    (focusedOutput start, outputFocus byShownOrder left start, floatsLying start) @?= (Just right, Just (window 1), [window 1, window 2])
+    -- The pointer enters window 1. The left output takes the focus, its focused window stays window 1, and window 1 goes on top.
+    (focusedOutput (entered config), outputFocus byShownOrder left (entered config)) @?= (Just left, Just (window 1))
+    floatsLying (entered config) @?= [window 2, window 1]
+    -- A config that keeps the stacking leaves window 2 on top.
+    floatsLying (entered config{configFocusRaise = KeepStacking}) @?= [window 1, window 2]
