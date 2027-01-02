@@ -31,7 +31,6 @@ import System.Directory (doesFileExist, findExecutablesInDirectories)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitWith)
 import System.IO.Error (ioeGetErrorType, ioeGetLocation)
-import System.OsPath (encodeFS, toChar, unpack)
 import System.Posix.Process (executeFile)
 import WMonad.Cli (Backend (Nested), BuildOutput (BuildJson, BuildText), stockWmRole)
 import WMonad.Cli.Build (
@@ -49,6 +48,7 @@ import WMonad.Cli.Build (
  )
 import WMonad.Cli.Build.Run (Environment (envHome, envVariables), build, layoutOf, readEnvironment, searchPath)
 import WMonad.Cli.Console (showMessage, showOutput, showReply)
+import WMonad.Cli.SocketPath (filesystemByteChars)
 
 -- | The compositor's program, found on @PATH@.
 compositorName :: String
@@ -229,9 +229,9 @@ per character when that encoding cannot encode a character in it.
 -}
 filesystemBytes :: String -> IO BS.ByteString
 filesystemBytes string = do
-    encoded <- try (encodeFS string)
+    encoded <- try (filesystemByteChars string)
     case encoded of
-        Right path -> pure (BS.pack . map (fromIntegral . ord . toChar) . unpack $ path)
+        Right chars -> pure (BS.pack . map (fromIntegral . ord) $ chars)
         Left err
             | encodingFailure err -> pure (perCharacterBytes string)
             | otherwise -> throwIO err

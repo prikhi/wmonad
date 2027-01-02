@@ -4,6 +4,7 @@ it before 'Network.Socket' can fail with @pokeSockAddr@.
 -}
 module WMonad.Cli.SocketPath (
     maxSocketPath,
+    filesystemByteChars,
     socketAddressPath,
     socketAddressTooLong,
 ) where
@@ -17,6 +18,14 @@ import System.OsPath (encodeFS, toChar, unpack)
 maxSocketPath :: Int
 maxSocketPath = 107
 
+{- | The string of @path@ in the file system's encoding: one character
+for each byte, so a character past ASCII, such as @é@ in @café.sock@,
+keeps its bytes instead of collapsing to one. Its length is the path's
+length in bytes.
+-}
+filesystemByteChars :: FilePath -> IO String
+filesystemByteChars path = map toChar . unpack <$> encodeFS path
+
 {- | The string a 'SockAddrUnix' for @path@ needs: each byte of
 @path@ in the file system's encoding as one character.
 'Network.Socket' keeps one byte per character of a @SockAddrUnix@,
@@ -25,7 +34,7 @@ bytes instead of collapsing to one. Its length is the path's
 length in bytes.
 -}
 socketAddressPath :: FilePath -> IO String
-socketAddressPath path = map toChar . unpack <$> encodeFS path
+socketAddressPath = filesystemByteChars
 
 {- | Whether the string a socket address needs is past the largest
 socket path. Its length counts one byte for each character, as
