@@ -47,7 +47,9 @@ owner answered "that sounds good". On caching a transform by the hashes
 of its inputs: "only worth it if gen today actually wastes time or not,
 if its fast we can skip that idea", and once the run was timed, "skip
 it". After reading the record whole, the owner accepted it in session
-on 2027-01-02: "rest of ADR looks good".
+on 2027-01-02: "rest of ADR looks good". On the checks that list files
+the same way: "we could do the checks too in the same PR, to reduce the
+number of tickets we generate, if it's simple/straightforward".
 
 ## Decision
 
@@ -246,8 +248,10 @@ the parts cannot see them.
 - A glob crate joins xtask's dependencies, picked by a hands-on trial
   in the pull request that builds the harness, with its health reported
   there. The protocol generator's listing moves to it. The five checks
-  that call `files::under` move in a pull request of their own, asked of
-  the owner first, since it changes the checks.
+  that call `files::under` move to it in the same pull request, each
+  where the move only swaps the listing and changes nothing the check
+  refuses. A check whose move is not that plain waits for a pull request
+  of its own.
 - No `xtask gen --check` is built. It would still need to format the
   parts somewhere before it compares them, and the flake check already
   covers it.
