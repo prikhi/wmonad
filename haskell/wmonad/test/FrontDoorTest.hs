@@ -797,18 +797,7 @@ line is a @String@ for @executeFile@, so its JSON bytes must decode as
 UTF-8, not as Latin-1, or every non-ASCII byte doubles on the way out.
 -}
 startsLastGoodUtf8Home :: Assertion
-startsLastGoodUtf8Home = withScratch $ \(env, bin) -> do
-    let home = envHome env </> "café"
-        homeEnv = env{envHome = home}
-    createDirectoryIfMissing True home
-    standInConfigFile homeEnv
-    old <- earlierWm (standInEnv homeEnv)
-    _ <- writeFakeTool bin "ghc" "echo 'wmonad.hs: parse error'\nexit 1"
-    compositor <- fakeCompositor bin
-    (code, err) <- runFrontDoor (homeEnv, bin)
-    code @?= ExitSuccess
-    startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv homeEnv)))
-    assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
+startsLastGoodUtf8Home = startsLastGoodPastAscii []
 
 {- | A failed build from a home past ASCII under the C locale starts
 the last WM that built, with the failed result's log as written. Under
@@ -818,7 +807,13 @@ environment holds surrogate escapes for its non-ASCII bytes. The
 @log@ must decode to the real path.
 -}
 startsLastGoodCLocale :: Assertion
-startsLastGoodCLocale = withScratch $ \(env, bin) -> do
+startsLastGoodCLocale = startsLastGoodPastAscii [("LC_ALL", "C"), ("LANG", "C")]
+
+{- | A failed build from a home past ASCII, with these variables set,
+starts the last WM that built, with the failed result's log as written.
+-}
+startsLastGoodPastAscii :: (HasCallStack) => [(String, String)] -> Assertion
+startsLastGoodPastAscii extra = withScratch $ \(env, bin) -> do
     let home = envHome env </> "café"
         homeEnv = env{envHome = home}
     createDirectoryIfMissing True home
@@ -826,7 +821,7 @@ startsLastGoodCLocale = withScratch $ \(env, bin) -> do
     old <- earlierWm (standInEnv homeEnv)
     _ <- writeFakeTool bin "ghc" "echo 'wmonad.hs: parse error'\nexit 1"
     compositor <- fakeCompositor bin
-    (code, err) <- runFrontDoorWith [("LC_ALL", "C"), ("LANG", "C")] (homeEnv, bin)
+    (code, err) <- runFrontDoorWith extra (homeEnv, bin)
     code @?= ExitSuccess
     startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv homeEnv)))
     assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
