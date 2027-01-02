@@ -15,6 +15,7 @@ module WMonad.Cli.Start (
     compositorName,
     compositorArgs,
     findCompositor,
+    messageObject,
 ) where
 
 import Control.Exception (IOException, throwIO, try)
@@ -142,7 +143,9 @@ buildOnly output = do
         home = envHome env
         say = case output of
             BuildText -> showMessage
-            BuildJson -> showReply . Aeson.encode . messageObject
+            BuildJson -> \message -> do
+                object <- messageObject message
+                showReply (Aeson.encode object)
     built <- build env (say . describeEvent home layout)
     self <- getExecutablePath
     case output of
@@ -251,13 +254,19 @@ perCharacterBytes = BS.concat . map characterByte
         | 0xDC80 <= ord c && ord c <= 0xDCFF = BS.singleton (fromIntegral (ord c - 0xDC00))
         | otherwise = TE.encodeUtf8 (T.singleton c)
 
--- | A build message as one JSON object, with its severity.
-messageObject :: Message -> Aeson.Value
-messageObject message =
-    Aeson.object
-        [ "event" .= severityWord (messageSeverity message)
-        , "message" .= messageText message
-        ]
+{- | A build message as one JSON object, with its severity. Its
+@message@ is read as UTF-8, as @buildResult@ reads its paths, so a
+path past ASCII in it comes back as written under a locale whose
+encoding is ASCII.
+-}
+messageObject :: Message -> IO Aeson.Value
+messageObject message = do
+    text <- utf8Text (messageText message)
+    pure $
+        Aeson.object
+            [ "event" .= severityWord (messageSeverity message)
+            , "message" .= text
+            ]
   where
     severityWord = \case
         Failure -> "failure" :: String

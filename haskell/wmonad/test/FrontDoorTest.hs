@@ -36,7 +36,7 @@ import WMonad.Cli (Backend (Nested), Command (Start), parseCommand, stockWmRole)
 import WMonad.Cli.Build
 import WMonad.Cli.Build.Run (Environment (..), build, configDirVariable, layoutOf)
 import WMonad.Cli.Main qualified as Cli
-import WMonad.Cli.Start (asciiLine, buildResult, compositorName, start)
+import WMonad.Cli.Start (asciiLine, buildResult, compositorName, messageObject, start)
 import WMonad.Runtime.Hello (helloBytes)
 import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (withinDeadline)
@@ -490,17 +490,18 @@ standIns =
     , ("front-door-bare", bareFrontDoor)
     ]
 
-{- | Print the results @buildResult@ words, one ASCII line each, as
-the test of the C locale runs it: a failed build with paths past
-ASCII in its log and message, a failed build whose log and message
-hold a byte that is not UTF-8, a failed build whose message holds a
-literal past ASCII beside a path past ASCII, a built WM, and no
-config. Each path is as a read under a filesystem encoding that is
-not UTF-8 gives it: its UTF-8 bytes as surrogate escapes, or the
-byte itself.
+{- | Print an event line and the results @buildResult@ words, one ASCII
+line each, as the test of the C locale runs it: an event whose message
+holds a path past ASCII, a failed build with paths past ASCII in its
+log and message, a failed build whose log and message hold a byte
+that is not UTF-8, a failed build whose message holds a literal past
+ASCII beside a path past ASCII, a built WM, and no config. Each path
+is as a read under a filesystem encoding that is not UTF-8 gives it:
+its UTF-8 bytes as surrogate escapes, or the byte itself.
 -}
 buildResultLines :: IO ()
-buildResultLines =
+buildResultLines = do
+    messageObject (Message Notice ("building " <> cLocaleForm "/home/café/config" <> " with ghc")) >>= sayLine . asciiLine
     mapM_
         printLine
         [ Left
@@ -866,18 +867,21 @@ startsLastGoodPastAscii extra = withScratch $ \(env, bin) -> do
     startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv homeEnv)))
     assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
 
-{- | The results @buildResult@ words under the C locale, whose
-filesystem encoding is ASCII: a path past ASCII in the @log@, the
-@message@ and the @wm@ comes back as written, a byte that is not
-UTF-8 shows as U+FFFD, a literal past ASCII in a @message@ beside a
-path past ASCII comes back as written, and each line for
-@executeFile@ is ASCII.
+{- | An event line and the results @buildResult@ words under the C
+locale, whose filesystem encoding is ASCII: a path past ASCII in the
+event's @message@, in the @log@, the @message@ and the @wm@ comes
+back as written, a byte that is not UTF-8 shows as U+FFFD, a literal
+past ASCII in a @message@ beside a path past ASCII comes back as
+written, and each line for @executeFile@ is ASCII.
 -}
 buildResultUnderCLocale :: Assertion
 buildResultUnderCLocale = do
     (code, out, _) <- runRole "front-door-build-result" [("LC_ALL", "C"), ("LANG", "C")]
     code @?= ExitSuccess
-    (cafeLine, untextLine, builtLine, noConfigLine, literalLine) <- assertMatch "the build-result lines" (matching "five lines" (\case [cafe, untext, built, noConfig, literal] -> Just (cafe, untext, built, noConfig, literal); _ -> Nothing)) (lines out)
+    (eventLine, cafeLine, untextLine, builtLine, noConfigLine, literalLine) <- assertMatch "the build-result lines" (matching "six lines" (\case [event, cafe, untext, built, noConfig, literal] -> Just (event, cafe, untext, built, noConfig, literal); _ -> Nothing)) (lines out)
+    event <- asciiResult eventLine
+    field "event" event @?= textField "notice"
+    field "message" event @?= textField "building /home/café/config with ghc"
     cafe <- asciiResult cafeLine
     field "result" cafe @?= textField "failed"
     field "log" cafe @?= textField "/home/café/logs/build-error.log"
