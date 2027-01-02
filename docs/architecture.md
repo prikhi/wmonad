@@ -2848,8 +2848,8 @@ covers push-to-talk.
 
 **Research tracks.**
 
-- R1: HDR and color management. Smithay has none, KWin is the reference,
-  and fields are reserved.
+- R1: HDR and color management. Smithay has none, and KWin is the
+  reference.
 - R2: drm-lease for the headset. It is in scope but not mission critical.
   VR uses another session until then.
 
