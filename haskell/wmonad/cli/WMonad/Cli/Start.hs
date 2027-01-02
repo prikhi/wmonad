@@ -50,10 +50,11 @@ import WMonad.Cli.Build (
     framedOutput,
     slotBinary,
  )
-import WMonad.Cli.Build.Run (Environment (envHome, envVariables), build, ioReason, layoutOf, readEnvironment, searchPath)
+import WMonad.Cli.Build.Run (Environment (envHome, envVariables), build, layoutOf, readEnvironment, searchPath)
 import WMonad.Cli.Console (showMessage, showOutput, showReply)
 import WMonad.Cli.SocketPath (filesystemByteChars)
 import WMonad.Runtime.Check (reportLine, writeReport)
+import WMonad.Runtime.Console (ioReason)
 import WMonad.Runtime.Hex (paddedHex)
 
 -- | The compositor's program, found on @PATH@.

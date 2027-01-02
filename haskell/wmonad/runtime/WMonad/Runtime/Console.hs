@@ -9,12 +9,14 @@ not write its report. Everything else the WM logs.
 
 The @wmonad@ command line, which prints to a person's terminal, shares
 'writeEscapedLines' from here: both write foreign text on stderr, and
-both must not throw for a character in it.
+both must not throw for a character in it. Both share 'ioReason' too,
+the words of their messages for why an IO action failed.
 -}
 module WMonad.Runtime.Console (
     lineBuffered,
     sayWhyItExits,
     writeEscapedLines,
+    ioReason,
 ) where
 
 import Control.Exception (IOException, try)
@@ -22,6 +24,7 @@ import Data.Char (isControl)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import System.IO (BufferMode (LineBuffering), hPutChar, hPutStr, hSetBuffering, stderr, stdout)
+import System.IO.Error (ioeGetErrorString, isPermissionError)
 import WMonad.Runtime.Hex (paddedHex)
 
 {- | Make stdout send each line as it ends. GHC buffers stdout into a pipe
@@ -83,3 +86,9 @@ least four digits.
 -}
 escapeControl :: Char -> IO ()
 escapeControl c = hPutStr stderr ("\\u{" <> paddedHex (fromEnum c) <> "}")
+
+-- | Why an IO action failed, in a person's words.
+ioReason :: IOException -> String
+ioReason err
+    | isPermissionError err = "permission denied"
+    | otherwise = ioeGetErrorString err

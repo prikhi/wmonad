@@ -12,7 +12,6 @@ module WMonad.Cli.Build.Run (
     inspect,
     build,
     buildWithin,
-    ioReason,
 ) where
 
 import Control.Exception (IOException, onException, try)
@@ -43,7 +42,6 @@ import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (splitSearchPath, takeDirectory, (</>))
 import System.IO (IOMode (AppendMode), withFile)
-import System.IO.Error (ioeGetErrorString, isPermissionError)
 import System.Posix.Signals (sigKILL, signalProcess)
 import System.Process.Typed (
     ProcessConfig,
@@ -87,6 +85,7 @@ import WMonad.Cli.Build (
     toolName,
  )
 import WMonad.Runtime.Check (checkFlag)
+import WMonad.Runtime.Console (ioReason)
 
 -- | What the build reads from the world it runs in.
 type Environment :: Type
@@ -303,12 +302,6 @@ stays: the next build empties its folder.
 -}
 removeQuietly :: FilePath -> IO ()
 removeQuietly path = either (\(_ :: IOException) -> ()) id <$> try (removeFile path)
-
--- | Why an IO action failed, in a person's words.
-ioReason :: IOException -> String
-ioReason err
-    | isPermissionError err = "permission denied"
-    | otherwise = ioeGetErrorString err
 
 {- | Empty the fresh build folder, making it if it is missing. A slot that
 a stopped run left in @old@ goes back first.
