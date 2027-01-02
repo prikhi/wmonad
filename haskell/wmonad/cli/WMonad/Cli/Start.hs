@@ -12,6 +12,7 @@ module WMonad.Cli.Start (
     buildOnly,
     buildResult,
     asciiLine,
+    utf8Bytes,
     compositorName,
     compositorArgs,
     findCompositor,
@@ -212,9 +213,17 @@ decoding those bytes as UTF-8 gives the path as written. A byte that
 is not UTF-8 shows as U+FFFD, so the result never throws.
 -}
 utf8Text :: String -> IO T.Text
-utf8Text string = do
-    path <- encodeFS string
-    pure (TE.decodeUtf8Lenient (BS.pack (map (fromIntegral . ord . toChar) (unpack path))))
+utf8Text string = utf8Bytes <$> filesystemBytes string
+
+-- | The bytes of a string as the filesystem encoding gives them.
+filesystemBytes :: String -> IO BS.ByteString
+filesystemBytes string = BS.pack . map (fromIntegral . ord . toChar) . unpack <$> encodeFS string
+
+{- | Bytes as the filesystem encoding gives them, read as UTF-8 text.
+A byte that is not UTF-8 shows as U+FFFD, so the result never throws.
+-}
+utf8Bytes :: BS.ByteString -> T.Text
+utf8Bytes = TE.decodeUtf8Lenient
 
 -- | A build message as one JSON object, with its severity.
 messageObject :: Message -> Aeson.Value
