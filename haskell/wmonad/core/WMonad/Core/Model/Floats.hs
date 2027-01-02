@@ -169,9 +169,10 @@ raiseFocused order before after = foldl (flip raiseWindow) othersRaised focused
 
 {- | Raise the model's focused window above every other floating window
 when another floating window that an output shows covers it. A restore
-after mod+q keeps the stacking the last WM saved, but the floats it lands
-again on another output keep their old raises and may cover the focused
-one: this puts the focus back on a window that can be seen
+after mod+q keeps the stacking the last WM saved, but it can leave the
+focus on a covered float: a window that closed while no WM ran moves the
+focus, and a float landed on another output keeps its old raise. This
+puts the focus back on a window that can be seen
 (@docs\/architecture.md@, section 5.3).
 -}
 uncoverFocused :: ViewOrder -> Model -> Model

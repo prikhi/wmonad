@@ -18,7 +18,7 @@ import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Word (Word64)
 import GHC.Stack (HasCallStack)
-import Hedgehog (Gen, Property, PropertyT, assert, cover, forAll, property, (===))
+import Hedgehog (Gen, Property, PropertyT, assert, cover, forAll, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Assert (assertJust, assertJust_, assertLeft, assertRight, assertRight_)
@@ -74,6 +74,8 @@ tests =
         , testCase "a restart through the state the last WM saved keeps every output's floats in the order they lay" restoreKeepsStacking
         , testCase "a view toggle's refocus under the focused window's middle takes the float that lies on top there" refocusTakesTopFloat
         , testCase "a restart that lands a float whose output is gone puts the focused float on top" restoreUncoversFocused
+        , testCase "a restart after the focused window closed puts the float that takes the focus on top" restoreAfterCloseUncovers
+        , testProperty "no sequence of events and changes leaves the focus on a float that another float covers" focusedNeverCovered
         ]
 
 -- | The config of the generated models: 'testLayouts', in the default view order.
@@ -708,3 +710,31 @@ restoreUncoversFocused = do
     onTop (restored config) @?= focused (restored config)
     -- Positive control: a config that keeps the stacking leaves window 1, raised last, on top.
     (focused (restored config{configFocusRaise = KeepStacking}), onTop (restored config{configFocusRaise = KeepStacking})) @?= (Just (window 2), Just (window 1))
+
+restoreAfterCloseUncovers :: Assertion
+restoreAfterCloseUncovers = do
+    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+        floatOn rect tag n m = valid (unlogged (floatWindow byShownOrder (onOutput rect (Rect 0 0 300 300)) (window n) (valid (insertWindow defaultArrival (window n) (plainProps "w") tag m))))
+        -- Window 1 floats on the left output, window 3 on the right raised after it, and window 2 is tiled on the left with the focus.
+        floated = floatOn (Rect 1000 0 1000 800) (TagId right term) 3 (floatOn (Rect 0 0 1000 800) termTag 1 outputs)
+        live = valid (focusShown byShownOrder (window 2) (valid (insertWindow defaultArrival (window 2) (plainProps "w") termTag floated)))
+        -- Window 2 closes while no WM runs: the next WM's snapshot holds both outputs and windows 1 and 3.
+        snapshot = foldl (\m n -> valid (openWindow defaultArrival landPointed byShownOrder (window n) (plainProps "w") m)) outputs [1, 3]
+        restored = fst (updateUnlogged config (Event (Time 9) (StateRestored (savedState config live))) snapshot)
+        focused m = focusedOutput m >>= \o -> outputFocus byShownOrder o m
+    (focused live, floatsLying live) @?= (Just (window 2), [window 1, window 3])
+    (focused restored, floatsLying restored) @?= (Just (window 1), [window 3, window 1])
+
+focusedNeverCovered :: Property
+focusedNeverCovered = withTests 1000 . property $ do
+    start <- forAll genWithFloats
+    ops <- forAll (Gen.list (Range.linear 1 30) genOp)
+    let order = configViewOrder config
+        -- Each operation as an action's change, which the WM follows with its focus raise.
+        step m op = focusRaise config m (applyOp m op)
+        focused m = focusedOutput m >>= \o -> outputFocus order o m
+        models = scanl step (uncoverFocused order start) ops
+    cover 20 "a focused float" (any (\m -> maybe False (\w -> layerOf w m == Just FloatLayer) (focused m)) models)
+    for_ models $ \m -> case focused m of
+        Just w | layerOf w m == Just FloatLayer -> listToMaybe (reverse (floatsLying m)) === Just w
+        _ -> pure ()

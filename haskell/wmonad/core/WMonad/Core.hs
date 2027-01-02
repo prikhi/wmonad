@@ -437,8 +437,8 @@ changes the model or the commands. A floating window that the event gives
 the focus, or a focused one the event lets another floating window
 cover, goes above every other floating window when the config's
 'FocusRaise' says so ('focusRaise'). A restore keeps the stacking the
-saved state has, and raises only a focused float that a float landed on
-another output covers.
+saved state has, and raises only a focused float that another float
+covers.
 -}
 update :: Config -> Event -> Model -> LogW (Model, [Effect])
 update config (Event now kind) model = do
