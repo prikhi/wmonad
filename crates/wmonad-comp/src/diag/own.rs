@@ -109,9 +109,23 @@ fn restart_step(restart: Option<&str>) -> String {
     )
 }
 
-/// The error diagnostic for a build on mod+q that failed, of the code of
-/// its `failure`, with the front door's `message`. Its next step names
-/// `restart`, the session's restart chord, if it has one to show.
+/// When a build that failed is reported: the rebuild on mod+q, or the
+/// session's start, where no WM was running yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildAt {
+    /// A rebuild on mod+q: the WM that runs keeps running.
+    Rebuild,
+    /// The session's start: the last WM that built starts.
+    Start,
+}
+
+/// The error diagnostic for a build that failed, of the code of its
+/// `failure`, with the front door's `message`.
+///
+/// Its next step names `restart`, the session's restart chord, if it
+/// has one to show. At the session's start, `what` says the last WM
+/// that built starts, since no WM was running yet; on mod+q it says
+/// the WM that runs keeps running.
 ///
 /// A build keeps its log when its step failed or its steps left no WM
 /// binary. Then `log` is the kept log's path as the user reads it, and
@@ -125,28 +139,33 @@ pub fn build_failed(
     log: Option<&str>,
     output: Option<&BuildOutput>,
     restart: Option<&str>,
+    at: BuildAt,
 ) -> Diagnostic {
-    let (code, what, fix) = match failure {
+    let (code, beginning, fix) = match failure {
         BuildFailure::StepFailed => (
             Code::BuildStepFailed,
-            "The config's build failed, so the WM that runs keeps running",
+            "The config's build failed",
             "Fix the first error in the build's output",
         ),
         BuildFailure::LeftNoWm => (
             Code::BuildLeftNoWm,
-            "The config's build made no WM, so the WM that runs keeps running",
+            "The config's build made no WM",
             "Make the build leave the WM where the message says",
         ),
         BuildFailure::ToolMissing => (
             Code::BuildToolMissing,
-            "The config could not build, so the WM that runs keeps running",
+            "The config could not build",
             "Install the tool the message names, or change how the config folder builds as it says",
         ),
         BuildFailure::CannotWrite => (
             Code::BuildCannotWrite,
-            "The config could not build, so the WM that runs keeps running",
+            "The config could not build",
             "Make room on the disk, or let wmonad write the folder the message names",
         ),
+    };
+    let what = match at {
+        BuildAt::Rebuild => format!("{beginning}, so the WM that runs keeps running"),
+        BuildAt::Start => format!("{beginning}, so the last WM that built starts"),
     };
     let again = build_again(fix, restart);
     let next = match log {
