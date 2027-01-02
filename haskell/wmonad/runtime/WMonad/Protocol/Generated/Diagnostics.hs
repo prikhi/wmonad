@@ -104,7 +104,7 @@ data Code
       CodeLogRecordThrew
     | {- | A step of the config\'s build exited with a failure, such as GHC on
       an error in the config. At the session\'s start the last WM that
-      built starts; on mod+q the old WM keeps running. The compositor
+      built starts. On mod+q the old WM keeps running. The compositor
       raises it, with an excerpt of the build\'s output from its first GHC
       error, and the place of that error as its location when GHC named
       one. Its next step names the kept build log.
@@ -112,19 +112,19 @@ data Code
       CodeBuildStepFailed
     | {- | Every step of the config\'s build succeeded, but no WM binary is
       where the build should leave it, as when a build script writes it
-      elsewhere. At the session\'s start the last WM that built starts; on
+      elsewhere. At the session\'s start the last WM that built starts. On
       mod+q the old WM keeps running. The compositor raises it.
       -}
       CodeBuildLeftNoWm
     | {- | The tool that the config\'s build route needs, such as ghc or stack, is
       not on PATH, so the build could not run. At the session\'s start the
-      last WM that built starts; on mod+q the old WM keeps running. The
+      last WM that built starts. On mod+q the old WM keeps running. The
       compositor raises it.
       -}
       CodeBuildToolMissing
     | {- | The config\'s build could not write a folder it builds in, as when
       the disk is full. At the session\'s start the last WM that built
-      starts; on mod+q the old WM keeps running. The compositor raises it.
+      starts. On mod+q the old WM keeps running. The compositor raises it.
       -}
       CodeBuildCannotWrite
     | {- | The front door\'s build on mod+q ended without a result line, as when
