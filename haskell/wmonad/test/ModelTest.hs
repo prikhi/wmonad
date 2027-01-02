@@ -771,6 +771,9 @@ connectRecords = do
     debugFacts (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
         @?= [(Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "term")])]
     let connected = unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
+    -- The tag it shows first is the one the connection picks.
+    debugFacts (connectOutput Connection{connectionStart = startOnLast, connectionFocus = False} (term :| [www]) left screen emptyModel)
+        @?= [(Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "www")])]
     -- Positive control: a reconnect only changes the rectangle.
     debugFacts (connectOutput defaultConnection (www :| [ghost]) left (Rect 0 0 800 600) connected) @?= []
 
@@ -788,9 +791,11 @@ passFocusRecords = do
     three <- buildThree
     debugFacts (removeWindow focusNeighbor byShownOrder (window 3) three)
         @?= passThree
-    -- Positive controls: a window that had no focus, and an unknown window, pass nothing.
+    -- Positive controls: a window that had no focus, an unknown window, and
+    -- the only window on its tag, with no window left to pick, pass nothing.
     debugFacts (removeWindow focusNeighbor byShownOrder (window 1) three) @?= []
     debugFacts (removeWindow focusNeighbor byShownOrder (window 9) three) @?= []
+    debugFacts (removeWindow focusNeighbor byShownOrder (window 1) base) @?= []
 
 {- | Window 1 on @term@ and @www@, with @term@'s focus, and window 2 on
 @term@; the output shows both tags.

@@ -371,6 +371,10 @@ warnings generation = encodeFrame (L.LogFilterSet (fromIntegral generation) L.Th
 infoFilter :: Word -> ByteString
 infoFilter generation = encodeFrame (L.LogFilterSet (fromIntegral generation) L.ThresholdInfo [])
 
+-- | A filter set that lets debug and more through, of this generation.
+debugFilter :: Word -> ByteString
+debugFilter generation = encodeFrame (L.LogFilterSet (fromIntegral generation) L.ThresholdDebug [])
+
 records :: Assertion
 records = do
     -- Without a filter set, nothing is logged.
@@ -1657,9 +1661,13 @@ startRecord record = ((L.logRecordLevel record, L.logRecordTarget record, L.logR
 
 servingStarts :: Assertion
 servingStarts = do
-    (_, sent) <- served defaultConfig [infoFilter 1, cycleOf 1 5 [connected]]
-    batch <- assertMatch "the frames sent when the WM starts serving" (matching "the answer, then a batch of one record" (\case [Finish _, Batch (L.LogBatch batch 0 1)] -> Just batch; _ -> Nothing)) sent
-    map startRecord batch @?= [((L.LevelInfo, "wm.runtime", [L.LogField "protocol" (L.LogValueText "1.7")]), "serving the session", Just 1)]
+    (_, sent) <- served defaultConfig [debugFilter 1, cycleOf 1 5 [connected]]
+    batch <- assertMatch "the frames sent when the WM starts serving" (matching "the answer, then a batch of records" (\case [Finish _, Batch (L.LogBatch batch 0 1)] -> Just batch; _ -> Nothing)) sent
+    -- The start record comes first, before the cycle's own records.
+    map startRecord batch
+        @?= [ ((L.LevelInfo, "wm.runtime", [L.LogField "protocol" (L.LogValueText "1.7")]), "serving the session", Just 1)
+            , ((L.LevelDebug, "wm.core", [L.LogField "output" (L.LogValueText "DP-1"), L.LogField "tag" (L.LogValueText "1")]), "an output connects and shows its first tag", Just 1)
+            ]
 
 servingStartsUnderFirstFilterOnly :: Assertion
 servingStartsUnderFirstFilterOnly = do
