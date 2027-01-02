@@ -159,7 +159,9 @@ What each part holds:
    and the background rebuild are planned (#69 and #70, M2). Today the
    front door builds the config first, then `execve`s the compositor
    with the WM that built. A failed build starts the last WM that built,
-   and no config starts the stock WM.
+   and no config starts the stock WM. When a failed build starts the
+   last WM that built, the front door hands the compositor the failed
+   result, and the compositor raises its diagnostic from it.
 3. The compositor creates a `CLOEXEC` socketpair (a connected pair of
    sockets that programs it runs later do not inherit). It spawns the WM
    with one end as its standard input, and watches it via a pidfd. At the
