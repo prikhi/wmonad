@@ -469,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_base_is_where_the_branch_left_master() {
+    fn waits_merge_base_is_where_the_branch_left_master() {
         let repo = crate::support::Repo::init();
         repo.commit(&[("a", "1\n")], "base");
         repo.git(&["checkout", "-q", "-b", "topic"]);
