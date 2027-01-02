@@ -859,6 +859,10 @@ buildResultUnderChar8 = do
         decoded <- jsonLine line
         field "log" decoded @?= Just (Aeson.String (T.pack realLog))
         field "message" decoded @?= Just (Aeson.String (T.pack ("cannot write " <> realFolder <> ": permission denied.")))
+        -- A byte that is not UTF-8 shows as U+FFFD, and the line stays ASCII.
+        untext <- buildResult ["front-door", "stock-wm"] (Left (Failed (NoBinary GhcRoute) (Just "/home/\255/log"), Message Failure "failed"))
+        field "log" untext @?= Just (Aeson.String (T.pack "/home/\xFFFD/log"))
+        all (\c -> ord c < 128) (asciiLine untext) @?= True
 
 {- | A path as a read under an ASCII filesystem encoding gives it: each
 UTF-8 byte past ASCII as a surrogate escape.
