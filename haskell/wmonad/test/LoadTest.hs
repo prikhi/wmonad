@@ -13,7 +13,7 @@ module LoadTest (tests, standIns) where
 import Control.Exception (throw)
 import Control.Monad (void)
 import Data.Bits ((.|.))
-import Data.Foldable (toList)
+import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (fromMaybe)
@@ -23,12 +23,13 @@ import Data.Word (Word32)
 import Effectful (runEff)
 import GHC.Stack (HasCallStack)
 import Network.Socket (close)
+import System.Directory (getPermissions, setOwnerWritable, setPermissions)
 import System.Environment (lookupEnv, withArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process.Typed (waitExitCode)
-import Test.Assert (assertContains, assertLeft, assertLength, assertOne, assertRight, assertRight_)
+import Test.Assert (assertContains, assertLeft, assertLength, assertNotContains, assertOne, assertRight, assertRight_)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Core (Config (configKeys, configLayouts, configStepBudget, configTags), defaultConfig)
@@ -80,6 +81,7 @@ tests =
                 , testCase "--check on a config that loads reports no diagnostic and exits 0" checkClean
                 , testCase "--check on a config that fails to load reports each diagnostic and exits 1" checkBadKeys
                 , testCase "--check on a value that fails to load reports its diagnostic and exits 1" checkBadValue
+                , testCase "--check whose report cannot be written says why in words, and exits as the config loads" checkReportNotWritten
                 ]
         ]
 
@@ -346,6 +348,21 @@ checkBadValue = do
     code @?= ExitFailure 1
     reported <- assertRight "the report of the check" (readCheckReport report)
     map diagnosticSubject reported @?= [Just "the config's tags"]
+
+{- | A report the check cannot write over: the WM says why in words on
+stderr, never GHC's form of the error with the function that raised it,
+and its exit code still says that the config loads.
+-}
+checkReportNotWritten :: Assertion
+checkReportNotWritten = withSystemTempDirectory "wmonad-check" $ \folder -> do
+    let report = folder </> "report"
+    writeFile report ""
+    getPermissions report >>= setPermissions report . setOwnerWritable False
+    (code, _, err) <- runRole "check-clean" [(reportVariable, report)]
+    code @?= ExitSuccess
+    assertContains "the stderr of the check" ("the check could not write its report to " <> report <> ": permission denied") err
+    for_ ["withFile", "openFile", "(Permission denied)"] $ \shown ->
+        assertNotContains "the stderr of the check" shown err
 
 -- | The only diagnostic.
 assertOne' :: (HasCallStack) => [Diagnostic] -> IO Diagnostic

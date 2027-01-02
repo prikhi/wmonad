@@ -32,7 +32,7 @@ module WMonad.Runtime.Run (
 ) where
 
 import Control.Concurrent.STM (atomically, readTBQueue)
-import Control.Exception (IOException, displayException)
+import Control.Exception (IOException)
 import Control.Monad (forever, unless)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
@@ -47,7 +47,7 @@ import System.Posix.Process (exitImmediately)
 import WMonad.Core (Config)
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Runtime.Check (checkExitCode, checkReportPath, writeReport)
-import WMonad.Runtime.Console (sayWhyItExits)
+import WMonad.Runtime.Console (ioReason, sayWhyItExits)
 import WMonad.Runtime.Diagnostic (Diagnostic)
 import WMonad.Runtime.Load (Loaded (loadedConfig), loadConfig)
 import WMonad.Runtime.Manage (answerFailedLoad, serve)
@@ -75,7 +75,7 @@ runWm config = do
             either (answerLoadFailure session) (\good -> serveSession (loadedConfig good) session) loaded >>= exitWith
   where
     cannotWrite :: FilePath -> IOException -> Text.Text
-    cannotWrite report err = Text.pack ("the check could not write its report to " <> report <> ": " <> displayException err)
+    cannotWrite report err = Text.pack ("the check could not write its report to " <> report <> ": " <> ioReason err)
 
 {- | Answer the first cycle of a joined session with the diagnostics of a
 config that failed to load, and give the exit code of a failed start, 1.
