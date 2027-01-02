@@ -354,7 +354,7 @@ floatLandsElsewhere = do
     tagsOf (window 2) (unlogged (restoringOnto snapshot)) @?= Just (termTag :| [])
     -- It floats there, its middle at the same part of the left output, with its landing record, then the float's.
     fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto snapshot))) @?= Just rightFloat
-    debugFacts (restoringOnto snapshot) @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])]
+    debugFacts (restoringOnto snapshot) @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])]
     map recordMessage (snd (runLogW (Filter (Through Debug) []) (restoringOnto snapshot))) @?= ["a new window lands on an output", "a floating window whose output is gone lands on another output and keeps its middle at the same part of it"]
     -- Positive control: a float whose output is still connected comes back where it was, with no record.
     fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto (snapshotOf floatingOnRight)))) @?= Just rightFloat
@@ -388,7 +388,7 @@ floatWaitsToLand = do
     waitingWindows waiting @?= [window 1, window 2]
     tagsOf (window 2) landed @?= Just (termTag :| [])
     fmap floatRect (floatPlaceOf (window 2) landed) @?= Just rightFloat
-    aboutTwo @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])]
+    aboutTwo @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])]
     -- It may land on the output it floated on, so its record says it waited, not that its output is gone.
     [recordMessage r | r <- snd (runLogW (Filter (Through Debug) []) connecting), Field "window" (WindowValue (window 2)) `elem` recordFields r] @?= ["a floating window that waited for an output lands on one and keeps its middle at the same part of it"]
     -- Positive control: window 1, which never floated, lands tiled.
@@ -410,5 +410,5 @@ waitingFloatRecords = do
     map recordFacts (snd (runLogW (Filter (Through Debug) []) connectingWaiting))
         @?= [ (Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "term")])
             , (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])
-            , (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])
+            , (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])
             ]
