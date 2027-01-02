@@ -1,10 +1,10 @@
 //! Test helpers shared by xtask's unit tests, which include this file
-//! from `src/main.rs`, and by `tests/cli.rs`.
+//! from `src/main.rs`, and by `tests/cli/main.rs`.
 //!
 //! Both test builds must use every public helper here, or the build fails
 //! on dead code. A helper that only one side needs lives beside that side.
 //! The helpers fail loudly with `expect`, which clippy allows in the unit
-//! tests and `tests/cli.rs` allows for its whole crate.
+//! tests and `tests/cli/main.rs` allows for its whole crate.
 
 use std::fmt::Write as _;
 use std::path::Path;
