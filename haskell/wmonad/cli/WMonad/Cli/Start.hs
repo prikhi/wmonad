@@ -12,7 +12,6 @@ module WMonad.Cli.Start (
     buildOnly,
     buildResult,
     asciiLine,
-    utf8Bytes,
     compositorName,
     compositorArgs,
     findCompositor,
@@ -222,7 +221,7 @@ and any other character gives its UTF-8 bytes. A byte that is not
 UTF-8 shows as U+FFFD, so the result never throws.
 -}
 utf8Text :: String -> IO T.Text
-utf8Text string = utf8Bytes <$> filesystemBytes string
+utf8Text string = TE.decodeUtf8Lenient <$> filesystemBytes string
 
 {- | The bytes of a string as the filesystem encoding gives them, or
 per character when that encoding cannot encode a character in it.
@@ -253,12 +252,6 @@ perCharacterBytes = BS.concat . map characterByte
     characterByte c
         | 0xDC80 <= ord c && ord c <= 0xDCFF = BS.singleton (fromIntegral (ord c - 0xDC00))
         | otherwise = TE.encodeUtf8 (T.singleton c)
-
-{- | Bytes as the filesystem encoding gives them, read as UTF-8 text.
-A byte that is not UTF-8 shows as U+FFFD, so the result never throws.
--}
-utf8Bytes :: BS.ByteString -> T.Text
-utf8Bytes = TE.decodeUtf8Lenient
 
 -- | A build message as one JSON object, with its severity.
 messageObject :: Message -> Aeson.Value

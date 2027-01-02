@@ -36,7 +36,7 @@ import WMonad.Cli (Backend (Nested), Command (Start), parseCommand, stockWmRole)
 import WMonad.Cli.Build
 import WMonad.Cli.Build.Run (Environment (..), build, configDirVariable, layoutOf)
 import WMonad.Cli.Main qualified as Cli
-import WMonad.Cli.Start (asciiLine, buildResult, compositorName, start, utf8Bytes)
+import WMonad.Cli.Start (asciiLine, buildResult, compositorName, start)
 import WMonad.Runtime.Hello (helloBytes)
 import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (withinDeadline)
@@ -87,7 +87,6 @@ tests =
                 , testCase "a failed build starts the last WM that built" startsLastGood
                 , testCase "a failed build from a home past ASCII starts the last WM, with its log uncorrupted" startsLastGoodUtf8Home
                 , testCase "a failed build from a home past ASCII starts the last WM under the C locale, with its log uncorrupted" startsLastGoodCLocale
-                , testCase "filesystem bytes read as UTF-8, and a byte that is not UTF-8 shows as U+FFFD" utf8BytesReadsFilesystemBytes
                 , testCase "a result under the C locale names its log, message and WM paths as written, as ASCII" buildResultUnderCLocale
                 , testCase "an ASCII line escapes a character past the BMP as a surrogate pair" asciiLineEscapesAstral
                 , testCase "a missing config starts the stock WM, with no build" startsStock
@@ -870,15 +869,6 @@ startsLastGoodPastAscii extra = withScratch $ \(env, bin) -> do
     code @?= ExitSuccess
     startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv homeEnv)))
     assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
-
-{- | The bytes of a path as the filesystem encoding gives them, read
-as UTF-8: the UTF-8 bytes of a home past ASCII give the path as
-written, and a byte that is not UTF-8 shows as U+FFFD.
--}
-utf8BytesReadsFilesystemBytes :: Assertion
-utf8BytesReadsFilesystemBytes = do
-    utf8Bytes (BS.pack [0x2f, 0x68, 0x6f, 0x6d, 0x65, 0x2f, 0x63, 0x61, 0x66, 0xc3, 0xa9, 0x2f]) @?= T.pack "/home/café/"
-    utf8Bytes (BS.pack [0xff]) @?= T.pack "\xFFFD"
 
 {- | The results @buildResult@ words under the C locale, whose
 filesystem encoding is @char8@: a path past ASCII in the @log@, the
