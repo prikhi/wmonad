@@ -47,7 +47,7 @@ after-success step, and the Decision says why.
 in `crates/xtask/src/codegen/mod.rs`. An entry holds the generator's
 name, its inputs, the places it owns and a transform. A transform is the
 only code a generator writes. It takes the contents of the declared
-inputs and returns a description of every file the generator owns. It
+inputs and returns a description of every file it writes or keeps. It
 reads and writes nothing itself.
 
 The protocol generator is one entry, with both schemas, the real one
@@ -61,8 +61,10 @@ keysym header. The harness reads each input and hands the transform its
 contents. An input is required or optional. A missing required input
 fails the run, and its message names the path, or the variable and the
 dev shell, as today. A missing optional input reaches the transform as
-absent. A generator's own earlier output may be an optional input,
-which is how the lock and the vectors fit.
+absent. Each input carries its path, so a transform's error can name
+the file it could not read, as a bad keysym header does today. A
+generator's own earlier output may be an optional input, which is how
+the lock and the vectors fit.
 
 **Places and parts.** An entry declares the places it owns: folders and
 files, fixed in the entry. The transform returns parts of three kinds,
@@ -75,9 +77,14 @@ each inside one of those places:
 | Kept file | writes the file only when it is missing, and never changes it |
 
 Each file of a part declares its formatter, `rustfmt` or `fourmolu` with
-its arguments, or none. Three claims fail the run before it writes
-anything: a part outside its entry's places, two parts that name one
-file, and a place of one entry inside or over a place of another.
+its arguments, or none. Four claims fail the run before it writes
+anything:
+
+- a part outside its entry's places
+- two parts that name one file
+- a part inside an owned folder of its own entry, which that folder
+  would remove
+- a place of one entry inside or over a place of another
 
 **The harness alone runs the pipeline**, in three steps:
 
@@ -141,19 +148,22 @@ list of its own, so it stays as it is.
   lock is a plain list. The Rust and Haskell modules go through rustfmt
   and fourmolu (`mod.rs`, lines 178 to 237).
 - The lock may be missing, and then starts from its header
-  (`lock.rs`, line 133). The vectors' folder may be missing too
-  (`vectors.rs`, lines 468 to 473). So some inputs must be optional.
+  (`lock.rs`, line 133, same commit). The vectors' folder may be missing too
+  (`vectors.rs`, lines 468 to 473, same commit). So some inputs must be optional.
 - Today no file is written when the keysym header is missing: the header
-  is read before any write (`mod.rs`, lines 172 to 173), and the test
+  is read before any write (`mod.rs`, lines 172 to 176, same commit),
+  and the test
   `waits_gen_with_no_header_writes_nothing` (`mod.rs`, line 567) holds
   it. The three steps keep that.
 - One folder collects a module from each schema, written once after
-  both: `mod.rs`, lines 238 to 246.
+  both: `mod.rs`, lines 238 to 246, same commit.
 - protox 0.10.0, the version in `Cargo.lock`, has
   `Compiler::with_file_resolver` (`src/compile/mod.rs`, line 80), the
   public `FileResolver` trait (`src/file/mod.rs`, line 34) and
   `File::from_source` (`src/file/mod.rs`, line 189), read in its source
-  on 2027-01-02. No spike has loaded the schema this way yet: the pull
+  on 2027-01-02
+  (<https://docs.rs/protox/0.10.0/protox/file/trait.FileResolver.html>).
+  No spike has loaded the schema this way yet: the pull
   request that builds the harness does, and if it cannot, this record
   goes back to the owner.
 
