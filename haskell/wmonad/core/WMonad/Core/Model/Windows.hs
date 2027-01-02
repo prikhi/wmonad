@@ -202,9 +202,9 @@ data LandedAfter
       Waited
     deriving stock (Eq, Show)
 
-{- | Make the debug record of a window landing on the tags a pick made,
-with the window, the output of the first tag and the tags in the
-pick's order, under @wm.core@.
+{- | Make the debug record of a window landing on the tags given, with
+the window, the output of the first tag and the tags in the order
+given, under @wm.core@.
 -}
 logLanding :: WindowId -> NonEmpty TagId -> Text -> LogW ()
 logLanding window picked = logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (tagOutput (NonEmpty.head picked)))), Field "tags" (TextValue (Text.intercalate ", " (map (tagNameText . tagName) (toList picked))))]

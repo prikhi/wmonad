@@ -51,6 +51,7 @@ tests =
         , testCase "a float's size is read where it fits an Int and its middle where it lies on its output, and each is refused where it does not" floatSizeBounds
         , testCase "a float whose output is gone floats on the output it lands on, its middle at the same part of it" floatLandsElsewhere
         , testCase "after a restart, the records end on the tag a window returns to" restartRecords
+        , testCase "after a restart, a window returns to every tag it held" restartReturnsSeveralTags
         , testCase "a float restored while no output is connected waits as a float, and floats on the output it lands on" floatWaitsToLand
         , testCase "a waiting float lands with only the float's record, after the connect and the tiled landing" waitingFloatRecords
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
@@ -378,6 +379,20 @@ restartRecords = do
     map recordMessage records @?= ["an output connects and shows its first tag", "a new window lands on an output", "an output shows its tag from before the restart", "a window returns to its place from before the restart"]
     -- The last record about window 1 names the tag it returns to.
     last [fields | (_, _, fields) <- map recordFacts records, Field "window" (WindowValue (window 1)) `elem` fields] @?= [Field "window" (WindowValue (window 1)), Field "output" (TextValue "DP-1"), Field "tags" (TextValue "2")]
+
+{- | A window on tags @1@ and @2@ before the restart returns to both,
+and its return record names both, in the order of their names.
+-}
+restartReturnsSeveralTags :: Assertion
+restartReturnsSeveralTags = do
+    let dp = outputNamed "DP-1"
+        two = TagId dp (tagNamed "2")
+        step kind model = fst (unlogged (update defaultConfig (Event (Time 5) kind) model))
+        opened = step (WindowOpened (window 1) (plainProps "one")) (step (OutputConnected dp (Rect 0 0 1920 1080)) emptyModel)
+        before = valid (unlogged (toggleTag defaultArrival focusNeighbor byShownOrder two (window 1) opened))
+        ((after, _), records) = runLogW (Filter (Through Debug) []) (run defaultConfig emptyModel [Event (Time 5) (OutputConnected dp (Rect 0 0 1920 1080)), Event (Time 5) (WindowOpened (window 1) (plainProps "one")), Event (Time 5) (StateRestored (savedState defaultConfig before))])
+    tagsOf (window 1) after @?= Just (TagId dp (tagNamed "1") :| [two])
+    last [fields | (_, _, fields) <- map recordFacts records, Field "window" (WindowValue (window 1)) `elem` fields] @?= [Field "window" (WindowValue (window 1)), Field "output" (TextValue "DP-1"), Field "tags" (TextValue "1, 2")]
 
 {- | Window 2 floats on the right output, and no output is connected after
 two restarts in a row, so both windows wait. Window 2 floats on the
