@@ -12,7 +12,6 @@ both must not throw for a character in it.
 -}
 module WMonad.Runtime.Console (
     lineBuffered,
-    paddedHex,
     sayWhyItExits,
     writeEscapedLines,
 ) where
@@ -21,8 +20,8 @@ import Control.Exception (IOException, try)
 import Data.Char (isControl)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Numeric (showHex)
 import System.IO (BufferMode (LineBuffering), hPutChar, hPutStr, hSetBuffering, stderr, stdout)
+import WMonad.Runtime.Hex (paddedHex)
 
 {- | Make stdout send each line as it ends. GHC buffers stdout into a pipe
 by the block, so a config's own output would reach the log late, and be
@@ -83,9 +82,3 @@ least four digits.
 -}
 escapeControl :: Char -> IO ()
 escapeControl c = hPutStr stderr ("\\u{" <> paddedHex (fromEnum c) <> "}")
-
--- | The hex of a number, zero-padded to at least four digits.
-paddedHex :: (Integral a) => a -> String
-paddedHex n = replicate (max 0 (4 - length digits)) '0' <> digits
-  where
-    digits = showHex n ""

@@ -49,7 +49,7 @@ import WMonad.Cli.Build (
 import WMonad.Cli.Build.Run (Environment (envHome, envVariables), build, layoutOf, readEnvironment, searchPath)
 import WMonad.Cli.Console (showMessage, showOutput, showReply)
 import WMonad.Cli.SocketPath (filesystemByteChars)
-import WMonad.Runtime.Console (paddedHex)
+import WMonad.Runtime.Hex (paddedHex)
 
 -- | The compositor's program, found on @PATH@.
 compositorName :: String
