@@ -133,13 +133,11 @@ mod tests {
     fn refusals_editing_one_non_utf8_name(byte: u8) -> Vec<FrozenVectors> {
         let repo = Repo::init();
         for (name, text) in [(0xfe, "base-fe\n"), (0xff, "base-ff\n")] {
-            let path = raw_path(name);
-            std::fs::create_dir_all(repo.path().join(path.parent().unwrap())).unwrap();
-            std::fs::write(repo.path().join(&path), text).unwrap();
+            check_engine_test_support::write_file(&repo.path().join(raw_path(name)), text);
         }
         repo.commit(&[], "base");
         repo.git(&["checkout", "-q", "-b", "topic"]);
-        std::fs::write(repo.path().join(raw_path(byte)), "edited\n").unwrap();
+        check_engine_test_support::write_file(&repo.path().join(raw_path(byte)), "edited\n");
         repo.commit(&[], "edit");
         assert_ok!(
             "the run on a branch editing one non-UTF-8 name",
