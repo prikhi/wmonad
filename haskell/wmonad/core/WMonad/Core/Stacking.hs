@@ -12,6 +12,9 @@ module WMonad.Core.Stacking (
     Layers (..),
     stackRaises,
 
+    -- * Which floating window lies on top
+    FocusRaise (..),
+
     -- * Where a floating window shows
     FloatOversize (..),
     fitFloat,
@@ -54,6 +57,23 @@ not overlap, and in one that stacks the top window hides them.
 -}
 stackRaises :: [Layers w] -> [w]
 stackRaises outputs = concatMap (toList . layersTop) outputs <> map fst (sortOn snd (concatMap layersFloats outputs))
+
+{- | Whether a floating window that takes an output's focus goes above
+every other floating window: a config value (ADR 0015). It holds for
+every way the focus reaches a floating window, a move of one to another
+output included.
+-}
+type FocusRaise :: Type
+data FocusRaise
+    = {- | It goes above every other floating window, so the focus is never
+      on a window that another floating window covers. The default.
+      -}
+      RaiseOnFocus
+    | {- | The floating windows keep how they lie, so floating toolbars stay
+      above a floating canvas that has the focus.
+      -}
+      KeepStacking
+    deriving stock (Eq, Show, Enum, Bounded, Generic)
 
 {- | Where a floating window goes on an axis along which it is longer than
 its output: a config value (ADR 0015). The window keeps its size, because

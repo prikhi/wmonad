@@ -23,6 +23,7 @@ module WMonad.Core.Model.Floats (
     SinkError (..),
     sinkWindow,
     raiseWindow,
+    raiseFocused,
 
     -- * Stepping through one layer
     windowBesideIn,
@@ -30,13 +31,14 @@ module WMonad.Core.Model.Floats (
 
 import Data.Either (fromRight)
 import Data.Kind (Type)
+import Data.List (partition)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect)
 import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue, WindowValue), logWith, target)
 import WMonad.Core.Model.Base (Model, aboveAll, modelWindows, putWindow, tiledOn)
-import WMonad.Core.Model.Outputs (ViewOrder, focusShown, visibleIn, windowBesideAmong, windowsThrough)
+import WMonad.Core.Model.Outputs (ViewOrder, focusShown, focusedOutput, outputFocus, outputIds, visibleIn, windowBesideAmong, windowsThrough)
 import WMonad.Core.Model.Step (Direction, Stepping)
 import WMonad.Core.Model.Stored (
     FloatPlace (FloatPlace, floatRaisedAt, floatRect),
@@ -143,6 +145,20 @@ raiseWindow window model = case IndexedMap.lookup window (modelWindows model) of
     Just known@Window{windowPlacement = Placed home}
         | Just place <- homeFloat home -> putWindow window known{windowPlacement = Placed home{homeFloat = Just place{floatRaisedAt = aboveRaises model}}} model
     _ -> model
+
+{- | Raise each floating window that took an output's focus, from the
+model before to the model after, above every other floating window. The
+focused output's window goes on top. So the focus is never on a floating
+window that another one covers: with any other window on top, the focus
+would be on a window that cannot be seen (@docs\/architecture.md@, section
+5.3). The config's 'WMonad.Core.Stacking.FocusRaise' says whether the
+WM applies this after each event and each change an action makes.
+-}
+raiseFocused :: ViewOrder -> Model -> Model -> Model
+raiseFocused order before after = foldl (flip raiseWindow) after took
+  where
+    (focused, others) = partition ((== focusedOutput after) . Just) (outputIds after)
+    took = [window | output <- others <> focused, Just window <- [outputFocus order output after], outputFocus order output before /= Just window]
 
 -- | A raise number above every floating window's.
 aboveRaises :: Model -> Integer

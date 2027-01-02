@@ -25,6 +25,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core
+import WMonad.Core.Act (getModel, putModel)
 import WMonad.Core.Focus (Heading (Rightward), byLine, focusBeside, focusBesideIn, focusToward, focusTowardIn)
 import WMonad.Core.Layout
 import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug), LogW, Threshold (Through), Value (TextValue, WindowValue), runLogW)
@@ -51,6 +52,9 @@ tests =
         , testProperty "an output's frames hold every window it shows, floats included, in its order" framesHoldFloats
         , testCase "a float moved to a smaller output keeps its size and shows wholly on it" movedToSmaller
         , testCase "a step into the other layer goes from the focused window's place in the shown order" stepIntoLayer
+        , testCase "a focus step and the pointer raise the float that takes the focus, unless the config keeps the stacking" focusRaises
+        , testCase "a float that moves to another output with the focus goes above its floats, unless the config keeps the stacking" arrivalRaises
+        , testCase "when floats take the focus of two outputs at once, the focused output's goes on top" twoOutputsRaise
         , testCase "raising a float puts it above the other floats in the cycle's raises" raiseReorders
         , testCase "a float has a border by the config's choice, and the tiled window beside it stays alone" floatBorders
         , testCase "directional focus reaches a float by its rectangle, and the tiled layer's does not" towardFloat
@@ -312,6 +316,18 @@ movedToSmaller = do
     frameOf config{configFloatOversize = OversizeFromEdge} right (window 1) (moved (floatingAt (Rect 100 50 1000 200))) >>= (@?= Rect 1920 50 1000 200)
     layerOf (window 1) (moved (floatingAt (Rect 100 50 1000 200))) @?= Just FloatLayer
 
+twoOutputsRaise :: Assertion
+twoOutputsRaise = do
+    let opened = foldl (\m (n, tag) -> valid (insertWindow defaultArrival (window n) (plainProps "w") tag m)) twoSizes [(2, TagId right term), (3, termTag), (4, TagId right term)]
+        floated = foldl (\m n -> valid (unlogged (floatWindow byShownOrder (Rect 0 0 300 200) (window n) m))) opened [1, 2]
+        -- Each output's focus on its tiled window, and the right output focused.
+        start = foldl (\m n -> valid (focusShown byShownOrder (window n) m)) floated [3, 4]
+        both = acting config start (getModel >>= \m -> putModel (foldl (\changed n -> valid (focusShown byShownOrder (window n) changed)) m [2, 1]))
+    floatsLying start @?= [window 1, window 2]
+    (focusedOutput both, outputFocus byShownOrder right both) @?= (Just left, Just (window 2))
+    -- The left output has the focus, so its window 1 goes above window 2.
+    floatsLying both @?= [window 2, window 1]
+
 -- | The fixed model with windows 2 and 3 on @term@ too, all three tiled.
 threeOnTerm :: Model
 threeOnTerm = foldl (\m n -> valid (insertWindow defaultArrival (window n) (plainProps "w") termTag m)) base [2, 3]
@@ -331,6 +347,43 @@ stepIntoLayer = do
     focusAfter (window 1) (focusBesideIn TiledLayer stepWrapping Forward) @?= Just (window 2)
     -- Within the layer, it stops at the end.
     focusAfter (window 1) (focusBesideIn FloatLayer stepStopping Forward) @?= Just (window 1)
+
+focusRaises :: Assertion
+focusRaises = do
+    let floated = foldl (\m n -> valid (unlogged (floatTiled config (window n) m))) threeOnTerm [1, 3]
+        start = valid (focusShown byShownOrder (window 2) floated)
+        stepped = acting config start (focusBeside stepWrapping Forward)
+    -- Window 3 floated last, so it lies on top, and the focus on the tiled window 2 raises nothing.
+    floatsLying start @?= [window 1, window 3]
+    -- A step from window 2 gives the focus to window 1, which goes on top.
+    outputFocus byShownOrder left stepped @?= Just (window 1)
+    floatsLying stepped @?= [window 3, window 1]
+    -- The pointer entering window 1 does the same, and entering the tiled window 2 raises nothing.
+    floatsLying (fst (updateUnlogged config (Event (Time 5) (PointerEntered (window 1))) start)) @?= [window 3, window 1]
+    floatsLying (fst (updateUnlogged config (Event (Time 5) (PointerEntered (window 2))) (valid (focusShown byShownOrder (window 1) floated)))) @?= [window 1, window 3]
+    -- A config that keeps the stacking leaves window 3 on top after either.
+    let keeping = config{configFocusRaise = KeepStacking}
+    floatsLying (acting keeping start (focusBeside stepWrapping Forward)) @?= [window 1, window 3]
+    floatsLying (fst (updateUnlogged keeping (Event (Time 5) (PointerEntered (window 1))) start)) @?= [window 1, window 3]
+
+-- | The floating windows in the cycle's raises, the lowest first.
+floatsLying :: Model -> [WindowId]
+floatsLying m = [w | Raise w <- commands config m, layerOf w m == Just FloatLayer]
+
+arrivalRaises :: Assertion
+arrivalRaises = do
+    -- Window 1 floats on the left output and window 2 on the right, raised after it. The focused
+    -- window 1 moves to the right output, takes the focus there, and goes on top.
+    let withTwo = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) twoSizes)
+        lower = valid (unlogged (floatWindow byShownOrder (Rect 0 0 300 200) (window 1) withTwo))
+        arrived = valid (focusShown byShownOrder (window 1) (valid (unlogged (floatWindow byShownOrder (Rect 0 0 300 200) (window 2) lower))))
+        moved = acting config arrived (getModel >>= \m -> putModel (valid (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) m))))
+    floatsLying arrived @?= [window 1, window 2]
+    outputFocus byShownOrder right moved @?= Just (window 1)
+    floatsLying moved @?= [window 2, window 1]
+    -- A config that keeps the stacking leaves window 2 on top.
+    let keeping = config{configFocusRaise = KeepStacking}
+    floatsLying (acting keeping arrived (getModel >>= \m -> putModel (valid (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) m))))) @?= [window 1, window 2]
 
 raiseReorders :: Assertion
 raiseReorders = do

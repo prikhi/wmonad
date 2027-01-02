@@ -35,6 +35,7 @@ module WMonad.Core (
     -- * Floating windows
     FloatTiledError (..),
     floatTiled,
+    focusRaise,
 ) where
 
 import Data.Bifunctor (first)
@@ -107,6 +108,7 @@ import WMonad.Core.Model (
     placeWaiting,
     pointerAt,
     propsOf,
+    raiseFocused,
     rectOf,
     refocusUnder,
     removeWindow,
@@ -137,7 +139,7 @@ import WMonad.Core.Pointer (
     warpPick,
  )
 import WMonad.Core.Random (Seed)
-import WMonad.Core.Stacking (FloatOversize (OversizeFromMiddle), Layers (Layers, layersFloats, layersTiled, layersTop), fitFloat, stackRaises)
+import WMonad.Core.Stacking (FloatOversize (OversizeFromMiddle), FocusRaise (KeepStacking, RaiseOnFocus), Layers (Layers, layersFloats, layersTiled, layersTop), fitFloat, stackRaises)
 import WMonad.Core.Time (Time (Time))
 
 -- | The settings a config chooses.
@@ -166,6 +168,10 @@ data Config = Config
     , configFloatOversize :: !FloatOversize
     {- ^ Where a floating window goes on an axis along which it is longer
     than its output, such as after it moves to a smaller output.
+    -}
+    , configFocusRaise :: !FocusRaise
+    {- ^ Whether a floating window that takes an output's focus goes above
+    every other floating window.
     -}
     , configConnection :: !Connection
     -- ^ Which tag an output shows when it first connects, and whether it takes the focus.
@@ -209,7 +215,8 @@ window's focus passed to its neighbor, the focus that leaves the
 screen with its tag passed to the window now where it was, the focus
 on the window the pointer enters or the user clicks, the click that
 focuses a window passed to its program, no pointer warp, a floating
-window longer than its output from the output's middle, a step budget of
+window longer than its output from the output's middle, a floating
+window that takes the focus raised above the others, a step budget of
 50 ms, and a fault budget of 10 drops of one subject in 60 s.
 -}
 defaultConfig :: Config
@@ -223,6 +230,7 @@ defaultConfig =
         , configRefocus = refocusUnder
         , configBorders = smartBorders
         , configFloatOversize = OversizeFromMiddle
+        , configFocusRaise = RaiseOnFocus
         , configConnection = defaultConnection
         , configOutputOrder = byListed []
         , configViewOrder = byShownOrder
@@ -305,11 +313,14 @@ the focus in the same way, unless it has the focus already; on an
 output the model does not hold, it changes nothing, with a debug record.
 A step asks for no warp: 'answerWarp' gives a whole answer's. The
 records are made under the session's log filter, and the filter never
-changes the model or the commands.
+changes the model or the commands. A floating window that the event gives
+an output's focus goes above every other floating window when the
+config's 'FocusRaise' says so ('focusRaise').
 -}
 update :: Config -> Event -> Model -> LogW (Model, [Effect])
 update config (Event now kind) model = do
-    model' <- apply config kind (stampTime now model)
+    let stamped = stampTime now model
+    model' <- focusRaise config stamped <$> apply config kind stamped
     pure (model', commands config model')
 
 apply :: Config -> EventKind -> Model -> LogW Model
@@ -479,6 +490,16 @@ shownOn config model output rect =
         | otherwise = case outputFocus order output model of
             Just focused | focused `elem` tiled -> Just focused
             _ -> listToMaybe ([window | tag <- toList (focusSource order output model), window <- fromMaybe [] (focusHistoryOn tag model), window `elem` tiled] <> tiled)
+
+{- | After a change from the model before to the model after, raise each
+floating window that took an output's focus above every other floating
+window, as 'raiseFocused' raises them, when the config's 'FocusRaise' is
+'RaiseOnFocus'. With 'KeepStacking', the model after stays as it is.
+-}
+focusRaise :: Config -> Model -> Model -> Model
+focusRaise config before after = case configFocusRaise config of
+    RaiseOnFocus -> raiseFocused (configViewOrder config) before after
+    KeepStacking -> after
 
 -- | Why 'floatTiled' cannot make a window float.
 type FloatTiledError :: Type

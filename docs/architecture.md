@@ -1608,6 +1608,18 @@ them, as the owner ruled on #48: "yes floats always display above the
 tiling layer". They stack by when each was last raised, as #48 states,
 the one raised last on top.
 
+A float that takes an output's focus goes above every other float by
+default, for the stacking rule above: with another float on top, the
+focus would be on a window that cannot be seen. That holds for a focus
+step, directional focus, the pointer and any other action, and for a
+float that arrives with the focus from another output. The WM applies
+the raise after each event and each change an action makes. Whether it
+does is `configFocusRaise`, a config value (ADR 0015). The default is
+`RaiseOnFocus`. `KeepStacking` leaves the floats as they lie, because
+the owner "can see some workflows not wanting this, like floating gimp
+canvas w/ floating toolbars on top" (#48). A config cannot set it yet
+(#52).
+
 The compositor keeps one stack for all outputs, and a raise puts a
 window above the windows of every output. So after every output's
 geometries, `update` returns the raises of all outputs in one order,

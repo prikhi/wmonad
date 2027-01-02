@@ -100,6 +100,7 @@ import WMonad.Core.Model.Floats (
     floatWindow,
     floatsIn,
     layerOf,
+    raiseFocused,
     raiseWindow,
     sinkWindow,
     tiledIn,
