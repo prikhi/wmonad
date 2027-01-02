@@ -8,8 +8,10 @@
 //! and the type family are in one module, which re-exports the `xK_`
 //! names from modules of [`PART_SIZE`] names each. The test suite gets
 //! every name in each form of a key, so a test holds the two parsers to
-//! the same list.
+//! the same list. A last module holds the lower case form of each keysym
+//! that has one, which the keymap's checks normalize a key with.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
@@ -35,6 +37,9 @@ pub(crate) const PARTS_OUT: &str = "haskell/wmonad/core/WMonad/Core/Keysyms";
 /// names took hlint 19.6 s in one module and 3.0 s in 11 (2027-01-01).
 pub(crate) const PART_SIZE: usize = 256;
 
+/// The generated module of lower case forms, from the repository root.
+pub(crate) const CASE_OUT: &str = "haskell/wmonad/core/WMonad/Core/KeysymCase.hs";
+
 /// The generated test module, from the repository root.
 pub(crate) const TEST_OUT: &str = "haskell/wmonad/test/WMonad/Test/Keysyms.hs";
 
@@ -43,6 +48,11 @@ pub(crate) const TEST_OUT: &str = "haskell/wmonad/test/WMonad/Test/Keysyms.hs";
 static DEFINE: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"^#define XKB_KEY_([A-Za-z0-9_]+)\s+0x([0-9a-fA-F]{1,8})\s*(/\*.*\*/\s*)?$")
 });
+
+/// A define line's comment that names the keysym's Unicode character, as
+/// `/* U+0041 LATIN CAPITAL LETTER A */`, or in parentheses for a keysym
+/// that is not the character's own.
+static UNICODE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^/\*\s*\(?U\+([0-9A-Fa-f]{4,6})\b"));
 
 /// What the generator reads from the header: its keysyms, and the
 /// copyright notices that cover them.
@@ -62,6 +72,8 @@ pub(crate) struct Keysym {
     pub(crate) name: String,
     /// Its value.
     pub(crate) value: u32,
+    /// The Unicode character its comment names, if it names one.
+    pub(crate) unicode: Option<char>,
 }
 
 /// Why the header gave no list of keysyms.
@@ -133,7 +145,16 @@ pub(crate) fn parse(header: &str) -> Result<Header, KeysymError> {
                 name,
             });
         }
-        keysyms.push(Keysym { name, value });
+        let unicode = found
+            .get(3)
+            .and_then(|text| UNICODE.captures(text.as_str()))
+            .and_then(|point| u32::from_str_radix(&point[1], 16).ok())
+            .and_then(char::from_u32);
+        keysyms.push(Keysym {
+            name,
+            value,
+            unicode,
+        });
     }
     if keysyms.is_empty() {
         return Err(KeysymError::Empty);
@@ -244,6 +265,61 @@ pub(crate) fn emit_core(header: &Header) -> File {
     }
 }
 
+/// Each keysym of the header whose character has a lower case form of
+/// its own, with the keysym of that form, in the order of the values. This
+/// is what libxkbcommon's `xkb_keysym_to_lower` gives for the header's
+/// keysyms: Unicode's simple lower case mapping of the character, as the
+/// keysym of the header that names that character first.
+///
+/// The simple mapping is the first character of Rust's full one: Unicode
+/// lowers only U+0130 to two characters, and its simple mapping is the
+/// first of them. A value that several names share counts once, with the
+/// first character named for it, and a character with no keysym of its
+/// own in the header has no form here. Checked against the pinned
+/// libxkbcommon 1.13.2, whose `xkb_keysym_to_lower` gave the same 314
+/// pairs for the header's 2514 values (2027-01-02).
+pub(crate) fn lower_cases(header: &Header) -> Vec<(u32, u32)> {
+    let mut character_of: BTreeMap<u32, char> = BTreeMap::new();
+    let mut keysym_of: BTreeMap<char, u32> = BTreeMap::new();
+    for k in &header.keysyms {
+        if let Some(character) = k.unicode {
+            character_of.entry(k.value).or_insert(character);
+            keysym_of.entry(character).or_insert(k.value);
+        }
+    }
+    character_of
+        .into_iter()
+        .filter_map(|(value, character)| {
+            let lower = character.to_lowercase().next()?;
+            let lower_value = *keysym_of.get(&lower)?;
+            (lower != character && lower_value != value).then_some((value, lower_value))
+        })
+        .collect()
+}
+
+/// The module of lower case forms, from [`lower_cases`].
+pub(crate) fn emit_case(header: &Header) -> File {
+    let mut text = notices(header);
+    text.push_str(
+        "{- | The lower case form of each keysym of xkbcommon that has one,\ngenerated from libxkbcommon's @xkbcommon-keysyms.h@: the keysym of the\nlower case form of the character that its comment names.\n\nWritten by just gen. Do not edit: run it again.\n-}\nmodule WMonad.Core.KeysymCase (\n    lowerKeysym,\n) where\n\nimport Data.Map.Strict (Map)\nimport Data.Map.Strict qualified as Map\nimport WMonad.Core.Keysym (Keysym (Keysym))\n\n{- | The lower case form of the keysym, as libxkbcommon's\n@xkb_keysym_to_lower@ gives it, when it has one that differs from it,\nsuch as @a@ for @A@.\n-}\nlowerKeysym :: Keysym -> Maybe Keysym\nlowerKeysym keysym = Map.lookup keysym lowerForms\n\n-- | Each keysym with a lower case form, and that form.\nlowerForms :: Map Keysym Keysym\nlowerForms =\n    Map.fromList\n",
+    );
+    let pairs = lower_cases(header);
+    if pairs.is_empty() {
+        text.push_str("        []\n");
+    }
+    for (i, (upper, lower)) in pairs.iter().enumerate() {
+        let lead = if i == 0 { "        [" } else { "        ," };
+        writeln!(text, "{lead} (Keysym 0x{upper:x}, Keysym 0x{lower:x})").unwrap_or_default();
+    }
+    if !pairs.is_empty() {
+        text.push_str("        ]\n");
+    }
+    File {
+        name: CASE_OUT.to_owned(),
+        text,
+    }
+}
+
 /// The test module: each keysym as the plain call reads it and as the
 /// combinators build it.
 pub(crate) fn emit_test(header: &Header) -> File {
@@ -291,6 +367,15 @@ mod tests {
         Keysym {
             name: name.to_owned(),
             value,
+            unicode: None,
+        }
+    }
+
+    /// A keysym whose comment names the character `unicode`.
+    fn character(name: &str, value: u32, unicode: char) -> Keysym {
+        Keysym {
+            unicode: Some(unicode),
+            ..keysym(name, value)
         }
     }
 
@@ -303,8 +388,8 @@ mod tests {
                 keysym("NoSymbol", 0),
                 keysym("Pointer_DblClick1", 0xfeef),
                 keysym("Return", 0xff0d),
-                keysym("nacute", 0x01f1),
-                keysym("opentribulletdown", 0x0ae4),
+                character("nacute", 0x01f1, '\u{144}'),
+                character("opentribulletdown", 0x0ae4, '\u{25bd}'),
                 keysym("KP_Space", 0xff80),
                 keysym("quoteleft", 0x0060),
                 keysym("XF86CameraLeft", 0x1008_1219),
@@ -440,6 +525,62 @@ mod tests {
                 }
             );
         }
+    }
+
+    /// Keysyms with and without a lower case form, as the header names
+    /// their characters.
+    fn cased() -> Header {
+        Header {
+            keysyms: vec![
+                character("A", 0x41, 'A'),
+                character("a", 0x61, 'a'),
+                // A second name of a value counts once.
+                character("Ooblique", 0xd8, '\u{d8}'),
+                character("Oslash", 0xd8, '\u{d8}'),
+                character("oslash", 0xf8, '\u{f8}'),
+                // Unicode lowers U+0130 to two characters: the first is its
+                // simple mapping.
+                character("Iabovedot", 0x2a9, '\u{130}'),
+                character("i", 0x69, 'i'),
+                // A lower case character with no keysym of its own here.
+                character("Cyrillic_A", 0x6e1, '\u{410}'),
+                // A character with no case, and a keysym with no character.
+                character("one", 0x31, '1'),
+                keysym("Return", 0xff0d),
+                // An upper case character in a comment of a second value.
+                character("Sigma", 0x0100_03a3, '\u{3a3}'),
+                character("Greek_sigma", 0x7f2, '\u{3c3}'),
+            ],
+            notices: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn each_keysym_with_a_lower_case_form_gives_the_keysym_of_that_form() {
+        assert_eq!(
+            lower_cases(&cased()),
+            [
+                (0x41, 0x61),
+                (0xd8, 0xf8),
+                (0x2a9, 0x69),
+                (0x0100_03a3, 0x7f2)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_case_module_holds_each_lower_case_form() {
+        insta::assert_snapshot!("KeysymCase.hs", emit_case(&cased()).text);
+    }
+
+    #[test]
+    fn a_header_with_no_lower_case_form_gives_an_empty_table() {
+        assert_that!(
+            "the case module of keysyms with no case",
+            "an empty list",
+            &emit_case(&sample()).text,
+            |text| text.contains("    Map.fromList\n        []\n")
+        );
     }
 
     #[test]

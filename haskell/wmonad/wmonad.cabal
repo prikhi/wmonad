@@ -81,6 +81,7 @@ library core
     WMonad.Core.IndexedMap
     WMonad.Core.Key
     WMonad.Core.Keysym
+    WMonad.Core.KeysymCase
     WMonad.Core.Keysyms
     WMonad.Core.Keysyms.Part01
     WMonad.Core.Keysyms.Part02
