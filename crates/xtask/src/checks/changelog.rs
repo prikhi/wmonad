@@ -141,7 +141,9 @@ fn has_reason(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_contains, assert_err, assert_len, assert_starts_with, hint};
+    use test_assert::{
+        assert_contains, assert_err, assert_len, assert_ok, assert_starts_with, hint,
+    };
 
     use std::path::PathBuf;
 
@@ -153,7 +155,10 @@ mod tests {
     #[track_caller]
     fn refusals(paths: &[&str]) -> Vec<Changelog> {
         let files: Vec<(&str, &str)> = paths.iter().map(|p| (*p, "x\n")).collect();
-        run(branch(&[], &files).path(), "master").unwrap()
+        assert_ok!(
+            "the run on the topic branch",
+            run(branch(&[], &files).path(), "master")
+        )
     }
 
     #[test]
