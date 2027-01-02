@@ -12,8 +12,10 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use thiserror::Error;
 
-use crate::files::{GitError, git_stdout};
+use crate::diff::{QuotedPathError, diff_args, parse_diff};
+use crate::files::{GitError, git_stdout, has_extension};
 use crate::regexes::pattern;
 
 /// The tests a branch adds or changes.
@@ -47,33 +49,40 @@ impl ChangedTests {
 /// The first line of every list.
 const HEADER: &str = "# The tests the branch adds or changes (xtask changed-tests).\n";
 
+/// The changed tests could not be listed.
+#[derive(Debug, Error)]
+pub(crate) enum ChangedTestsError {
+    /// Git failed.
+    #[error(transparent)]
+    Git(#[from] GitError),
+    /// A diff header whose path cannot be read as written.
+    #[error(transparent)]
+    Diff(#[from] QuotedPathError),
+}
+
 /// The tests that the branch checked out in `dir` adds or changes since
 /// it left `base`, such as `origin/master`. Only committed changes count.
 ///
 /// # Errors
 ///
 /// Fails when git cannot find where the branch left `base` or read a
-/// changed file.
-pub(crate) fn run(dir: &Path, base: &str) -> Result<ChangedTests, GitError> {
+/// changed file, or on a diff header whose path git still hides.
+pub(crate) fn run(dir: &Path, base: &str) -> Result<ChangedTests, ChangedTestsError> {
     let left = git_stdout(dir, &["merge-base", base, "HEAD"])?;
     let diff = git_stdout(
         dir,
-        &[
-            "diff",
-            "-U0",
+        &diff_args(&[
             "--no-renames",
-            "--no-color",
-            "--no-ext-diff",
             "--diff-filter=d",
             left.trim(),
             "HEAD",
             "--",
             "*.rs",
             "*.hs",
-        ],
+        ]),
     )?;
     let mut found = ChangedTests::default();
-    for (path, lines) in changed_lines(&diff) {
+    for (path, lines) in changed_lines(&diff)? {
         if has_extension(&path, "rs") {
             let text = git_stdout(dir, &["show", &format!("HEAD:{path}")])?;
             found.rust.extend(rust_tests(&text, &lines));
@@ -106,43 +115,34 @@ fn part_of_item(above: &str, indent: usize) -> bool {
             || indentation(above) > indent)
 }
 
-/// Whether `path` ends in the extension `extension`, as git spells it.
-fn has_extension(path: &str, extension: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .is_some_and(|found| found == extension)
-}
-
-/// A hunk header's new side: its first line and its line count.
-static HUNK: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@"));
-
 /// The lines of each file that a `git diff -U0` adds or edits, by the
 /// file's path and 1-based line number on the new side. A hunk that only
 /// deletes marks the lines on both sides of where it deleted.
-fn changed_lines(diff: &str) -> BTreeMap<String, BTreeSet<usize>> {
+///
+/// # Errors
+///
+/// Fails on a diff header whose path git still hides.
+fn changed_lines(diff: &str) -> Result<BTreeMap<String, BTreeSet<usize>>, QuotedPathError> {
     let mut changed: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
-    let mut file: Option<String> = None;
-    for line in diff.lines() {
-        if let Some(path) = line.strip_prefix("+++ ") {
-            file = path.strip_prefix("b/").map(str::to_owned);
-            continue;
-        }
-        let (Some(path), Some(hunk)) = (&file, HUNK.captures(line)) else {
+    for file in parse_diff(diff)? {
+        let Some(path) = file.new_path else {
             continue;
         };
-        let number = |at: usize| hunk.get(at).and_then(|m| m.as_str().parse::<usize>().ok());
-        let first = number(1).unwrap_or_default();
-        let lines = changed.entry(path.clone()).or_default();
-        match number(2).unwrap_or(1) {
-            0 => {
-                lines.insert(first.max(1));
-                lines.insert(first + 1);
+        if file.hunks.is_empty() {
+            continue;
+        }
+        let lines = changed.entry(path).or_default();
+        for hunk in file.hunks {
+            match hunk.new_count {
+                0 => {
+                    lines.insert(hunk.new_start.max(1));
+                    lines.insert(hunk.new_start + 1);
+                }
+                count => lines.extend(hunk.new_start..hunk.new_start + count),
             }
-            count => lines.extend(first..first + count),
         }
     }
-    changed
+    Ok(changed)
 }
 
 /// A Rust function's first line: its indentation and its name.
@@ -438,16 +438,82 @@ mod tests {
     #[test]
     fn a_diff_gives_each_file_the_new_lines_it_adds_or_edits() {
         let diff = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -3,2 +3,3 @@ fn a()\n-a\n+b\n@@ -10 +11 @@\n-c\n+d\n@@ -20,4 +22,0 @@\n-e\ndiff --git a/new.hs b/new.hs\n--- /dev/null\n+++ b/new.hs\n@@ -0,0 +1,2 @@\n+x\n+y\n";
-        let changed = changed_lines(diff);
+        let changed = assert_ok!("the changed lines", changed_lines(diff));
         assert_eq!(changed.get("x.rs"), Some(&at(&[3, 4, 5, 11, 22, 23])));
         assert_eq!(changed.get("new.hs"), Some(&at(&[1, 2])));
         assert_eq!(changed.len(), 2);
     }
 
     #[test]
+    fn an_added_line_beginning_with_two_plus_signs_is_not_a_header() {
+        let diff = "diff --git a/x.rs b/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-old\n+++ new\n@@ -3 +3 @@\n-old3\n+new3\n";
+        let changed = assert_ok!("the changed lines", changed_lines(diff));
+        assert_eq!(changed, BTreeMap::from([("x.rs".to_owned(), at(&[1, 3]))]));
+    }
+
+    #[test]
+    fn a_context_line_keeps_the_hunk_open_for_the_next_added_line() {
+        let diff = "diff --git a/x.rs b/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n context\n+++ new\n@@ -3 +3 @@\n-old3\n+new3\n";
+        let changed = assert_ok!("the changed lines", changed_lines(diff));
+        assert_eq!(changed.get("x.rs"), Some(&at(&[1, 2, 3])));
+        assert_eq!(changed.len(), 1);
+    }
+
+    #[test]
+    fn a_no_newline_marker_keeps_the_hunk_open_for_the_next_added_line() {
+        let diff = "diff --git a/x.rs b/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+++ new\n@@ -3 +3 @@\n-old3\n+new3\n";
+        let changed = assert_ok!("the changed lines", changed_lines(diff));
+        assert_eq!(changed.get("x.rs"), Some(&at(&[1, 3])));
+        assert_eq!(changed.len(), 1);
+    }
+
+    #[test]
+    fn a_header_after_a_deletion_only_hunk_names_the_next_file() {
+        let diff = "diff --git a/x.rs b/x.rs\n+++ b/x.rs\n@@ -1 +0,0 @@\n-old\ndiff --git a/y.rs b/y.rs\n+++ b/y.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let changed = assert_ok!("the changed lines", changed_lines(diff));
+        assert_eq!(changed.get("x.rs"), Some(&at(&[1])));
+        assert_eq!(changed.get("y.rs"), Some(&at(&[1])));
+        assert_eq!(changed.len(), 2);
+    }
+
+    #[test]
+    fn a_deleted_line_beginning_with_two_dashes_does_not_hide_the_next_file() {
+        let diff = "diff --git a/x.rs b/x.rs\n+++ b/x.rs\n@@ -1,2 +0,0 @@\n--- old\n-second\ndiff --git a/y.rs b/y.rs\n+++ b/y.rs\n@@ -2 +2,2 @@\n-old\n+new\n+more\n";
+        let changed = assert_ok!("the changed lines", changed_lines(diff));
+        assert_eq!(changed.get("x.rs"), Some(&at(&[1])));
+        assert_eq!(changed.get("y.rs"), Some(&at(&[2, 3])));
+        assert_eq!(changed.len(), 2);
+    }
+
+    #[test]
+    fn a_header_after_a_hunk_body_names_the_next_file() {
+        // Each file's hunk ends on one side before the next file's
+        // header, in turn on the old side, the new side, and both:
+        // a header must still be read as a header, not as a body
+        // line of the hunk above it.
+        let diff = "diff --git a/a.rs b/a.rs\n+++ b/a.rs\n@@ -1 +1,2 @@\n context\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1,2 +1 @@\n context\ndiff --git a/c.rs b/c.rs\n--- a/c.rs\n+++ b/c.rs\n@@ -1 +0,0 @@\n-old\ndiff --git a/d.rs b/d.rs\n--- a/d.rs\n+++ b/d.rs\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/e.rs b/e.rs\n+++ b/e.rs\n@@ -1 +1 @@\n-old\ndiff --git a/f.rs b/f.rs\n--- a/f.rs\n+++ b/f.rs\n@@ -0,0 +1,2 @@\n+new\ndiff --git a/g.rs b/g.rs\n--- a/g.rs\n+++ b/g.rs\n@@ -1,2 +1 @@\n+new\ndiff --git a/h.rs b/h.rs\n+++ b/h.rs\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/i.rs b/i.rs\n+++ b/i.rs\n@@ -1 +1,2 @@\n-old\n context\ndiff --git a/j.rs b/j.rs\n+++ b/j.rs\n@@ -1,2 +1 @@\n+new\n context\ndiff --git a/k.rs b/k.rs\n--- a/k.rs\n+++ b/k.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let mut expected = BTreeMap::new();
+        expected.insert("a.rs".to_owned(), at(&[1, 2]));
+        expected.insert("b.rs".to_owned(), at(&[1]));
+        expected.insert("c.rs".to_owned(), at(&[1]));
+        expected.insert("d.rs".to_owned(), at(&[1]));
+        expected.insert("e.rs".to_owned(), at(&[1]));
+        expected.insert("f.rs".to_owned(), at(&[1, 2]));
+        expected.insert("g.rs".to_owned(), at(&[1]));
+        expected.insert("h.rs".to_owned(), at(&[1]));
+        expected.insert("i.rs".to_owned(), at(&[1, 2]));
+        expected.insert("j.rs".to_owned(), at(&[1]));
+        expected.insert("k.rs".to_owned(), at(&[1]));
+        assert_eq!(
+            assert_ok!("the changed lines", changed_lines(diff)),
+            expected
+        );
+    }
+
+    #[test]
     fn a_deletion_at_the_top_marks_the_first_line() {
-        let diff = "+++ b/x.rs\n@@ -1,2 +0,0 @@\n-a\n-b\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n";
-        let changed = changed_lines(diff);
+        let diff = "diff --git a/x.rs b/x.rs\n+++ b/x.rs\n@@ -1,2 +0,0 @@\n-a\n-b\ndiff --git a/gone.rs b/gone.rs\n--- a/gone.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n";
+        let changed = assert_ok!("the changed lines", changed_lines(diff));
         assert_eq!(changed.get("x.rs"), Some(&at(&[1])));
         assert_eq!(changed.len(), 1);
     }

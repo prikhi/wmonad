@@ -340,8 +340,9 @@ bench-compare BASE:
 
 # Compare what the tests cover with what they cover on BASE: `just
 # coverage` runs in a worktree of BASE, as BASE's own recipe, and then
-# here, and each side's totals are shown. The worktree's build folders
-# are those of `bench-compare`, and stay between runs.
+# here, and each side's totals are shown, with the per-line section
+# after them when both sides ran. The worktree's build folders are
+# those of `bench-compare`, and stay between runs.
 coverage-compare BASE:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -380,6 +381,14 @@ coverage-compare BASE:
     if ((branch_ran)); then
         echo "== Coverage on this branch"
         totals .
+    fi
+    # The per-line part names the lines that differ. A side with no
+    # per-line report says so on one line, and a real failure of the
+    # part prints here and keeps the exit code of the totals above.
+    if ((base_ran && branch_ran)); then
+        if ! cargo run -q --locked -p xtask -- coverage-diff "$tree" "$base"; then
+            echo "The per-line coverage comparison could not run; the totals above stand."
+        fi
     fi
     ((base_ran && branch_ran))
 
@@ -435,8 +444,9 @@ _base-tree BASE:
     echo "$tree"
 
 # Measure what the tests cover (docs/agents/benchmarks.md):
-# llvm-cov's summary of the Rust in coverage/rust.txt, and hpc's of the
-# Haskell libraries in coverage/haskell.txt. Test code is left out.
+# llvm-cov's summary of the Rust in coverage/rust.txt, its per-line
+# report in coverage/rust.lcov, and hpc's of the Haskell libraries in
+# coverage/haskell.txt. Test code is left out.
 coverage:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -452,6 +462,20 @@ coverage:
     skipped=$(grep -cE '^warning: .*\.profraw: ' coverage/rust-stderr.txt || true)
     # llvm-cov's summary ends with no newline.
     printf '\nSkipped profiles: %s\n' "$skipped" >>coverage/rust.txt
+    # The per-line report reads the same profiles as the summary above, so
+    # it costs no second test run. It runs after the skipped count, so its
+    # own warnings stay out of coverage/rust-stderr.txt. A stale report
+    # from an earlier run is removed first, and a failed report costs
+    # only the per-line section: the totals above and the Haskell half
+    # below go on without it.
+    rm -f coverage/rust.lcov
+    if ! cargo llvm-cov report --lcov --failure-mode all --output-path coverage/rust.lcov; then
+        # A failed report may leave a partial file at its output
+        # path. Remove it, so the comparison says this side has
+        # no report, instead of reading the partial file.
+        rm -f coverage/rust.lcov
+        echo "coverage: the per-line Rust report could not be written; the totals and the Haskell half go on without it."
+    fi
     # A program that a test starts, such as `wmonad version`, reads no
     # earlier tix file: reading one writes a warning to its stderr, which
     # the tests check.
