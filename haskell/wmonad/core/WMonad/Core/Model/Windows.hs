@@ -15,9 +15,11 @@ module WMonad.Core.Model.Windows (
     insertWindow,
     OpenError (..),
     openWindow,
+    openWindowAs,
     placeWaiting,
     LandedAfter (..),
     floatLanded,
+    logLanding,
     waitingWindows,
     ChangePropsError (..),
     changeProps,
@@ -136,11 +138,21 @@ window, the output and the tags it landed on. Each open that waits makes
 one debug record under @wm.core@ with the window. A refusal makes none.
 -}
 openWindow :: Arrival -> Landing -> ViewOrder -> WindowId -> WindowProps -> Model -> LogW (Either OpenError Model)
-openWindow arrival landing order window props model
+openWindow = openWindowAs "a new window lands on an output"
+
+{- | 'openWindow' with the message of its landing record. A window that
+lands again after a restart lands with the message that says so, so its
+record does not read as a new window's. Each open that lands makes one
+debug record under @wm.core@ with the window, the output and the tags it
+landed on, and each open that waits makes one with the window, as
+'openWindow' does. A refusal makes none.
+-}
+openWindowAs :: Text -> Arrival -> Landing -> ViewOrder -> WindowId -> WindowProps -> Model -> LogW (Either OpenError Model)
+openWindowAs message arrival landing order window props model
     | isJust (IndexedMap.lookup window (modelWindows model)) = pure (Left (OpenWindowExists window))
     | otherwise = case land arrival landing order window props model of
         Just (landed, picked) -> do
-            logLanding window picked "a new window lands on an output"
+            logLanding window picked message
             pure (Right landed)
         Nothing -> do
             logWith Debug (target "wm.core") [Field "window" (WindowValue window)] "a new window waits for an output"
