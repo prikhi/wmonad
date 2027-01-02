@@ -53,9 +53,8 @@ import WMonad.Cli.Build (
 import WMonad.Cli.Build.Run (Environment (envHome, envVariables), build, ioReason, layoutOf, readEnvironment, searchPath)
 import WMonad.Cli.Console (showMessage, showOutput, showReply)
 import WMonad.Cli.SocketPath (filesystemByteChars)
-import WMonad.Protocol.Wire (toBytes)
-import WMonad.Runtime.Check (writeReport)
-import WMonad.Runtime.Hex (hex, paddedHex)
+import WMonad.Runtime.Check (reportLine, writeReport)
+import WMonad.Runtime.Hex (paddedHex)
 
 -- | The compositor's program, found on @PATH@.
 compositorName :: String
@@ -293,12 +292,13 @@ perCharacterBytes = BS.concat . map characterByte
 
 {- | The lines of @wmonad build --json@ before the result of a check that
 found errors in the config: one for each diagnostic, in its order, with
-its CBOR in hexadecimal. Each diagnostic is a line of its own, so a
+its CBOR in hexadecimal, as 'reportLine' writes a line of the check's
+report. Each diagnostic is a line of its own, so a
 check with many errors passes the compositor's cap on a line.
 -}
 diagnosticLines :: Failed -> [Aeson.Value]
 diagnosticLines Failed{failedWhy} = case failedWhy of
-    CheckFailed _ (CheckFound found) -> [Aeson.object ["diagnostic" .= hex (toBytes diagnostic)] | diagnostic <- toList found]
+    CheckFailed _ (CheckFound found) -> [Aeson.object ["diagnostic" .= reportLine diagnostic] | diagnostic <- toList found]
     _ -> []
 
 {- | A build message as one JSON object, with its severity. Its
