@@ -94,7 +94,7 @@ import WMonad.Core.Model (
     Model,
     OpenError (OpenWindowExists),
     OutputOrder (outputOrderPrimary),
-    Placing (Placing),
+    Placing (Placing, placingOn, placingOnTop),
     Refocus,
     ViewOrder,
     byListed,
@@ -435,13 +435,19 @@ records are made under the session's log filter, and the filter never
 changes the model or the commands. A floating window that the event gives
 the focus, or a focused one the event lets another floating window
 cover, goes above every other floating window when the config's
-'FocusRaise' says so ('focusRaise').
+'FocusRaise' says so ('focusRaise'). A restore raises nothing: the floats
+lie as the saved state has them.
 -}
 update :: Config -> Event -> Model -> LogW (Model, [Effect])
 update config (Event now kind) model = do
     let stamped = stampTime now model
-    model' <- focusRaise config stamped <$> apply config kind stamped
+    model' <- raised <$> apply config kind stamped
     pure (model', commands config model')
+  where
+    -- A restore keeps the stacking the last WM saved, so it raises nothing.
+    raised = case kind of
+        StateRestored _ -> id
+        _ -> focusRaise config (stampTime now model)
 
 apply :: Config -> EventKind -> Model -> LogW Model
 apply config kind model = case kind of
@@ -666,8 +672,12 @@ hidingOf config =
     Hiding
         { hidingOrder = configViewOrder config
         , hidingRefocus = configRefocus config
-        , hidingPlacing = Placing (\output model -> maybe [] (\rect -> [(window, frameRect frame) | (window, frame) <- shownFrames (shownOn config model output rect)]) (rectOf output model))
+        , hidingPlacing = Placing{placingOn = \output -> maybe [] placed . shown output, placingOnTop = \output -> maybe [] onTop . shown output}
         }
+  where
+    shown output model = shownOn config model output <$> rectOf output model
+    placed s = [(window, frameRect frame) | (window, frame) <- shownFrames s]
+    onTop s = [(window, frameRect frame) | window <- reverse (stackRaises [shownLayers s]), Just frame <- [lookup window (shownFrames s)]]
 
 {- | The state to save for the next WM after mod+q (@docs\/architecture.md@,
 section 4.4): the same model under the same config gives the same bytes.

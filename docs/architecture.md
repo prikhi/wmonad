@@ -1308,9 +1308,10 @@ picks among the shown windows in the order the output shows them, below.
 A tag action, a shown tag leaving the view, removes a group and reflows
 the layout, so position decides: `configRefocus`, a named choice
 (ADR 0015), picks. Its pick is given where
-the focused window was and every window the output still shows, where
-each is now. The default, `refocusUnder`, takes the window now under the
-middle of where the focused one was, so the focus stays where the user
+the focused window was, every window the output still shows, where
+each is now, and which of them lie over others. The default,
+`refocusUnder`, takes the window now under the middle of where the
+focused one was, the one on top there, so the focus stays where the user
 looks. `refocusNearest` takes the window whose middle is nearest that
 point. When the pointed tag leaves and no window is shown, the output
 points at its first shown tag.
@@ -1698,7 +1699,9 @@ focused float. A change that moves no focus can still let another float
 lie above the focused one: another output's float raised, or a float
 that a view toggle shows. The focused float then goes back on top. A
 change that neither moves the focus nor lets another float cover it
-raises nothing, so the saved state stays as it was. The WM applies
+raises nothing, so the saved state stays as it was. A restart through
+the state the last WM saved raises nothing either: the floats lie as
+they lay before mod+q. The WM applies
 the raise after each event and each change an action makes. Whether it
 does is `configFocusRaise`, a config value (ADR 0015). The default is
 `RaiseOnFocus`. `KeepStacking` leaves the floats as they lie, because

@@ -23,7 +23,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Assert (assertJust, assertLeft, assertRight, assertRight_)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core
 import WMonad.Core.Act (getModel, putModel)
@@ -71,6 +71,8 @@ tests =
         , testCase "when another output's float takes that output's focus, the focused float stays on top" otherOutputKeepsFocusedOnTop
         , testCase "a view toggle that shows a float raised later keeps the focused float on top" toggleKeepsFocusedOnTop
         , testCase "an event that moves no focus leaves a focused float that another float covered where it lies" unmovedFocusKeepsStacking
+        , testCase "a restart through the state the last WM saved keeps every output's floats in the order they lay" restoreKeepsStacking
+        , testCase "a view toggle's refocus under the focused window's middle takes the float that lies on top there" refocusTakesTopFloat
         ]
 
 -- | The config of the generated models: 'testLayouts', in the default view order.
@@ -658,3 +660,29 @@ unmovedFocusKeepsStacking = do
     (outputFocus byShownOrder left covering, floatsLying covering) @?= (Just (window 1), [window 1, window 2])
     -- The pointer enters the output that has the focus: no focus moves, so the floats lie as they did.
     (outputFocus byShownOrder left (entered config), floatsLying (entered config)) @?= (Just (window 1), [window 1, window 2])
+
+restoreKeepsStacking :: Assertion
+restoreKeepsStacking = do
+    let outputs = connectOutput defaultConnection spec right (Rect 1000 0 1000 800) (connectOutput defaultConnection spec left (Rect 0 0 1000 800) emptyModel)
+        floatOn output tag n m = valid (unlogged (floatWindow byShownOrder (onOutput (Rect (if output == left then 0 else 1000) 0 1000 800) (Rect 0 0 300 300)) (window n) (valid (insertWindow defaultArrival (window n) (plainProps "w") tag m))))
+        -- Window 1 floats on the left output, then windows 3 and 2 on the right one, which keeps the focus.
+        live = floatOn right (TagId right term) 2 (floatOn right (TagId right term) 3 (floatOn left termTag 1 outputs))
+        -- The next WM's snapshot: both outputs and the three windows, all tiled, opened in id order.
+        snapshot = foldl (\m n -> valid (openWindow defaultArrival landPointed byShownOrder (window n) (plainProps "w") m)) outputs [1, 2, 3]
+        restored = fst (updateUnlogged config (Event (Time 9) (StateRestored (savedState config live))) snapshot)
+    floatsLying live @?= [window 1, window 3, window 2]
+    (floatsLying restored, focusedOutput restored, outputFocus byShownOrder right restored) @?= ([window 1, window 3, window 2], Just right, Just (window 2))
+
+refocusTakesTopFloat :: Assertion
+refocusTakesTopFloat = do
+    let withTwo = valid (insertWindow defaultArrival (window 2) (plainProps "w") termTag base)
+        -- Windows 4 and then 1 float over the whole output, window 2 tiled under them.
+        withFour = valid (insertWindow defaultArrival (window 4) (plainProps "w") termTag withTwo)
+        floated = foldl (\m n -> valid (unlogged (floatWindow byShownOrder (onOutput screen screen) (window n) m))) withFour [4, 1]
+        -- Window 3 on www has the focus.
+        onWww = valid (focusShown byShownOrder (window 3) (valid (insertWindow defaultArrival (window 3) (plainProps "w") wwwTag (valid (viewToggle testHiding wwwTag floated)))))
+        hidden = valid (viewToggle testHiding wwwTag onWww)
+    (outputFocus byShownOrder left onWww, floatsLying floated) @?= (Just (window 3), [window 4, window 1])
+    assertBool "window 2 comes before window 1 in the shown order" (take 1 (filter (`elem` [window 2, window 1]) (visibleIn byShownOrder left floated)) == [window 2])
+    -- www leaves the view: all three hold the middle of where window 3 was, and window 1 lies on top there.
+    outputFocus byShownOrder left hidden @?= Just (window 1)

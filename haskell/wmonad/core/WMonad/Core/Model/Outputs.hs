@@ -84,7 +84,7 @@ import WMonad.Core.Model.Choice (
     Connection (connectionFocus, connectionStart),
     NewOutput (NewOutput, newOutputId, newOutputTags),
     Refocus,
-    Refocusing (Refocusing, refocusingFrom, refocusingShown),
+    Refocusing (Refocusing, refocusingFrom, refocusingOnTop, refocusingShown),
     outputStartPick,
     refocusPick,
  )
@@ -165,13 +165,15 @@ data ViewToggleError
     deriving stock (Eq, Show)
 
 {- | Where an output places each window it shows in a model, in the order
-it shows them: the layouts' answer, which the model cannot work out
-itself.
+it shows them, and which of them lie over others: the layouts' answer
+and the stacking, which the model cannot work out itself.
 -}
 type Placing :: Type
-newtype Placing = Placing
+data Placing = Placing
     { placingOn :: OutputId -> Model -> [(WindowId, Rect)]
     -- ^ Each window the output shows, with its rectangle.
+    , placingOnTop :: OutputId -> Model -> [(WindowId, Rect)]
+    -- ^ The windows the output shows that lie over others, the topmost first, each with its rectangle.
     }
 
 {- | What a view toggle needs to move an output's focus when the tag the
@@ -228,7 +230,7 @@ viewToggle hiding tag model = case Map.lookup output (modelOutputs model) of
             | w `elem` visibleIn order output after -> keep w after
             | Just from <- lookup w (placed model)
             , Just shown <- NonEmpty.nonEmpty (placed after) ->
-                fromMaybe after (focusShownOn order output (refocusPick (hidingRefocus hiding) Refocusing{refocusingFrom = from, refocusingShown = shown}) after)
+                fromMaybe after (focusShownOn order output (refocusPick (hidingRefocus hiding) Refocusing{refocusingFrom = from, refocusingShown = shown, refocusingOnTop = placingOnTop (hidingPlacing hiding) output after}) after)
         _ -> after
 
 {- | An output's focused window: the focus of the tag it points at, or,

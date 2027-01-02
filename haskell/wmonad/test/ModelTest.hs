@@ -655,7 +655,7 @@ refocusPicks :: IO ()
 refocusPicks = do
     let from = Rect 0 0 100 100
         pick :: Refocus -> NonEmpty (Char, Rect) -> Char
-        pick choice shown = refocusPick choice Refocusing{refocusingFrom = from, refocusingShown = shown}
+        pick choice shown = refocusPick choice Refocusing{refocusingFrom = from, refocusingShown = shown, refocusingOnTop = []}
         holding = ('b', Rect 0 0 60 60) :| [('a', Rect 200 0 50 50), ('c', Rect 40 40 10 10)]
     -- b and c both hold the middle: under takes the first of them; c's middle is the nearest.
     pick refocusUnder holding @?= 'b'
