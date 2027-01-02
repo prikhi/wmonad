@@ -239,8 +239,13 @@ Super's chords before the window sees them, and plain Alt stays for the
 clients inside (#599). `WMONAD_NESTED_MOD` names another, as modifier
 names joined by `+`, such as `alt`. `just nested MOD` sets it.
 
-Once the config has chosen them, the WM cannot bind or inhibit these
-chords. A keymap that tries fails validation (#51, M1).
+The WM cannot bind these chords: a keymap that binds one fails to load
+(section 5.5). Until the config chooses them (#51, M1), the load refuses
+their `M-` forms, `M-q`, `M-S-q` and `C-M-<Escape>`, where `M-` is the
+session's mod. A binding of the same chord through another modifier,
+such as `M4-q` in a session whose mod is Super, loads. It never fires,
+since the compositor matches the reserved chords first. Once the config
+has chosen its chords, the WM cannot inhibit them either.
 
 SIGINT, SIGTERM and SIGHUP end the session as the quit chord does:
 the event loop stops, so a running build is killed, the log sinks
@@ -394,7 +399,7 @@ packaged.
 | `wmonad msg explain`, `wmonad msg pick` | compositor, forwarded to the WM | M6 |
 | `wmonad init` | front door | M8 |
 | `<wm binary> --probe` | each built WM binary: prints the version list its `Hello` sends, and exits. The front door calls it | M2 |
-| `<wm binary> --check` | each built WM binary: loads the config values (keymap, rules) and prints diagnostics without connecting. The rebuild runs it before switching | M1 |
+| `<wm binary> --check` | each built WM binary: loads the config's values and checks its keymap (section 5.5), prints each error as a diagnostic on stdout without connecting, and exits 0 when the config loads and 1 when it does not. The rebuild runs it before switching (section 6.2) | M1 |
 | `wmonad-compositor --nested`, `--headless N`, each with `--build PROGRAM`, `--build-failed JSON` and `--wm PROGRAM [ARG...]` | compositor flags that the front door and tests pass; `--wm` names the WM the supervisor starts, `--build` the front door whose `build --json` mod+q runs, and `--build-failed` the failed result of a build that failed at the session's start. Users run `wmonad --nested` | M0 |
 | `wmonad-compositor --version` | the compositor: its version and the protocol version it speaks, as one line. `wmonad version` shows it | M0 |
 | `wmonad-compositor log [FLAGS]` | the compositor: renders the session file for `wmonad log`, with the renderer its stderr uses | M0 |
@@ -529,9 +534,10 @@ that uses every construct the generator writes gets codecs on both sides
 too, for the tests only. Both sides' tests hold one of its values to the
 same bytes. `just gen` also writes the keysym names of a config's keys
 from libxkbcommon's header into `wmonad:core`, as `WMonad.Core.Keysyms`
-(section 5.5). The output is committed, so a Hackage build never needs
-Rust. The flake check `wmonad-gen` regenerates the code with the same
-formatters and fails on any difference.
+(section 5.5). It writes the lower case form of each keysym that has one
+there too, as `WMonad.Core.KeysymCase`. The output is committed, so a
+Hackage build never needs Rust. The flake check `wmonad-gen` regenerates
+the code with the same formatters and fails on any difference.
 
 **Haskell tiers.** `wmonad:core` is the pure model. It depends on no
 `process`, `network`, `unix` or `stm`.
@@ -1869,10 +1875,11 @@ The lint's MVP checks:
 
 ### 5.5 Keymap
 
-The `Key` type and its forms exist (#51, `WMonad.Keys`). The rest of
-this section is planned: the keymap, its checks and the bind table come
-with #51 (M1), `wmonad check` with #73 (M2), and modes and submaps
-with #127 (M7).
+The `Key` type, its forms and the keymap's load checks exist (#51). The
+rest of this section is planned. The bind table, its dispatch and the
+compositor's warnings come with #51's second part (M1), and the bindings
+a config writes with #52 (M1). `wmonad check` comes with #73 (M2), and
+modes and submaps with #127 (M7).
 
 Keys are a typed `Key` value: a set of modifiers plus an xkb keysym (the
 number of a key's symbol). They are checked at compile time wherever
@@ -1887,11 +1894,13 @@ possible. There are three ways to write one:
 - A plain call, `key "M-S-h"` or `key "M-S-<Return>"`. GHC checks the
   string while it builds the config, so a typo is a compile error at the
   call (ADR 0032). The call needs no language extension in the config.
-- A plain string through the `IsString` instance (`"M-S-h"`), planned
-  (#51). This is a convenience, parsed and validated when the config
-  loads. A bad string is a load error. The `--check` run
-  (`wmonad check`) catches it before the generation switches, so it
-  never reaches the running session.
+- A plain string through the `IsString` instance (`"M-S-h"`), with
+  `OverloadedStrings`. This is a convenience, parsed when the config
+  loads, not while GHC builds it. A string that is no key makes a key
+  that throws `KeyNotParsed` when it is forced (ADR 0032). The load then
+  reports the string and the file and line of its binding. The
+  rebuild's `--check` run catches it before the new WM replaces the old
+  one, so it never reaches the running session.
 
 The string reads as in xmonad's EZConfig: modifiers, then one
 character or a keysym name in angle brackets. `M-` is the session's mod,
@@ -1922,15 +1931,40 @@ test runs the plain call and `parseKey` on every name.
 The docs and examples use `key` and the combinators. Strings are for
 quick edits.
 
-The keymap is a validated opaque value. These fail to load:
+The keymap is a validated opaque value. A config makes each binding
+with `bind`, which records the place the config called it, and the WM
+checks the bindings when it loads the config (`WMonad.Core.Keymap`).
+These fail to load:
 
 - duplicates after xkbcommon normalizing
-- prefix clashes
-- unknown names
-- reserved chords
+- prefix clashes, once submaps exist (M7)
+- a plain string that is no key, or names a keysym xkbcommon lacks
+- reserved chords (section 2.4)
 
-So a bad keymap blocks the new generation. xmonad instead silently lets
-the later entry win.
+Normalizing is case, as xkbcommon's `xkb_keysym_to_lower` gives it: a
+keysym with a lower case form becomes that form with Shift. So `M-A`,
+`M-S-A` and `M-S-a` are one key, as the compositor sees them, since it
+matches the keysym a key types with no modifier and the modifiers held.
+`just gen` writes the case pairs from the pinned libxkbcommon's
+keysym header, since the core has no xkbcommon. A shifted symbol loads
+as written: `M-:` and `M-S-;` are one key only on a layout that types
+`:` with Shift, which the WM does not know when it loads. When the WM
+pushes its bind table, the compositor is to warn of a binding that no
+key of the live layout types. It is to warn of two bindings that the
+live layout makes one key too (planned, #51).
+
+The load forces the config's values first, each under the config's step
+budget: the config, its tags, its layouts and their names, and each
+binding's key, description and group. A value that throws, or runs past
+the budget, fails to load too. The load reports every error in one pass,
+each as a diagnostic that names the binding or the value and its place.
+A config that fails to load is a failed start: the WM joins, answers its
+first cycle with the diagnostics and no other command, and exits with 1,
+and the fallback chain of section 2.4 follows. No stock keymap stands in.
+
+So a bad keymap blocks the new generation: the rebuild's `--check` run
+fails, and the old WM keeps running (section 6.2). xmonad instead
+silently lets the later entry win.
 
 The WM pushes the keymap to the compositor as a table with bind ids and
 flags: repeat, on release, allowed when locked. Modes and submaps come
@@ -1999,8 +2033,9 @@ its `Hello` sends, without starting it.
 ### 6.2 mod+q: build, switch, probation
 
 1. The compositor runs `wmonad build --json` as its own child. The old WM
-   keeps running. A compile or lint failure keeps the old WM and puts its
-   errors on the banner.
+   keeps running. A compile or lint failure, or a new WM whose
+   `--check` run finds its config fails to load, keeps the old WM and
+   puts its errors on the banner.
 2. On success, the compositor checks the new generation's probed
    version list. With no shared major it does not switch: the old WM
    keeps running, the banner shows the restart notice of section 6.4, and
@@ -2049,6 +2084,17 @@ build as `{"event":…,"message":…}`, where the event is `notice`,
 the stock WM's command line. It is `failed` with the failure's kind,
 such as `step-failed`, and a message. A build whose step failed, or
 whose steps left no WM binary, also names its kept log (section 6.1).
+
+Before a new WM binary replaces the slot's, the front door runs it with
+`--check` in the config folder, as a stage of the build. The check's
+stderr goes in the build log. A check that fails is the kind
+`check-failed`, and the slot keeps the WM that built before, on mod+q
+and at the session's start alike. A check that finds errors in the
+config lists each diagnostic in the result, as its CBOR in hexadecimal.
+The compositor puts each in its ring as the WM made it. A check that
+crashes, or gives no report the front door reads, is a failed build
+too. The compositor then raises its own diagnostic, which names the
+kept log.
 The compositor logs each step. On `built` it ends the old WM and starts
 the new one, and on `no-config` it starts
 the stock WM with a notice that says how to start a config.
@@ -2544,25 +2590,33 @@ nondeterminism.
 
 Diagnostics are a separate, stronger channel (ADR 0044). Each one is a
 typed value with a stable code from the schema's
-`wmonad.diagnostics.v1.Code`, shown as `WMONAD-` and four digits. It says
-what went wrong and what to do next. The WM sends its own in a cycle's
-answer, when the agreed minor has them. The step guard of section 5.1
-raises an error for a step that throws or passes its budget. It raises a
-warning for a fault budget it spends, which quarantines the code of a layout
-on a tag, or of a choice. The log guard
-raises a warning for a log record that throws when the WM forces it, or
-runs past the step budget, at the record's place in the source. That
-record goes out after its cycle's answer, so its warning rides in the next
-answer. The compositor raises its own for a hello it refuses, and for a WM
-that does not start or exits by itself while it runs. It raises one for a
-build on mod+q that fails, ends without a result or cannot start (section
-6.2). It raises one for a build that fails at the session's start (section
-2.2). It raises one too when it stops a WM for a fault in its session, or
-after the WM's connection closed while it still ran. Such a stop says what
-the WM did in plain words, and the log record of the session's end keeps
-the detail. When the connection closes or fails, the compositor first
-waits the 500 ms an ended WM gets to exit, on its own clock. A WM that
-exits within that time exited by itself.
+`wmonad.diagnostics.v1.Code`, shown as `WMONAD-` and four digits. It
+says what went wrong and what to do next. The WM sends its own in a
+cycle's answer, when the agreed minor has them. The step guard of
+section 5.1 raises an error for a step that throws or passes its budget.
+It raises a warning for a fault budget it spends, which quarantines the
+code of a layout on a tag, or of a choice. The log guard raises a
+warning for a log record that throws when the WM forces it, or runs past
+the step budget, at the record's place in the source. That record goes
+out after its cycle's answer, so its warning rides in the next answer.
+The WM's load raises an error for each error it finds in the config
+(section 5.5). The errors are a key that is no key, a keysym name
+xkbcommon lacks, a key bound twice and a reserved chord. A value that
+throws, or runs past the step budget, when the load forces it is one
+too. A WM whose config fails to load sends them in its first answer. The
+rebuild's check sends them in the build's result, and the compositor
+keeps each in its ring. The compositor raises its own for a hello it
+refuses, and for a WM that does not start or exits by itself while it
+runs. It raises one for a build on mod+q that fails, ends without a
+result or cannot start (section 6.2). It raises one for a build that
+fails at the session's start (section 2.2). It raises one for a new WM
+whose check crashed or gave no report it reads, too. It raises one too
+when it stops a WM for a fault in its session, or after the WM's
+connection closed while it still ran. Such a stop says what the WM did
+in plain words, and the log record of the session's end keeps the
+detail. When the connection closes or fails, the compositor first waits
+the 500 ms an ended WM gets to exit, on its own clock. A WM that exits
+within that time exited by itself.
 
 The compositor keeps every diagnostic in one ring of 256, beside the log
 ring, and drops the oldest when it is full, counting each drop. It cuts
