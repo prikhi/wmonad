@@ -58,7 +58,6 @@ import GHC.Stack (HasCallStack, callStack, getCallStack, srcLocStartLine)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import WMonad.Core (Config, Effect, Event, run, update)
 import WMonad.Core.Act (Act, Acted (actedModel), runAct)
 import WMonad.Core.ConfigCode (Blamed, blame)
 import WMonad.Core.Layout
@@ -68,6 +67,7 @@ import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
 import WMonad.Core.Stacking (FloatRect, floatRectIn)
 import WMonad.Test.Bytes (badHexMessage, parseHex)
+import WMonad.Test.Unlogged (runUnlogged, unlogged, updateUnlogged)
 
 {- | The value a smart constructor or an operation gave, which the test
 knows is valid. A refusal stops the test with what was refused.
@@ -193,18 +193,6 @@ genProps = do
 -- | Run an action on a model under a config, with logging off, and keep the model it leaves.
 acting :: Config -> Model -> Act () -> Model
 acting config model action = actedModel (runAct config (Filter Off []) model action)
-
--- | The result of pure code run with every record held back.
-unlogged :: LogW a -> a
-unlogged = fst . runLogW (Filter Off [])
-
--- | The core's 'run', with every record held back.
-runUnlogged :: Config -> Model -> [Event] -> (Model, [[Effect]])
-runUnlogged config model = unlogged . run config model
-
--- | The core's 'update', with every record held back.
-updateUnlogged :: Config -> Event -> Model -> (Model, [Effect])
-updateUnlogged config event = unlogged . update config event
 
 {- | A log record as the facts a test of it compares: its level, its
 target's text and its fields.

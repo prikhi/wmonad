@@ -317,6 +317,7 @@ test-suite wmonad-test
     WMonad.Test.Socket
     WMonad.Test.StandIn
     WMonad.Test.SupportTest
+    WMonad.Test.Unlogged
 
   build-depends:
     aeson >=2.2 && <2.3,
@@ -354,7 +355,10 @@ benchmark wmonad-bench
     bench
     test
 
-  other-modules: WMonad.Test.Cycle
+  other-modules:
+    WMonad.Test.Cycle
+    WMonad.Test.Unlogged
+
   main-is: Main.hs
   build-depends:
     base >=4.21 && <4.23,
