@@ -334,10 +334,10 @@ focusBeside stepping direction = do
     for_ (focusedOutput model >>= \output -> windowBesideOn (configViewOrder config) stepping direction output model) (giveFocus "focusBeside" config model)
 
 {- | 'focusBeside' through the windows of one layer alone: the tiled
-windows or the floating ones, in the order the output shows them. From a
-focused window in the other layer, or with none, a step forward lands on
-the layer's first window and a step backward on its last, as the
-'Stepping' picks.
+windows or the floating ones, in the order the output shows them. The
+step goes from the focused window's place in that order, also from a
+window of the other layer. So it lands where 'focusBeside' would land
+after it skips the other layer's windows.
 -}
 focusBesideIn :: Layer -> Stepping -> Direction -> Act ()
 focusBesideIn layer stepping direction = do

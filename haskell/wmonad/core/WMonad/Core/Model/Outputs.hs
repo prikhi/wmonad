@@ -30,6 +30,7 @@ module WMonad.Core.Model.Outputs (
     FocusShownError (..),
     focusShown,
     windowBesideOn,
+    windowBesideAmong,
 
     -- * Reading them
     outputIds,
@@ -315,10 +316,19 @@ window, or if the stepping picks no window. A step never lands on the
 focused window.
 -}
 windowBesideOn :: ViewOrder -> Stepping -> Direction -> OutputId -> Model -> Maybe WindowId
-windowBesideOn order stepping direction output model = do
+windowBesideOn = windowBesideAmong (const True)
+
+{- | 'windowBesideOn' among the shown windows that the test keeps. The step
+goes from the focused window's place in the order the output shows its
+windows, whether or not the test keeps the focused window, and skips the
+windows that the test does not keep. So it lands where a step through
+every shown window would land after those windows are skipped.
+-}
+windowBesideAmong :: (WindowId -> Bool) -> ViewOrder -> Stepping -> Direction -> OutputId -> Model -> Maybe WindowId
+windowBesideAmong keep order stepping direction output model = do
     focused <- outputFocus order output model
     let (before, after) = drop 1 <$> break (== focused) (visibleIn order output model)
-    steppingPick stepping (stepsFrom direction (const True) before after)
+    steppingPick stepping (stepsFrom direction (const True) (filter keep before) (filter keep after))
 
 -- | The connected outputs, in the order of the ids.
 outputIds :: Model -> [OutputId]

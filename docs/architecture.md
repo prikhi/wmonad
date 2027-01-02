@@ -1358,8 +1358,12 @@ tags, for scratchpads and sticky windows (#112).
   goes through every window an output shows, tiled and floating, each
   float at its place in the order. The stock bindings are to use it
   (#51). The other set goes through one layer alone: the tiled windows,
-  or the floats. Directional focus reaches a float by the rectangle it
-  shows in.
+  or the floats. A step through one layer goes from the focused window's
+  place in the shown order, also from a window of the other layer. It
+  lands where a step through every shown window would land after it skips
+  the other layer's windows. This is fixed, because a cycling step goes
+  through the windows as the output shows them (#47 comment 8240214175).
+  Directional focus reaches a float by the rectangle it shows in.
 - Floating a window gives it the focus and puts it above every other
   float, as the owner ruled on #48: "yes, new floats appearing behind
   existing floats can be problematic UX, esp stuff like dialogs for a

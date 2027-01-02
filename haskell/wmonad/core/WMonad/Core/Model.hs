@@ -169,6 +169,7 @@ import WMonad.Core.Model.Outputs (
     viewedIn,
     visibleIn,
     visibleOn,
+    windowBesideAmong,
     windowBesideOn,
  )
 import WMonad.Core.Model.Step (

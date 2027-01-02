@@ -31,13 +31,13 @@ module WMonad.Core.Model.Floats (
 import Data.Either (fromRight)
 import Data.Kind (Type)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (mapMaybe)
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Rect)
 import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue, WindowValue), logWith, target)
 import WMonad.Core.Model.Base (Model, aboveAll, modelWindows, putWindow, tiledOn)
-import WMonad.Core.Model.Outputs (ViewOrder, focusShown, outputFocus, visibleIn, windowsThrough)
-import WMonad.Core.Model.Step (Direction (Backward, Forward), Stepping, steppingPick, stepsFrom)
+import WMonad.Core.Model.Outputs (ViewOrder, focusShown, visibleIn, windowBesideAmong, windowsThrough)
+import WMonad.Core.Model.Step (Direction, Stepping)
 import WMonad.Core.Model.Stored (
     FloatPlace (FloatPlace, floatRaisedAt, floatRect),
     Home (homeFloat, homeOutput),
@@ -150,18 +150,12 @@ aboveRaises model = aboveAll [floatRaisedAt place | Window{windowPlacement = Pla
 
 {- | The window one step from an output's focused window among the windows
 of one layer that the output shows, in the order it shows them, as the
-'Stepping' picks. When the focused window is in the other layer, or the
-output has no focused window, the step starts before the layer's first
-window going forward and after its last going backward. Nothing if the
-output shows no window of the layer, or if the stepping picks none.
+'Stepping' picks. The step goes from the focused window's place in that
+order, also when the focused window is in the other layer. So it lands
+where a step through every shown window would land after the other
+layer's windows are skipped, because a step goes through the windows as
+the output shows them (#47 comment 8240214175). Nothing if the output has
+no focused window, or if the stepping picks none.
 -}
 windowBesideIn :: Layer -> ViewOrder -> Stepping -> Direction -> OutputId -> Model -> Maybe WindowId
-windowBesideIn layer order stepping direction output model = steppingPick stepping (stepsFrom direction (const True) before after)
-  where
-    inLayer = filter ((== Just layer) . (`layerOf` model)) (visibleIn order output model)
-    (before, after) = fromMaybe outside $ do
-        focused <- outputFocus order output model
-        if focused `elem` inLayer then Just (drop 1 <$> break (== focused) inLayer) else Nothing
-    outside = case direction of
-        Forward -> ([], inLayer)
-        Backward -> (inLayer, [])
+windowBesideIn layer order stepping direction output model = windowBesideAmong ((== Just layer) . (`layerOf` model)) order stepping direction output model

@@ -14,7 +14,7 @@ import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
 import Data.List (nub, sort, sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
-import Data.Maybe (isJust)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import GHC.Stack (HasCallStack)
 import Hedgehog (Gen, Property, PropertyT, assert, cover, forAll, property, (===))
@@ -45,11 +45,12 @@ tests =
         , testProperty "floating a shown window gives it the focus, puts it on top, and keeps its rectangle" floatFocusesAndRaises
         , testProperty "a step through all shown windows visits each once a cycle, a float at its place" stepVisitsAll
         , testProperty "a step through one layer visits only that layer's windows, each once a cycle" stepVisitsLayer
+        , testProperty "a step through one layer lands where a step through all shown windows lands after skipping the other layer" stepSkipsOtherLayer
         , testProperty "a float shows wholly on its output where it fits, moved the least distance" fitsWhole
         , testProperty "along an axis where a float is longer than its output, its near edge goes to the middle or the edge" oversizeAxis
         , testProperty "an output's frames hold every window it shows, floats included, in its order" framesHoldFloats
         , testCase "a float moved to a smaller output keeps its size and shows wholly on it" movedToSmaller
-        , testCase "a step into the other layer lands on its first window going forward and its last going back" stepIntoLayer
+        , testCase "a step into the other layer goes from the focused window's place in the shown order" stepIntoLayer
         , testCase "raising a float puts it above the other floats in the cycle's raises" raiseReorders
         , testCase "a float has a border by the config's choice, and the tiled window beside it stays alone" floatBorders
         , testCase "directional focus reaches a float by its rectangle, and the tiled layer's does not" towardFloat
@@ -188,16 +189,27 @@ floatFocusesAndRaises = property $ do
         drop (length raises - 1) raises === [w]
         fmap frameRect (lookup w (shownFrames after)) === Just tile
 
-stepVisitsAll :: Property
-stepVisitsAll = property $ do
-    model <- forAll genWithFloats
+{- | Run a check from the model with one of its outputs focused, an output
+that has a focused window, picked by the generator. The check gets that
+model, the output and its focused window. Nothing runs when no output has
+a focused window.
+-}
+fromFocusedOutput :: (HasCallStack) => Model -> (Model -> OutputId -> WindowId -> PropertyT IO ()) -> PropertyT IO ()
+fromFocusedOutput model check = do
     let order = configViewOrder config
         focusing = [output | output <- outputIds model, isJust (outputFocus order output model)]
-    cover 20 "an output shows a float" (any (\output -> any ((== Just FloatLayer) . (`layerOf` model)) (visibleIn order output model)) focusing)
     for_ (take 1 focusing) $ \first -> do
         output <- forAll (Gen.element (first : drop 1 focusing))
         start <- assertRight "the model with the output focused" (focusOutput output model)
         focused <- assertJust "the output's focused window" (outputFocus order output start)
+        check start output focused
+
+stepVisitsAll :: Property
+stepVisitsAll = property $ do
+    model <- forAll genWithFloats
+    let order = configViewOrder config
+    cover 20 "an output shows a float" (any (\output -> any ((== Just FloatLayer) . (`layerOf` model)) (visibleIn order output model)) (outputIds model))
+    fromFocusedOutput model $ \start output focused -> do
         let shown = visibleIn order output start
             (before, rest) = break (== focused) shown
             visited = map (outputFocus order output) (take (length shown) (drop 1 (iterate (\m -> acting config m (focusBeside stepWrapping Forward)) start)))
@@ -208,20 +220,37 @@ stepVisitsLayer = property $ do
     model <- forAll genWithFloats
     layer <- forAll Gen.enumBounded
     let order = configViewOrder config
-        focusing = [output | output <- outputIds model, isJust (outputFocus order output model)]
-    for_ (take 1 focusing) $ \first -> do
-        output <- forAll (Gen.element (first : drop 1 focusing))
-        start <- assertRight "the model with the output focused" (focusOutput output model)
+    fromFocusedOutput model $ \start output focused -> do
         let inLayer = [w | w <- visibleIn order output start, layerOf w start == Just layer]
-            focused = outputFocus order output start
             visited = map (outputFocus order output) (take (length inLayer) (drop 1 (iterate (\m -> acting config m (focusBesideIn layer stepWrapping Forward)) start)))
-            (before, rest) = break ((== focused) . Just) inLayer
-            expected
-                | null rest = inLayer
-                | otherwise = drop 1 rest <> before <> take 1 rest
-        cover 8 "the focus is in the other layer" (not (null inLayer) && null rest)
-        cover 10 "the focus is in the layer" (not (null rest))
+            (before, rest) = break (== focused) (visibleIn order output start)
+            -- From the focused window's place in the shown order, back to it if it is in the layer.
+            expected = filter (`elem` inLayer) (drop 1 rest <> before <> take 1 rest)
+        cover 8 "the focus is in the other layer" (not (null inLayer) && focused `notElem` inLayer)
+        cover 10 "the focus is in the layer" (focused `elem` inLayer)
         visited === map Just expected
+
+stepSkipsOtherLayer :: Property
+stepSkipsOtherLayer = property $ do
+    model <- forAll genWithFloats
+    layer <- forAll Gen.enumBounded
+    direction <- forAll Gen.enumBounded
+    choice <- forAll (Gen.element [stepWrapping, stepStopping])
+    let order = configViewOrder config
+    fromFocusedOutput model $ \start output focused -> do
+        let shown = visibleIn order output start
+            -- The focus after each step through all shown windows, from the start, once around.
+            trail = map (outputFocus order output) (take (length shown + 1) (iterate (\m -> acting config m (focusBeside choice direction)) start))
+            -- The first window of the layer that trail reaches, before it stops or comes back to the start.
+            landsOn = \case
+                Just at : rest@(Just next : _)
+                    | next == at || next == focused -> Nothing
+                    | layerOf next start == Just layer -> Just next
+                    | otherwise -> landsOn rest
+                _ -> Nothing
+            expected = landsOn trail
+        cover 5 "the focus is in the other layer and the step lands" (layerOf focused start /= Just layer && isJust expected)
+        outputFocus order output (acting config start (focusBesideIn layer choice direction)) === Just (fromMaybe focused expected)
 
 -- | The axes of a rectangle: where it starts and how long it is, across and then down.
 axes :: Rect -> [(Int, Int)]
@@ -289,17 +318,19 @@ threeOnTerm = foldl (\m n -> valid (insertWindow defaultArrival (window n) (plai
 
 stepIntoLayer :: Assertion
 stepIntoLayer = do
-    let floated = foldl (\m n -> valid (unlogged (floatTiled config (window n) m))) threeOnTerm [2, 3]
-        start = valid (focusShown byShownOrder (window 1) floated)
-        focusAfter step = outputFocus byShownOrder left (acting config start step)
-    -- The order on term is 3, 2, 1, and windows 3 and 2 float.
-    visibleIn byShownOrder left start @?= [window 3, window 2, window 1]
-    outputFocus byShownOrder left start @?= Just (window 1)
-    -- A stepping that stops at the ends still enters the layer from the focused window in the other.
-    focusAfter (focusBesideIn FloatLayer stepStopping Forward) @?= Just (window 3)
-    focusAfter (focusBesideIn FloatLayer stepStopping Backward) @?= Just (window 2)
+    let floated = foldl (\m n -> valid (unlogged (floatTiled config (window n) m))) threeOnTerm [1, 3]
+        focusAfter w step = outputFocus byShownOrder left (acting config (valid (focusShown byShownOrder w floated)) step)
+    -- The order on term is 3, 2, 1, and windows 3 and 1 float on either side of window 2.
+    visibleIn byShownOrder left floated @?= [window 3, window 2, window 1]
+    -- From window 2, the next float is the one after it in the shown order, and the one before it going back.
+    focusAfter (window 2) (focusBesideIn FloatLayer stepStopping Forward) @?= Just (window 1)
+    focusAfter (window 2) (focusBesideIn FloatLayer stepStopping Backward) @?= Just (window 3)
+    focusAfter (window 2) (focusBesideIn FloatLayer stepWrapping Forward) @?= Just (window 1)
+    -- From the last window, a stepping that stops finds no float after it, and one that wraps goes on to the first.
+    focusAfter (window 1) (focusBesideIn TiledLayer stepStopping Forward) @?= Just (window 1)
+    focusAfter (window 1) (focusBesideIn TiledLayer stepWrapping Forward) @?= Just (window 2)
     -- Within the layer, it stops at the end.
-    outputFocus byShownOrder left (acting config (valid (focusShown byShownOrder (window 2) floated)) (focusBesideIn FloatLayer stepStopping Forward)) @?= Just (window 2)
+    focusAfter (window 1) (focusBesideIn FloatLayer stepStopping Forward) @?= Just (window 1)
 
 raiseReorders :: Assertion
 raiseReorders = do
