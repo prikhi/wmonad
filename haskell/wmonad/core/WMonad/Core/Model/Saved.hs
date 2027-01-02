@@ -352,10 +352,9 @@ makes one debug record under @wm.core@, as a new window's landing
 does, with the message @a window lands again after the restart@. Each
 such window that waits again makes one debug record under @wm.core@
 with the window, with the message @a window waits again after the
-restart@. A window the state does not hold makes the record of a new
-window instead. Such a window that opened while no WM ran lands with
-@a new window lands on an output@ and waits with @a new window waits
-for an output@.
+restart@. A window the state does not hold, such as one that opened
+while no WM ran, is new. It lands with @a new window lands on an
+output@ or waits with @a new window waits for an output@.
 -}
 restoreSaved :: Arrival -> Landing -> ViewOrder -> [NonEmpty LayoutName] -> Saved -> Model -> LogW Model
 restoreSaved arrival landing order names saved model = do
