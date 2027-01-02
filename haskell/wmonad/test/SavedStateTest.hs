@@ -14,7 +14,6 @@ import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Ratio ((%))
-import Data.Text (Text)
 import GHC.Stack (HasCallStack)
 import Hedgehog (Property, cover, forAll, property, (===))
 import Numeric.Natural (Natural)
@@ -51,7 +50,12 @@ tests =
         , testCase "version 3 keeps where a window floats, and version 2 gives every window the tiled layer" floatVersions
         , testCase "a float's size is read where it fits an Int and its middle where it lies on its output, and each is refused where it does not" floatSizeBounds
         , testCase "a float whose output is gone floats on the output it lands on, its middle at the same part of it" floatLandsElsewhere
+        , testCase "after a restart, the records end on the tag a window returns to" restartRecords
+        , testCase "after a restart, a window returns to every tag it held" restartReturnsSeveralTags
+        , testCase "a window that waits again after a restart says so" waitsAgainAfterRestart
+        , testCase "a window that opened during the restart lands as a new window, not again" landsAsNewAfterRestart
         , testCase "a float restored while no output is connected waits as a float, and floats on the output it lands on" floatWaitsToLand
+        , testCase "a waiting float lands with only the float's record, after the connect and the tiled landing" waitingFloatRecords
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
         , testCase "a tag's layout moves by its name to its place in the new list" layoutsByName
         , testCase "the output the state focused keeps the focus over one that connected during the restart" focusKept
@@ -76,9 +80,9 @@ snapshotOf model = foldl opening outputsOnly (windowIds model)
   where
     outputsOnly = foldl connect emptyModel (outputIds model)
     connect built o = case (rectOf o model, NonEmpty.nonEmpty [tagName t | t <- tagIds model, tagOutput t == o]) of
-        (Just rect, Just tagNames) -> connectOutput defaultConnection tagNames o rect built
+        (Just rect, Just tagNames) -> unlogged (connectOutput defaultConnection tagNames o rect built)
         _ -> built
-    opening built w = maybe built (\props -> fromRight built (openWindow defaultArrival landFirstViewed byShownOrder w props built)) (propsOf w model)
+    opening built w = maybe built (\props -> fromRight built (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props built))) (propsOf w model)
 
 -- | The model restored from its own saved state onto @snapshot@.
 restoredOnto :: Model -> Model -> Model
@@ -132,7 +136,7 @@ crowdedRoundTrip = property $ do
     cover 10 "a window from before is on two tags" (any (\w -> maybe False ((> 1) . length) (tagsOf w model)) (windowIds model))
     when everyHome $ do
         let fresh = take 50 [w | n <- [1 ..], let w = window n, w `notElem` windowIds model]
-            crowded = foldl (\built w -> fromRight built (openWindow defaultArrival landFirstViewed byShownOrder w (plainProps "new") built)) (snapshotOf model) fresh
+            crowded = foldl (\built w -> fromRight built (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w (plainProps "new") built))) (snapshotOf model) fresh
             back = restoredOnto crowded model
             before = filter (`elem` windowIds model)
         length (windowIds back) === length (windowIds model) + 50
@@ -146,14 +150,14 @@ floatsOf model = [(w, floatPlaceOf w model) | w <- windowIds model]
 
 -- | Windows 3, 1 and 2 opened in that order on @term@, each the master as it opened.
 openedOutOfOrder :: Model
-openedOutOfOrder = valid (foldM (\built n -> openWindow defaultArrival landFirstViewed byShownOrder (window n) (plainProps "w") built) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [3, 1, 2])
+openedOutOfOrder = valid (foldM (\built n -> unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window n) (plainProps "w") built)) (unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel)) [3, 1, 2])
 
 underLoad :: Assertion
 underLoad = do
     let before = openedOutOfOrder
     windowsOn termTag before @?= Just [window 2, window 1, window 3]
     -- The snapshot holds 50 windows more, opened while no WM ran.
-    let crowded = valid (foldM (\built n -> openWindow defaultArrival landFirstViewed byShownOrder (window n) (plainProps "new") built) (snapshotOf before) [100 .. 149])
+    let crowded = valid (foldM (\built n -> unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window n) (plainProps "new") built)) (snapshotOf before) [100 .. 149])
         back = restoredOnto crowded before
         three = [window 1, window 2, window 3]
     -- Positive control: the snapshot alone orders the three by their ids.
@@ -270,9 +274,9 @@ layoutsByName = do
 
 focusKept :: Assertion
 focusKept = do
-    let before = connectOutput defaultConnection (term :| []) left screen emptyModel
+    let before = unlogged (connectOutput defaultConnection (term :| []) left screen emptyModel)
         -- The snapshot connects the new output first, so it would have the focus.
-        snapshot = connectOutput defaultConnection (term :| []) left screen (connectOutput defaultConnection (term :| []) right (Rect 1920 0 1920 1080) emptyModel)
+        snapshot = unlogged (connectOutput defaultConnection (term :| []) left screen (unlogged (connectOutput defaultConnection (term :| []) right (Rect 1920 0 1920 1080) emptyModel)))
     focusedOutput snapshot @?= Just right
     focusedOutput (restoredOnto snapshot before) @?= Just left
 
@@ -343,51 +347,130 @@ rightFloat = FloatRect{floatCenter = Fractions{fractionAcross = 3 % 4, fractionD
 floatingOnRight :: Model
 floatingOnRight = valid (unlogged (floatWindow byShownOrder rightFloat (window 2) withRight))
   where
-    withRight = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) (connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 800 600) base))
+    withRight = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) (unlogged (connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 800 600) base)))
 
 floatLandsElsewhere :: Assertion
 floatLandsElsewhere = do
     let
         -- The right output is gone after the restart: the snapshot holds the left output and both windows.
-        snapshot = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floatingOnRight)) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [window 1, window 2]
+        snapshot = foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w floatingOnRight)) (unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel)) [window 1, window 2]
         restoringOnto = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names floatingOnRight)))
-        debugFacts :: LogW Model -> [(Level, Text, [Field])]
-        debugFacts = map recordFacts . snd . runLogW (Filter (Through Debug) [])
     tagsOf (window 2) (unlogged (restoringOnto snapshot)) @?= Just (termTag :| [])
-    -- It floats there, its middle at the same part of the left output, with one debug record.
+    -- The output's record, window 1's return, then window 2 lands again and floats there.
     fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto snapshot))) @?= Just rightFloat
-    debugFacts (restoringOnto snapshot) @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])]
-    map recordMessage (snd (runLogW (Filter (Through Debug) []) (restoringOnto snapshot))) @?= ["a floating window whose output is gone lands on another output and keeps its middle at the same part of it"]
-    -- Positive control: a float whose output is still connected comes back where it was, with no record.
+    debugFacts (restoringOnto snapshot) @?= [(Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])]
+    map recordMessage (snd (runLogW (Filter (Through Debug) []) (restoringOnto snapshot))) @?= ["an output shows its tag from before the restart", "a window returns to its place from before the restart", "a window lands again after the restart", "a floating window whose output is gone lands on another output and keeps its middle at the same part of it"]
+    -- Positive control: a float whose output is still connected comes back
+    -- where it was, with only the outputs' and the returns' records, and no float's.
     fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto (snapshotOf floatingOnRight)))) @?= Just rightFloat
-    debugFacts (restoringOnto (snapshotOf floatingOnRight)) @?= []
+    debugFacts (restoringOnto (snapshotOf floatingOnRight)) @?= [(Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "term")]), (Debug, "wm.core", [Field "output" (TextValue "right"), Field "tag" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "right"), Field "tags" (TextValue "term")])]
+
+{- | A window moved to tag @2@ before the restart: the snapshot lands it
+on tag @1@, and the restore puts it back on @2@. The records keep the
+snapshot's landing, then say where the restore put it.
+-}
+restartRecords :: Assertion
+restartRecords = do
+    let dp = outputNamed "DP-1"
+        two = TagId dp (tagNamed "2")
+        before = valid (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder two (window 1) (fst (updateUnlogged defaultConfig (Event (Time 5) (WindowOpened (window 1) (plainProps "one"))) (fst (updateUnlogged defaultConfig (Event (Time 5) (OutputConnected dp (Rect 0 0 1920 1080))) emptyModel))))))
+        ((after, _), records) = runLogW (Filter (Through Debug) []) (run defaultConfig emptyModel [Event (Time 5) (OutputConnected dp (Rect 0 0 1920 1080)), Event (Time 5) (WindowOpened (window 1) (plainProps "one")), Event (Time 5) (StateRestored (savedState defaultConfig before))])
+    tagsOf (window 1) after @?= Just (two :| [])
+    map recordFacts records @?= [(Debug, "wm.core", [Field "output" (TextValue "DP-1"), Field "tag" (TextValue "1")]), (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "DP-1"), Field "tags" (TextValue "1")]), (Debug, "wm.core", [Field "output" (TextValue "DP-1"), Field "tag" (TextValue "1")]), (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "DP-1"), Field "tags" (TextValue "2")])]
+    map recordMessage records @?= ["an output connects and shows its first tag", "a new window lands on an output", "an output shows its tag from before the restart", "a window returns to its place from before the restart"]
+    -- The last record about window 1 names the tag it returns to.
+    last [fields | (_, _, fields) <- map recordFacts records, Field "window" (WindowValue (window 1)) `elem` fields] @?= [Field "window" (WindowValue (window 1)), Field "output" (TextValue "DP-1"), Field "tags" (TextValue "2")]
+
+{- | A window on tags @1@ and @2@ before the restart returns to both,
+and its return record names both, in the order of their names.
+-}
+restartReturnsSeveralTags :: Assertion
+restartReturnsSeveralTags = do
+    let dp = outputNamed "DP-1"
+        two = TagId dp (tagNamed "2")
+        beforeOpened = fst (updateUnlogged defaultConfig (Event (Time 5) (WindowOpened (window 1) (plainProps "one"))) (fst (updateUnlogged defaultConfig (Event (Time 5) (OutputConnected dp (Rect 0 0 1920 1080))) emptyModel)))
+        before = valid (unlogged (toggleTag defaultArrival focusNeighbor byShownOrder two (window 1) beforeOpened))
+        ((after, _), records) = runLogW (Filter (Through Debug) []) (run defaultConfig emptyModel [Event (Time 5) (OutputConnected dp (Rect 0 0 1920 1080)), Event (Time 5) (WindowOpened (window 1) (plainProps "one")), Event (Time 5) (StateRestored (savedState defaultConfig before))])
+    tagsOf (window 1) after @?= Just (TagId dp (tagNamed "1") :| [two])
+    last [fields | (_, _, fields) <- map recordFacts records, Field "window" (WindowValue (window 1)) `elem` fields] @?= [Field "window" (WindowValue (window 1)), Field "output" (TextValue "DP-1"), Field "tags" (TextValue "1, 2")]
+
+{- | A window whose output is gone after a restart waits again, and its
+record says it waits again, not that it is a new window. Window 99
+opened while no WM ran, so the saved state does not hold it, and its
+record says it is new.
+-}
+waitsAgainAfterRestart :: Assertion
+waitsAgainAfterRestart = do
+    let openingOne = maybe emptyModel (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 1) props emptyModel))) (propsOf (window 1) base)
+        noOutput = valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 99) (plainProps "new") openingOne))
+        restoring = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names base))) noOutput
+    waitingWindows (unlogged restoring) @?= [window 1, window 99]
+    map recordFacts (snd (runLogW (Filter (Through Debug) []) restoring)) @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 1))]), (Debug, "wm.core", [Field "window" (WindowValue (window 99))])]
+    map recordMessage (snd (runLogW (Filter (Through Debug) []) restoring)) @?= ["a window waits again after the restart", "a new window waits for an output"]
+
+{- | Window 2 was on the right output before the restart, so the restore
+lands it again on the left. Window 99 opened while no WM ran, so the
+saved state does not hold it, and the restore lands it as a new window.
+-}
+landsAsNewAfterRestart :: Assertion
+landsAsNewAfterRestart = do
+    let held = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) (unlogged (connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 800 600) base)))
+        snapshot = valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 99) (plainProps "new") (foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w held)) (unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel)) [window 1, window 2])))
+        restoring = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names held))) snapshot
+    tagsOf (window 2) (unlogged restoring) @?= Just (termTag :| [])
+    tagsOf (window 99) (unlogged restoring) @?= Just (termTag :| [])
+    map recordFacts (snd (runLogW (Filter (Through Debug) []) restoring)) @?= [(Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 99)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])]
+    map recordMessage (snd (runLogW (Filter (Through Debug) []) restoring)) @?= ["an output shows its tag from before the restart", "a window returns to its place from before the restart", "a window lands again after the restart", "a new window lands on an output"]
 
 {- | Window 2 floats on the right output, and no output is connected after
 two restarts in a row, so both windows wait. Window 2 floats on the
 output that connects then, its middle at the same part of it, with one
 debug record, as a float moved there does.
 -}
+
+{- | The model whose windows wait after two restarts in a row: window 2
+as a float, window 1 tiled.
+-}
+waitingFloats :: Model
+waitingFloats = restart (restart floatingOnRight)
+  where
+    noOutput = foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w floatingOnRight)) emptyModel [window 1, window 2]
+    restart from = unlogged (restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names from))) noOutput)
+
+-- | The output connecting onto 'waitingFloats'.
+connectingWaiting :: LogW (Model, [Effect])
+connectingWaiting = update defaultConfig{configLayouts = testLayouts, configTags = term :| [www]} (Event (Time 1) (OutputConnected left screen)) waitingFloats
+
 floatWaitsToLand :: Assertion
 floatWaitsToLand = do
-    let noOutput = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floatingOnRight)) emptyModel [window 1, window 2]
-        restart from = unlogged (restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names from))) noOutput)
-        -- The second restart saves the state of the model whose windows wait.
-        waiting = restart (restart floatingOnRight)
-        connecting = update defaultConfig{configLayouts = testLayouts, configTags = term :| [www]} (Event (Time 1) (OutputConnected left screen)) waiting
+    let waiting = waitingFloats
+        connecting = connectingWaiting
         landed = fst (unlogged connecting)
         aboutTwo = [facts | facts@(_, _, fields) <- map recordFacts (snd (runLogW (Filter (Through Debug) []) connecting)), Field "window" (WindowValue (window 2)) `elem` fields]
     waitingWindows waiting @?= [window 1, window 2]
     tagsOf (window 2) landed @?= Just (termTag :| [])
     fmap floatRect (floatPlaceOf (window 2) landed) @?= Just rightFloat
-    aboutTwo @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])]
+    aboutTwo @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])]
     -- It may land on the output it floated on, so its record says it waited, not that its output is gone.
     [recordMessage r | r <- snd (runLogW (Filter (Through Debug) []) connecting), Field "window" (WindowValue (window 2)) `elem` recordFields r] @?= ["a floating window that waited for an output lands on one and keeps its middle at the same part of it"]
     -- Positive control: window 1, which never floated, lands tiled.
     layerOf (window 1) landed @?= Just TiledLayer
     -- A restart whose snapshot holds an output lands the waiting float there, with the same record.
-    let snapshot = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floatingOnRight)) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [window 1, window 2]
+    let snapshot = foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w floatingOnRight)) (unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel)) [window 1, window 2]
         ontoOutput = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names waiting))) snapshot
     fmap floatRect (floatPlaceOf (window 2) (unlogged ontoOutput)) @?= Just rightFloat
-    [recordMessage r | r <- snd (runLogW (Filter (Through Debug) []) ontoOutput), Field "window" (WindowValue (window 2)) `elem` recordFields r] @?= ["a floating window that waited for an output lands on one and keeps its middle at the same part of it"]
+    [recordMessage r | r <- snd (runLogW (Filter (Through Debug) []) ontoOutput), Field "window" (WindowValue (window 2)) `elem` recordFields r] @?= ["a window lands again after the restart", "a floating window that waited for an output lands on one and keeps its middle at the same part of it"]
     -- A move to a tag of a connected output places it too, and it floats there.
-    fmap (fmap floatRect . floatPlaceOf (window 2)) (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder termTag (window 2) (connectOutput defaultConnection (term :| [www]) left screen waiting))) @?= Right (Just rightFloat)
+    fmap (fmap floatRect . floatPlaceOf (window 2)) (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder termTag (window 2) (unlogged (connectOutput defaultConnection (term :| [www]) left screen waiting)))) @?= Right (Just rightFloat)
+
+{- | The full record list of the output connecting onto 'floatWaitsToLand''s
+waiting model: the connect record first, then the tiled window's landing,
+then only 'floatLanded''s record for the waiting float.
+-}
+waitingFloatRecords :: Assertion
+waitingFloatRecords = do
+    map recordFacts (snd (runLogW (Filter (Through Debug) []) connectingWaiting))
+        @?= [ (Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "term")])
+            , (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])
+            , (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])
+            ]

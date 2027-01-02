@@ -456,13 +456,17 @@ update config (Event now kind) model = do
 apply :: Config -> EventKind -> Model -> LogW Model
 apply config kind model = case kind of
     Started seed -> pure (reseed seed model)
-    OutputConnected output rect -> placeWaiting (configArrival config) (configLanding config) (configViewOrder config) (connectOutput (primaryTakes output (configConnection config)) (configTags config) output rect model)
-    WindowOpened window props -> case openWindow (configArrival config) (configLanding config) (configViewOrder config) window props model of
-        Right opened -> pure opened
-        Left (OpenWindowExists known) -> do
-            logWith Warn (target "wm.core") [Field "window" (WindowValue known)] "a window opened with an id the model already holds; the model keeps its window"
-            pure model
-    WindowClosed window -> pure (removeWindow (configDeparture config) (configViewOrder config) window model)
+    OutputConnected output rect -> do
+        connected <- connectOutput (primaryTakes output (configConnection config)) (configTags config) output rect model
+        placeWaiting (configArrival config) (configLanding config) (configViewOrder config) connected
+    WindowOpened window props -> do
+        opened <- openWindow (configArrival config) (configLanding config) (configViewOrder config) window props model
+        case opened of
+            Right placed -> pure placed
+            Left (OpenWindowExists known) -> do
+                logWith Warn (target "wm.core") [Field "window" (WindowValue known)] "a window opened with an id the model already holds; the model keeps its window"
+                pure model
+    WindowClosed window -> removeWindow (configDeparture config) (configViewOrder config) window model
     StateRestored bytes -> case readSaved bytes of
         Right saved -> restoreSaved (configArrival config) (configLanding config) (configViewOrder config) (layoutNamesOf config) saved model
         Left err -> do

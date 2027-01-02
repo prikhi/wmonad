@@ -30,6 +30,7 @@ module WMonad.Test (
 
     -- * Log records
     recordFacts,
+    debugFacts,
 
     -- * Rectangles
     inside,
@@ -57,16 +58,17 @@ import GHC.Stack (HasCallStack, callStack, getCallStack, srcLocStartLine)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import WMonad.Core (Config, Effect, Event, run, update)
+import WMonad.Core (Config)
 import WMonad.Core.Act (Act, Acted (actedModel), runAct)
 import WMonad.Core.ConfigCode (Blamed, blame)
 import WMonad.Core.Layout
-import WMonad.Core.Log (Field, Filter (Filter), Level, LogRecord (recordFields, recordLevel, recordTarget), LogW, Threshold (Off), runLogW, targetText)
+import WMonad.Core.Log (Field, Filter (Filter), Level (Debug), LogRecord (recordFields, recordLevel, recordTarget), LogW, Threshold (Off, Through), runLogW, targetText)
 import WMonad.Core.Model (Model)
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
 import WMonad.Core.Stacking (FloatRect, floatRectIn)
 import WMonad.Test.Bytes (badHexMessage, parseHex)
+import WMonad.Test.Unlogged (runUnlogged, unlogged, updateUnlogged)
 
 {- | The value a smart constructor or an operation gave, which the test
 knows is valid. A refusal stops the test with what was refused.
@@ -193,20 +195,14 @@ genProps = do
 acting :: Config -> Model -> Act () -> Model
 acting config model action = actedModel (runAct config (Filter Off []) model action)
 
--- | The result of pure code run with every record held back.
-unlogged :: LogW a -> a
-unlogged = fst . runLogW (Filter Off [])
-
--- | The core's 'run', with every record held back.
-runUnlogged :: Config -> Model -> [Event] -> (Model, [[Effect]])
-runUnlogged config model = unlogged . run config model
-
--- | The core's 'update', with every record held back.
-updateUnlogged :: Config -> Event -> Model -> (Model, [Effect])
-updateUnlogged config event = unlogged . update config event
-
 {- | A log record as the facts a test of it compares: its level, its
 target's text and its fields.
 -}
 recordFacts :: LogRecord -> (Level, Text, [Field])
 recordFacts record = (recordLevel record, targetText (recordTarget record), recordFields record)
+
+{- | The records pure code makes under a filter that lets debug through,
+as their facts.
+-}
+debugFacts :: LogW a -> [(Level, Text, [Field])]
+debugFacts logged = map recordFacts (snd (runLogW (Filter (Through Debug) []) logged))

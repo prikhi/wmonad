@@ -98,7 +98,7 @@ screen = Rect 0 0 1920 1080
 base :: Model
 base =
     valid $
-        insertWindow defaultArrival (window 1) (plainProps "one") termTag (connectOutput defaultConnection (term :| [www]) left screen emptyModel)
+        insertWindow defaultArrival (window 1) (plainProps "one") termTag (unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel))
 
 -- | The fixed model with @www@ shown beside @term@, which its output still points at.
 baseShowingWww :: Model
@@ -108,7 +108,7 @@ baseShowingWww = valid (viewToggle testHiding wwwTag base)
 @term@: the left one at the origin, focused, and the right one beside it.
 -}
 twoEmptyOutputs :: Model
-twoEmptyOutputs = connectOutput defaultConnection spec right (Rect 1920 0 1920 1080) (connectOutput defaultConnection spec left screen emptyModel)
+twoEmptyOutputs = unlogged (connectOutput defaultConnection spec right (Rect 1920 0 1920 1080) (unlogged (connectOutput defaultConnection spec left screen emptyModel)))
 
 -- | The fixed model's tag names, in the config's order.
 spec :: NonEmpty TagName
@@ -136,7 +136,7 @@ buildThreeShowingWww = buildThree >>= assertRight "the model that shows www besi
 
 -- | The fixed model with a second output that has the same tags.
 buildTwoOutputs :: (HasCallStack) => IO Model
-buildTwoOutputs = connectOutput defaultConnection spec right screen <$> buildThree
+buildTwoOutputs = unlogged . connectOutput defaultConnection spec right screen <$> buildThree
 
 -- | One operation of the model, as a value that a failing property can show.
 type Op :: Type
@@ -262,10 +262,10 @@ compositor reports that it closed.
 -}
 applyOp :: Model -> Op -> Model
 applyOp model op = case op of
-    Connect connection names output rect -> connectOutput connection names output rect model
+    Connect connection names output rect -> unlogged (connectOutput connection names output rect model)
     Open arrival w props tag -> fromRight model (insertWindow arrival w props tag model)
-    OpenLanded arrival lands order w props -> fromRight model (openWindow arrival lands order w props model)
-    Close leaving order w -> removeWindow leaving order w model
+    OpenLanded arrival lands order w props -> fromRight model (unlogged (openWindow arrival lands order w props model))
+    Close leaving order w -> unlogged (removeWindow leaving order w model)
     FocusOutput output -> fromRight model (focusOutput output model)
     FocusWindow tag w -> fromRight model (focusWindow tag w model)
     View tag -> fromRight model (viewTag tag model)
@@ -274,10 +274,10 @@ applyOp model op = case op of
     StepShown order direction output -> maybe model (\w -> fromRight model (focusShown order w model)) (windowBesideOn order stepWrapping direction output model)
     MoveToTag arrival leaving tag w -> fromRight model (unlogged $ moveToTag arrival leaving byShownOrder tag w model)
     MoveFocused direction moving tag -> fromRight model (moveFocused direction moving tag model)
-    ToggleTag arrival leaving tag w -> fromRight model (toggleTag arrival leaving byShownOrder tag w model)
-    CloseHere leaving tag w -> case closeHere leaving byShownOrder tag w model of
+    ToggleTag arrival leaving tag w -> fromRight model (unlogged (toggleTag arrival leaving byShownOrder tag w model))
+    CloseHere leaving tag w -> case unlogged (closeHere leaving byShownOrder tag w model) of
         Right (StaysOpen after) -> after
-        Right ClosesWindow -> removeWindow leaving byShownOrder w model
+        Right ClosesWindow -> unlogged (removeWindow leaving byShownOrder w model)
         Left _ -> model
     StepLayout direction tag -> fromRight model (stepTagLayout stepWrapping direction testLayouts tag model)
     ResizeMaster by tag -> fromRight model (resizeTagMaster stayPut by defaultTiling tag model)

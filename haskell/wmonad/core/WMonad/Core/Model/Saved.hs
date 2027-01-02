@@ -40,7 +40,6 @@ import Codec.CBOR.Write (toStrictByteString)
 import Control.Monad (foldM, replicateM, when)
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as Lazy
-import Data.Either (fromRight)
 import Data.Foldable (minimumBy, toList)
 import Data.Kind (Type)
 import Data.List (elemIndex)
@@ -58,7 +57,7 @@ import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Fractions (Fractions, fractionAcross, fractionDown), LayoutName, MasterRatio, countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
-import WMonad.Core.Log (LogW)
+import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue), logWith, target)
 import WMonad.Core.Model.Base (Model (modelLayouts, modelTags, modelViewedAt), deleteWindow, modelOutputs, modelWindows, putOutput, putWindow, windowsOn)
 import WMonad.Core.Model.Choice (Arrival, Landing)
 import WMonad.Core.Model.Outputs (ViewOrder)
@@ -74,8 +73,8 @@ import WMonad.Core.Model.Stored (
     unchangedLayout,
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, mkOutputId, mkTagName, outputIdText, tagNameText)
-import WMonad.Core.Model.Window (WindowId, windowIdFromWire, windowIdToWire)
-import WMonad.Core.Model.Windows (LandedAfter (OutputGone, Waited), floatLanded, openWindow, propsOf, windowIds)
+import WMonad.Core.Model.Window (WindowId, WindowProps, windowIdFromWire, windowIdToWire)
+import WMonad.Core.Model.Windows (LandedAfter (OutputGone, Waited), floatLanded, logLanding, openWindow, openWindowAs, propsOf, windowIds)
 import WMonad.Core.NonEmptyMap (NonEmptyMap)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Core.PointedMap (PointedMap)
@@ -344,23 +343,38 @@ the output it lands on, as 'WMonad.Core.Model.Windows.floatLanded'
 places it, with its record. With no output connected, it waits with
 where it floats, and 'WMonad.Core.Model.Windows.placeWaiting' makes it
 float where it lands later.
+
+Each connected output the state holds makes one debug record under
+@wm.core@ with the output and the tag it points at. Each window the
+state places makes one debug record under @wm.core@ with the window,
+the output and its tags. Each window the state holds that lands again
+makes one debug record under @wm.core@, as a new window's landing
+does, with the message @a window lands again after the restart@. Each
+such window that waits again makes one debug record under @wm.core@
+with the window, with the message @a window waits again after the
+restart@. A window the state does not hold, such as one that opened
+while no WM ran, is new. It lands with @a new window lands on an
+output@ or waits with @a new window waits for an output@.
 -}
 restoreSaved :: Arrival -> Landing -> ViewOrder -> [NonEmpty LayoutName] -> Saved -> Model -> LogW Model
-restoreSaved arrival landing order names saved model = withLayouts <$> foldM reland placed others
+restoreSaved arrival landing order names saved model = do
+    outputs <- restoreOutputs
+    placed <- restorePlaced outputs
+    landed <- foldM reland placed others
+    pure (withLayouts landed)
   where
     connected o = Map.member o (modelOutputs model)
     {- The outputs, the tags and when each tag was last viewed. An output or
     a tag the state does not hold, such as one that connected while no WM
     ran, takes a number below the state's, so the state's focus and its
     order of views win. -}
-    withOutputs =
-        foldl
-            ( \built (o, kept) -> case Map.lookup o (modelOutputs built) of
-                Just known -> putOutput o known{outputFocusedAt = savedFocusedAt kept, outputViews = savedViews kept} built
-                Nothing -> built
-            )
-            (foldl lowerOutput model{modelTags = modelTags model <> Set.filter (connected . tagOutput) (savedTags saved), modelViewedAt = views} (Map.toList unsavedOutputs))
-            (Map.toList (savedOutputs saved))
+    restoreOutputs = foldM restoreOutput (foldl lowerOutput model{modelTags = modelTags model <> Set.filter (connected . tagOutput) (savedTags saved), modelViewedAt = views} (Map.toList unsavedOutputs)) (Map.toList (savedOutputs saved))
+    restoreOutput :: Model -> (OutputId, SavedOutput) -> LogW Model
+    restoreOutput built (o, kept) = case Map.lookup o (modelOutputs built) of
+        Just known -> do
+            logWith Debug (target "wm.core") [Field "output" (TextValue (outputIdText o)), Field "tag" (TextValue (tagNameText (fst (PointedMap.pointed (savedViews kept)))))] "an output shows its tag from before the restart"
+            pure (putOutput o known{outputFocusedAt = savedFocusedAt kept, outputViews = savedViews kept} built)
+        Nothing -> pure built
     unsavedOutputs = Map.difference (modelOutputs model) (savedOutputs saved)
     focusShift = below (map savedFocusedAt (Map.elems (savedOutputs saved))) (map outputFocusedAt (Map.elems unsavedOutputs))
     lowerOutput built (o, known) = putOutput o known{outputFocusedAt = outputFocusedAt known - focusShift} built
@@ -372,19 +386,31 @@ restoreSaved arrival landing order names saved model = withLayouts <$> foldM rel
     below kept lower = case (NonEmpty.nonEmpty kept, NonEmpty.nonEmpty lower) of
         (Just k, Just l) -> max 0 (maximum l - minimum k + 1)
         _ -> 0
-    -- The windows the state places on a connected output, which the snapshot holds.
-    restored = Map.filterWithKey (\w placement -> isJust (propsOf w model) && placedOnConnected placement) (savedWindows saved)
-    placedOnConnected = \case
-        Placed home -> connected (homeOutput home)
-        Waiting _ _ -> False
+    -- The windows the state places on a connected output, which the snapshot holds,
+    -- with each one's home and props from the snapshot.
+    restored :: Map WindowId (Home, WindowProps)
+    restored = Map.fromList [(w, (home, props)) | (w, Placed home) <- Map.toList (savedWindows saved), connected (homeOutput home), Just props <- [propsOf w model]]
     -- The others, which land again after the restored ones.
     others = [(w, props) | w <- windowIds model, Map.notMember w restored, Just props <- [propsOf w model]]
-    placed =
-        foldl
-            (\built (w, placement) -> maybe built (\props -> putWindow w Window{windowProps = props, windowPlacement = placement} built) (propsOf w model))
-            (foldl (flip deleteWindow) withOutputs (map fst others))
-            (Map.toList restored)
-    reland built (w, props) = floatAgain w (fromRight built (openWindow arrival landing order w props built))
+    restorePlaced :: Model -> LogW Model
+    restorePlaced outputs = foldM restoreWindow (foldl (flip deleteWindow) outputs (map fst others)) (Map.toList restored)
+    restoreWindow :: Model -> (WindowId, (Home, WindowProps)) -> LogW Model
+    restoreWindow built (w, (home, props)) = do
+        logLanding w (fmap (TagId (homeOutput home) . fst) (NonEmptyMap.toList (homeSpots home))) "a window returns to its place from before the restart"
+        pure (putWindow w Window{windowProps = props, windowPlacement = Placed home} built)
+    reland built (w, props) = do
+        -- Only a window the saved state holds lands or waits again. A
+        -- window that opened while no WM ran is new, so it logs as one.
+        opened <-
+            if Map.member w (savedWindows saved)
+                then openWindowAs "a window lands again after the restart" "a window waits again after the restart" arrival landing order w props built
+                else openWindow arrival landing order w props built
+        floatAgain
+            w
+            ( case opened of
+                Right landed -> landed
+                Left _ -> built
+            )
     {- A window that floated, on an output that is gone or while it waited,
     floats again where it landed, or waits on with its float. -}
     floatAgain w built = case (Map.lookup w (savedWindows saved), IndexedMap.lookup w (modelWindows built)) of

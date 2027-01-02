@@ -273,7 +273,7 @@ emptyStepsOutputs = do
     withFour <- assertRight "the model with window 4 on the right" (insertWindow defaultArrival (window 4) (plainProps "w") (TagId right term) twoEmptyOutputs)
     focusNow (acting config withFour (focusToward bySide Rightward)) @?= Just (right, window 4)
     -- An output in the same place as the focused one is not ahead of it, so the step passes over it.
-    let mirrored = connectOutput defaultConnection (term :| []) (outputNamed "mirror") screen twoEmptyOutputs
+    let mirrored = unlogged (connectOutput defaultConnection (term :| []) (outputNamed "mirror") screen twoEmptyOutputs)
     focusedOutput (acting config mirrored (focusToward byLine Rightward)) @?= Just right
 
 stacksShowTop :: Assertion

@@ -361,15 +361,15 @@ goneStartsOver = do
     back <- assertRight "the model showing ghost again" (viewTag ghostTag away)
     layoutPlaceOn ghostTag back @?= 0
     -- A tag that only a window kept, and that the window leaves, is gone too.
-    onGhost <- assertRight "window 1 on ghost too" (toggleTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) base)
+    onGhost <- assertRight "window 1 on ghost too" (unlogged (toggleTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) base))
     ghostStepped <- assertRight "ghost on its second layout" (stepTagLayout stepWrapping Forward testLayouts ghostTag onGhost)
-    offGhost <- assertRight "window 1 off ghost" (toggleTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) ghostStepped)
+    offGhost <- assertRight "window 1 off ghost" (unlogged (toggleTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) ghostStepped))
     assertNotElem "the tags after window 1 leaves ghost" ghostTag (tagIds offGhost)
     Map.keys (modelLayouts offGhost) @?= []
     -- And so is one whose only window closes.
     moved <- assertRight "window 1 on ghost alone" (unlogged $ moveToTag defaultArrival focusNeighbor byShownOrder ghostTag (window 1) base)
     closed <- assertRight "ghost on its second layout" (stepTagLayout stepWrapping Forward testLayouts ghostTag moved)
-    Map.keys (modelLayouts (removeWindow focusNeighbor byShownOrder (window 1) closed)) @?= []
+    Map.keys (modelLayouts (unlogged (removeWindow focusNeighbor byShownOrder (window 1) closed))) @?= []
     -- Positive control: a spec tag that is no longer shown still exists, and keeps its layout.
     termStepped <- assertRight "term on its second layout" (stepTagLayout stepWrapping Forward testLayouts termTag base)
     leftTerm <- assertRight "the model showing www" (viewTag wwwTag termStepped)

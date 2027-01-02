@@ -105,7 +105,7 @@ import WMonad.Protocol.Wire (Framed (frameType), Since (since), toBytes)
 import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode), commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordOverBudget, logRecordThrew, stepOverBudget, stepThrew, stockAttemptOverBudget, stoodInOverBudget, stoodInThrew)
 import WMonad.Runtime.Faults (Counted (Counted, Spent), Failure (RanOver, Threw), Faults, Verdict (Slotted, Unblamed, Uncounted), countFailure, noFaults, quarantined, verdict)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
-import WMonad.Runtime.Hello (Agreed (agreedMinor, agreedStart))
+import WMonad.Runtime.Hello (Agreed (agreedMajor, agreedMinor, agreedStart))
 import WMonad.Runtime.Log (cutToFit, forced, guardRecordWithin)
 import WMonad.Runtime.LogQueue (LogQueue, Packing, Placement (InBatch, InNextBatch, NextCycle, TooBig), closeBatch, countDropped, emptyQueue, enqueue, place, pop, pushFront, recordBudget, startPacking, takeDropped)
 import WMonad.Runtime.Socket (WmSocket, offerBytes, receive, sendBytes)
@@ -129,6 +129,8 @@ data Serving = Serving
     , servingFilter :: !Filter
     , servingAgreed :: !Word32
     -- ^ The minor version agreed in the hello.
+    , servingMajor :: !Word32
+    -- ^ The major version agreed in the hello.
     , servingGeneration :: !Word64
     , servingLog :: !(LogQueue Queued)
     , servingSaved :: !(Maybe ByteString)
@@ -166,7 +168,7 @@ the answer, until the compositor closes its end or sends a frame that is
 not one. The model starts from the session's seed and clock.
 -}
 serve :: (IOE :> es, StepTimer :> es, WmSocket :> es) => Config -> Agreed -> ByteString -> Eff es ServeEnd
-serve config agreed = go (Serving started quiet (agreedMinor agreed) 0 emptyQueue Nothing False True noFaults [])
+serve config agreed = go (Serving started quiet (agreedMinor agreed) (agreedMajor agreed) 0 emptyQueue Nothing False True noFaults [])
   where
     start = agreedStart agreed
     -- No record can pass the filter before the compositor sends one.
@@ -193,6 +195,9 @@ serve config agreed = go (Serving started quiet (agreedMinor agreed) 0 emptyQueu
 manage :: (IOE :> es, StepTimer :> es, WmSocket :> es) => Config -> Serving -> S.ManageStart -> Eff es Serving
 manage config serving cycleStart = do
     let now = Time (S.manageStartNow cycleStart)
+        -- The start record comes once, at the first cycle, under the filter
+        -- in force then, whatever it lets through.
+        startedRecords = if servingFirst serving then snd (runLogW (servingFilter serving) (servingRecord (servingMajor serving) (servingAgreed serving))) else []
         (events, translated) = runLogW (servingFilter serving) (catMaybes <$> traverse (coreEvent now) (S.manageStartEvents cycleStart))
         -- The state the last WM saved is restored after the snapshot's events.
         restored = [Event now (StateRestored saved) | Just saved <- [S.manageStartSavedState cycleStart]]
@@ -208,8 +213,14 @@ manage config serving cycleStart = do
     -- Every record of the cycle names it, so the compositor's log can show
     -- both sides of one cycle together.
     let cycleSeq = S.manageStartSeq cycleStart
-    (rest, pending) <- sendRecords (configStepBudget config) generation (enqueue (map (Queued generation cycleSeq) (translated <> stepped <> saving <> gateRecords)) (servingLog serving))
+    (rest, pending) <- sendRecords (configStepBudget config) generation (enqueue (map (Queued generation cycleSeq) (startedRecords <> translated <> stepped <> saving <> gateRecords)) (servingLog serving))
     pure serving{servingModel = model, servingLog = rest, servingSaved = saved, servingGateLogged = gatedLogged gated, servingFirst = False, servingFaults = faults, servingPending = pending}
+
+{- | The one record of the session's start, under @wm.runtime@: the
+protocol version the hello agreed on, and that the WM serves the session.
+-}
+servingRecord :: Word32 -> Word32 -> LogW ()
+servingRecord major minor = logWith Info (target "wm.runtime") [Field "protocol" (TextValue (Text.pack (show major) <> "." <> Text.pack (show minor)))] "serving the session"
 
 {- | A command as the gate weighs it: the minor of its variant, or, for a
 diagnostic, the newer of its variant's and its code's, since a reader

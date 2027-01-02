@@ -91,7 +91,9 @@ connectKeepsFocus = property $ do
     model <- forAll genModel
     connection <- forAll genConnection
     output <- forAll genOutputId
-    after <- connectOutput connection <$> forAll genNames <*> pure output <*> forAll genRect <*> pure model
+    names <- forAll genNames
+    rect <- forAll genRect
+    let after = unlogged (connectOutput connection names output rect model)
     case focusedOutput model of
         Nothing -> assertLength "the outputs once the first one connects" 1 (outputIds after)
         Just focused
@@ -100,14 +102,14 @@ connectKeepsFocus = property $ do
 
 focusByNumber :: IO ()
 focusByNumber = do
-    let two = connectOutput defaultConnection (term :| []) right screen base
+    let two = unlogged (connectOutput defaultConnection (term :| []) right screen base)
         portrait = outputNamed "portrait"
     onRight <- assertRight "the model after the focus goes to the right output" (focusOutput right two)
     focusedOutput two @?= Just left
     focusedOutput onRight @?= Just right
     -- A third output, and the first one again, leave the focus where it is.
-    focusedOutput (connectOutput defaultConnection (term :| []) portrait screen onRight) @?= Just right
-    focusedOutput (connectOutput defaultConnection (term :| []) left screen onRight) @?= Just right
+    focusedOutput (unlogged (connectOutput defaultConnection (term :| []) portrait screen onRight)) @?= Just right
+    focusedOutput (unlogged (connectOutput defaultConnection (term :| []) left screen onRight)) @?= Just right
     backOnLeft <- assertRight "the model after the focus returns to the left output" (focusOutput left onRight)
     focusedOutput backOnLeft @?= Just left
     -- Focusing the focused output again keeps it there, and an output that is not connected is refused.
@@ -136,19 +138,19 @@ connectionChoices :: IO ()
 connectionChoices = do
     let byOutput = outputStart (valid (mkChoiceName "by output")) (\new -> case newOutputTags new of first :| rest -> if newOutputId new == right then fromMaybe first (listToMaybe rest) else first)
         taking = Connection{connectionStart = byOutput, connectionFocus = True}
-        two = connectOutput taking (term :| [www]) right screen base
+        two = unlogged (connectOutput taking (term :| [www]) right screen base)
     viewedOn right two @?= [TagId right www]
     focusedOutput two @?= Just right
-    viewedOn right (connectOutput defaultConnection (term :| [www]) right screen base) @?= [TagId right term]
-    focusedOutput (connectOutput defaultConnection (term :| [www]) right screen base) @?= Just left
+    viewedOn right (unlogged (connectOutput defaultConnection (term :| [www]) right screen base)) @?= [TagId right term]
+    focusedOutput (unlogged (connectOutput defaultConnection (term :| [www]) right screen base)) @?= Just left
     -- Connecting the left output again with a taking connection changes neither its view nor the focus.
-    let back = connectOutput taking (term :| [www]) left screen two
+    let back = unlogged (connectOutput taking (term :| [www]) left screen two)
     viewedOn left back @?= [termTag]
     focusedOutput back @?= Just right
 
 reconnect :: IO ()
 reconnect = do
-    let resized = connectOutput defaultConnection (www :| [ghost]) left (Rect 0 0 800 600) base
+    let resized = unlogged (connectOutput defaultConnection (www :| [ghost]) left (Rect 0 0 800 600) base)
     rectOf left resized @?= Just (Rect 0 0 800 600)
     viewedOn left resized @?= viewedOn left base
     windowsOn termTag resized @?= Just [window 1]
@@ -167,7 +169,7 @@ settled = do
     built <- forAll genModel
     names@(first :| _) <- forAll genNames
     output <- forAll genOutputId
-    model <- H.evalEither (viewTag (TagId output first) (connectOutput defaultConnection names output screen built))
+    model <- H.evalEither (viewTag (TagId output first) (unlogged (connectOutput defaultConnection names output screen built)))
     pure (model, names, output)
 
 cycleVisitsAll :: Property
@@ -424,7 +426,7 @@ leavingPointed = do
     let joined = baseShowingWww
     shown <- assertRight "the model with the five windows" (open termTag 4 joined >>= open wwwTag 2 >>= open wwwTag 3)
     withFiveOnTerm <- assertRight "the model with window 5 on term" (open termTag 5 shown)
-    withFive <- assertRight "the model with window 5 on both tags" (toggleTag (Arrival atEnd True) focusNeighbor byShownOrder wwwTag (window 5) withFiveOnTerm)
+    withFive <- assertRight "the model with window 5 on both tags" (unlogged (toggleTag (Arrival atEnd True) focusNeighbor byShownOrder wwwTag (window 5) withFiveOnTerm))
     let onWindow :: (HasCallStack) => Word64 -> Model -> IO Model
         onWindow n m = assertRight "the model after the window takes the focus" (focusShown byShownOrder (window n) m)
         offTerm, offWww :: (HasCallStack) => Model -> IO Model
@@ -460,7 +462,7 @@ leavingPointed = do
     offTerm withGhost >>= (@?= (Just wwwTag, Nothing)) . pointing
     -- Pointing at the empty ghost, the output's focus is term's window 1, which www holds too: when term leaves, it keeps the focus.
     withTwo <- assertRight "the model with window 2 on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
-    shared <- assertRight "the model with window 1 on www too" (toggleTag (Arrival atEnd False) focusNeighbor byShownOrder wwwTag (window 1) withTwo)
+    shared <- assertRight "the model with window 1 on www too" (unlogged (toggleTag (Arrival atEnd False) focusNeighbor byShownOrder wwwTag (window 1) withTwo))
     onGhost <- assertRight "the model that shows ghost alone" (viewTag ghostTag shared)
     threeShown <- assertRight "the model that shows ghost, term and www" (viewToggle testHiding termTag onGhost >>= viewToggle testHiding wwwTag)
     pointing threeShown @?= (Just ghostTag, Just (window 1))
@@ -484,7 +486,7 @@ viewKeepsFocus = do
 visibleOnce :: IO ()
 visibleOnce = do
     withTwo <- assertRight "the model after window 2 opens on www" (insertWindow defaultArrival (window 2) (plainProps "two") wwwTag base)
-    both <- assertRight "the model after window 1 joins www" (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 1) withTwo)
+    both <- assertRight "the model after window 1 joins www" (unlogged (toggleTag defaultArrival focusNeighbor byShownOrder wwwTag (window 1) withTwo))
     withThree <- assertRight "the model after window 3 opens on term" (insertWindow defaultArrival (window 3) (plainProps "three") termTag both)
     onWww <- assertRight "the model after the view of www" (viewTag wwwTag withThree)
     wwwFirst <- assertRight "the model that shows term after www" (viewToggle testHiding termTag onWww)
@@ -547,7 +549,7 @@ steppingTags = do
     wwwAndGfx <- assertRight "the model that shows gfx beside www" (viewToggle testHiding gfx onWww)
     tagBeside stepWrapping Forward names left wwwAndGfx @?= Just gfx
     -- With one tag there is nowhere to step to.
-    assertNothing "the tag beside the only tag" (tagBeside stepWrapping Forward (term :| []) left (connectOutput defaultConnection (term :| []) left screen emptyModel))
+    assertNothing "the tag beside the only tag" (tagBeside stepWrapping Forward (term :| []) left (unlogged (connectOutput defaultConnection (term :| []) left screen emptyModel)))
     assertNothing "the tag beside, on an output that is not connected" (tagBeside stepWrapping Forward names right base)
 
 {- | The output's tags are @term@, @www@ and @gfx@, and window 1 is on
@@ -588,7 +590,7 @@ outputOrders = do
         leftmost = outputNamed "HDMI-1"
         center = outputNamed "DP-1"
         rightmost = outputNamed "DP-2"
-        connect (output, rect) = connectOutput defaultConnection (term :| []) output rect
+        connect (output, rect) built = unlogged (connectOutput defaultConnection (term :| []) output rect built)
         four tops = foldr connect emptyModel (zip [above, leftmost, center, rightmost] [Rect 0 (-1080) 1920 1080, Rect (-1920) tops 1920 1080, Rect 0 0 1920 1080, Rect 1920 0 1920 1080])
         model = four 0
     outputIds model @?= [center, rightmost, above, leftmost]
