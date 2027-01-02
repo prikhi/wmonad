@@ -1055,6 +1055,81 @@ fn waits_frozen_vectors_checks_the_branch_in_the_current_folder() {
 }
 
 #[test]
+fn waits_branch_only_runs_only_the_branch_checks() {
+    // A Files check refuses this branch, but no Branch check does.
+    let repo = Repo::init();
+    repo.commit(&[("README.md", "base\n")], "base");
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    repo.commit(&[("docs/a.md", "A \u{2014} b.\n")], "change");
+    let files = xtask_in(Some(repo.path()), &["check", "no-em-dash", "docs/a.md"]);
+    assert_exit!("the Files check on the em-dash", 1, &files);
+    assert_exit!(
+        "the branch-only run on a branch only a Files check refuses",
+        0,
+        &xtask_in(
+            Some(repo.path()),
+            &["check", "--base", "master", "--branch-only"],
+        )
+    );
+    // A Branch check refuses this branch, so --branch-only refuses too.
+    let refusing = Repo::init();
+    refusing.commit(
+        &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000001\n")],
+        "base",
+    );
+    refusing.git(&["checkout", "-q", "-b", "topic"]);
+    refusing.commit(
+        &[("protocol/versions.lock", "1.0 fnv1a64:0000000000000009\n")],
+        "edit",
+    );
+    let refused = xtask_in(
+        Some(refusing.path()),
+        &["check", "--base", "master", "--branch-only"],
+    );
+    assert_exit!(
+        "the branch-only run on an edited versions lock",
+        1,
+        &refused
+    );
+    assert_contains!(
+        "what the branch-only run printed as errors",
+        "versions-lock: protocol/versions.lock: the line `1.0 fnv1a64:0000000000000001` changed or went.",
+        &String::from_utf8_lossy(&refused.stderr)
+    );
+    // Positive control: against itself the branch changes nothing.
+    assert_exit!(
+        "the branch-only run against the branch itself",
+        0,
+        &xtask_in(
+            Some(refusing.path()),
+            &["check", "--base", "topic", "--branch-only"],
+        )
+    );
+}
+
+#[test]
+fn waits_branch_only_without_a_base_is_refused() {
+    let repo = Repo::init();
+    repo.commit(&[("README.md", "base\n")], "base");
+    let out = xtask_in(Some(repo.path()), &["check", "--branch-only"]);
+    assert_exit!("the branch-only run with no base", 2, &out);
+    assert_contains!(
+        "what the run printed as errors",
+        "--branch-only needs a --base",
+        &String::from_utf8_lossy(&out.stderr)
+    );
+    // Positive control: with a base, the same run passes.
+    assert_exit!(
+        "the branch-only run with a base",
+        0,
+        &xtask_in(
+            Some(repo.path()),
+            &["check", "--base", "master", "--branch-only"],
+        )
+    );
+}
+
+#[test]
 fn waits_check_gives_a_message_check_its_file() {
     let repo = Repo::init();
     write_file(&repo.path().join("good.txt"), "Fix The Crash\n\nWhy.\n");
