@@ -24,6 +24,7 @@ import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BL
 import Data.Char (ord)
+import Data.Foldable (toList)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GHC.IO.Exception (IOErrorType (InvalidArgument))
@@ -35,7 +36,8 @@ import System.Posix.Process (executeFile)
 import WMonad.Cli (Backend (Nested), BuildOutput (BuildJson, BuildText), stockWmRole)
 import WMonad.Cli.Build (
     BuildEvent (StartingLastGood, StartingStockWm),
-    BuildFailure (MissingConfig),
+    BuildFailure (CheckFailed, MissingConfig),
+    CheckFailure (CheckFound),
     Failed (Failed, failedLog, failedWhy),
     Layout (layoutSlot),
     Message (Message, messageSeverity, messageText),
@@ -49,7 +51,8 @@ import WMonad.Cli.Build (
 import WMonad.Cli.Build.Run (Environment (envHome, envVariables), build, layoutOf, readEnvironment, searchPath)
 import WMonad.Cli.Console (showMessage, showOutput, showReply)
 import WMonad.Cli.SocketPath (filesystemByteChars)
-import WMonad.Runtime.Hex (paddedHex)
+import WMonad.Protocol.Wire (toBytes)
+import WMonad.Runtime.Hex (hex, paddedHex)
 
 -- | The compositor's program, found on @PATH@.
 compositorName :: String
@@ -163,8 +166,10 @@ buildOnly output = do
 {- | The last line of @wmonad build --json@. For a build that succeeded, it
 is the WM that built, as the compositor's `--wm` takes it. For a failed
 build, it is the kind of the failure as 'failureWord' names it, and its
-message. When the step failed or the steps left no WM binary, it also
-names the build log's path. With no config, it names @stock@, the stock
+message. When the step failed, the steps left no WM binary or the new
+WM's check failed, it also names the build log's path. A check that
+found errors in the config gives each as a diagnostic, its CBOR in
+hexadecimal, in its order. With no config, it names @stock@, the stock
 WM's program and arguments, for the compositor to start in its place.
 The paths it names are read as UTF-8, whatever the filesystem
 encoding, so a home past ASCII gives the path as written. A literal
@@ -187,6 +192,7 @@ buildResult stock = \case
             ( Aeson.object
                 ( ["result" .= ("failed" :: String), "failure" .= failureWord failedWhy, "message" .= text]
                     <> ["log" .= logPath | Just logPath <- [logText]]
+                    <> ["diagnostics" .= map (hex . toBytes) (toList found) | CheckFailed _ (CheckFound found) <- [failedWhy]]
                 )
             )
 

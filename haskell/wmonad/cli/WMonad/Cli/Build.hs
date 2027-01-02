@@ -30,6 +30,8 @@ module WMonad.Cli.Build (
     Message (..),
     BuildEvent (..),
     BuildFailure (..),
+    CheckFailure (..),
+    judgeCheck,
     Failed (..),
     NotKept (..),
     keepsLog,
@@ -43,9 +45,13 @@ module WMonad.Cli.Build (
 import Data.Kind (Type)
 import Data.List (isPrefixOf)
 import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text qualified as Text
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, (</>))
-import WMonad.Runtime.Diagnostic (spanText)
+import WMonad.Protocol.Generated.Log (LogLocation (LogLocation))
+import WMonad.Runtime.Check (readCheckReport, unreadableMessage)
+import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode, diagnosticLocation, diagnosticNext, diagnosticWhat), renderCode, spanText)
 
 -- | Whether the config folder has a @build@ script, and if it may run.
 type BuildScript :: Type
@@ -224,6 +230,10 @@ data BuildEvent
       StepStarted Step
     | -- | A step succeeded after this many seconds.
       StepSucceeded Step Double
+    | -- | The new WM binary, at this path, starts to check its config's values.
+      CheckStarted FilePath
+    | -- | The new WM's check found no error, after this many seconds.
+      CheckSucceeded FilePath Double
     | -- | The build failed, and the last good WM in the slot starts.
       StartingLastGood
     | -- | There is no config to build, and the stock WM starts.
@@ -266,7 +276,42 @@ data BuildFailure
       NoBinary Route
     | -- | The build could not write this folder, for this reason.
       CannotWrite FilePath String
+    | {- | The new WM binary, at this path, failed its check of the config's
+      values with @--check@, so it does not replace the WM that built
+      before.
+      -}
+      CheckFailed FilePath CheckFailure
     deriving stock (Eq, Show)
+
+-- | How the new WM's check of its config's values failed.
+type CheckFailure :: Type
+data CheckFailure
+    = {- | The config fails to load, and the check reports each error, in
+      its order.
+      -}
+      CheckFound (NonEmpty Diagnostic)
+    | {- | The check gave no report that the front door reads: it exited
+      with this code, or was killed by the signal of its negative, for
+      this reason.
+      -}
+      CheckGaveNoReport Int String
+    deriving stock (Eq, Show)
+
+{- | How the new WM's check went, from its exit code and its stdout:
+nothing for a config that loads, which exits 0, and the failure
+otherwise. A check that exits 1 reports each error. Any other exit, or
+a report that cannot be read, is a check that gave no report.
+-}
+judgeCheck :: ExitCode -> String -> Maybe CheckFailure
+judgeCheck code output = case code of
+    ExitSuccess -> Nothing
+    ExitFailure 1 -> Just $ case readCheckReport output of
+        Right (first : rest) -> CheckFound (first :| rest)
+        Right [] -> CheckGaveNoReport 1 "it reported no error"
+        Left unreadable -> CheckGaveNoReport 1 (unreadableMessage unreadable)
+    ExitFailure n
+        | n < 0 -> Just (CheckGaveNoReport n ("it was killed by signal " <> show (negate n)))
+        | otherwise -> Just (CheckGaveNoReport n ("it exited with code " <> show n))
 
 -- | A build that made no WM: why, and where its build log is.
 type Failed :: Type
@@ -289,6 +334,7 @@ keepsLog :: BuildFailure -> Bool
 keepsLog = \case
     StepFailed{} -> True
     NoBinary{} -> True
+    CheckFailed{} -> True
     _ -> False
 
 {- | The word that names the kind of a failure in the result of
@@ -302,6 +348,7 @@ failureWord = \case
     StepFailed{} -> "step-failed"
     NoBinary{} -> "left-no-wm"
     CannotWrite{} -> "cannot-write"
+    CheckFailed{} -> "check-failed"
 
 {- | The message for an event. Paths under the home folder, the first
 argument, show as @~@.
@@ -321,6 +368,8 @@ describeEvent home layout = \case
     StepStarted step -> Message Notice ("running " <> stepLine step)
     StepSucceeded step seconds ->
         Message Success (stepLine step <> ": done in " <> duration seconds)
+    CheckStarted binary -> Message Notice ("checking the config's values: " <> checkLine binary)
+    CheckSucceeded binary seconds -> Message Success (checkLine binary <> ": done in " <> duration seconds)
     StartingLastGood ->
         Message
             Warning
@@ -417,6 +466,19 @@ describeFailure home layout Failed{failedWhy, failedLog} =
                 <> ". "
                 <> noBinaryWhy route
                 <> outputIn
+        CheckFailed binary (CheckFound found) ->
+            checkLine (short binary)
+                <> ": the config fails to load, with "
+                <> errorsWord (length found)
+                <> ", so the WM that built before stays. "
+                <> unwords (map diagnosticWords (NonEmpty.toList found))
+                <> outputIn
+        CheckFailed binary (CheckGaveNoReport _ why) ->
+            checkLine (short binary)
+                <> ": the new WM's check of its config gave no report that wmonad reads, because "
+                <> why
+                <> ", so the WM that built before stays."
+                <> outputIn
   where
     outputIn = maybe "" (\logPath -> " Its output is in " <> short logPath <> ".") failedLog
     config = layoutConfig layout
@@ -441,6 +503,28 @@ framedOutput home logPath =
     ( "--- build log, " <> shortPath home logPath <> " ---"
     , "--- end of the build log ---"
     )
+
+-- | The check of the WM binary at the path, as a person would type it.
+checkLine :: FilePath -> String
+checkLine binary = binary <> " --check"
+
+-- | A count of errors in words, such as @1 error@ or @3 errors@.
+errorsWord :: Int -> String
+errorsWord = \case
+    1 -> "1 error"
+    n -> show n <> " errors"
+
+{- | A diagnostic of the check as one sentence group: its code, its place
+in the config, what is wrong and what to do next.
+-}
+diagnosticWords :: Diagnostic -> String
+diagnosticWords diagnostic =
+    Text.unpack (renderCode (diagnosticCode diagnostic))
+        <> maybe "" (\(LogLocation file line) -> " at " <> Text.unpack file <> ":" <> show line) (diagnosticLocation diagnostic)
+        <> ": "
+        <> Text.unpack (diagnosticWhat diagnostic)
+        <> " "
+        <> Text.unpack (diagnosticNext diagnostic)
 
 -- | A path, with the home folder as @~@.
 shortPath :: FilePath -> FilePath -> FilePath

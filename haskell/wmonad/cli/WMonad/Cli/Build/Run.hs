@@ -16,6 +16,7 @@ module WMonad.Cli.Build.Run (
 import Control.Exception (IOException, onException, try)
 import Control.Monad (when)
 import Data.ByteString qualified as BS
+import Data.ByteString.Lazy qualified as BL
 import Data.Foldable (foldlM)
 import Data.Kind (Type)
 import Data.Text qualified as T
@@ -44,6 +45,7 @@ import System.IO.Error (ioeGetErrorString, isPermissionError)
 import System.Process.Typed (
     nullStream,
     proc,
+    readProcessStdout,
     runProcess,
     setEnv,
     setStderr,
@@ -53,9 +55,10 @@ import System.Process.Typed (
     useHandleOpen,
  )
 import WMonad.Cli.Build (
-    BuildEvent (Building, LogNotKept, LogPathTaken, OldLogNotRemoved, ScriptSkipped, StepStarted, StepSucceeded),
-    BuildFailure (CannotWrite, MissingConfig, MissingTool, NoBinary, StepFailed),
+    BuildEvent (Building, CheckStarted, CheckSucceeded, LogNotKept, LogPathTaken, OldLogNotRemoved, ScriptSkipped, StepStarted, StepSucceeded),
+    BuildFailure (CannotWrite, CheckFailed, MissingConfig, MissingTool, NoBinary, StepFailed),
     BuildScript (BuildScriptExecutable, BuildScriptNotExecutable, NoBuildScript),
+    CheckFailure (CheckGaveNoReport),
     Failed (Failed),
     Folder (Folder, folderBuildScript),
     Layout (layoutConfig, layoutFailedLog, layoutFresh, layoutSlot),
@@ -65,6 +68,7 @@ import WMonad.Cli.Build (
     Tool (BuildScriptTool),
     buildLog,
     choose,
+    judgeCheck,
     keepsLog,
     layoutFor,
     slotBinary,
@@ -72,6 +76,7 @@ import WMonad.Cli.Build (
     steps,
     toolName,
  )
+import WMonad.Runtime.Check (checkFlag)
 
 -- | What the build reads from the world it runs in.
 type Environment :: Type
@@ -135,7 +140,10 @@ inspect config = do
         | otherwise = BuildScriptNotExecutable
 
 {- | Build the config, telling @report@ each event. Give the WM binary in
-the slot, or why the build made none. A failed build leaves the slot as
+the slot, or why the build made none. Before the new WM binary replaces
+the slot's, it checks its config's values with @--check@, in the config
+folder, and one whose config fails to load is a failed build, whose log
+holds what the check wrote on stderr. A failed build leaves the slot as
 it was. A build whose step fails, or whose steps leave no WM binary,
 moves its build log to the layout's 'layoutFailedLog'. So the next build
 does not empty it. A build that succeeds removes that log. A log that
@@ -193,7 +201,28 @@ build env report = do
             $ proc program (stepArgs step)
     finish route = do
         made <- doesFileExist (slotBinary (layoutFresh layout))
-        if made then writing (layoutSlot layout) (replaceSlot layout) else pure (Left (NoBinary route))
+        if made
+            then check (slotBinary (layoutFresh layout)) >>= maybe (writing (layoutSlot layout) (replaceSlot layout)) (pure . Left . CheckFailed (slotBinary (layoutFresh layout)))
+            else pure (Left (NoBinary route))
+    -- The new WM's check of its config, with its stderr in the build log.
+    check binary = do
+        report (CheckStarted binary)
+        logLine ("$ " <> binary <> " " <> checkFlag)
+        started <- getMonotonicTime
+        result <- withFile (buildLog (layoutFresh layout)) AppendMode (try . readProcessStdout . checkProcess binary)
+        seconds <- subtract started <$> getMonotonicTime
+        verdict <- case result of
+            Right (code, output) -> pure (judgeCheck code (T.unpack (TE.decodeUtf8Lenient (BL.toStrict output))))
+            -- The binary could not start: its reason goes in the log.
+            Left (err :: IOException) -> Just (CheckGaveNoReport 127 "it could not start") <$ logLine (show err)
+        maybe (report (CheckSucceeded binary seconds)) (const (pure ())) verdict
+        pure verdict
+    checkProcess binary errors =
+        setWorkingDir (layoutConfig layout)
+            . setEnv (envVariables env)
+            . setStdin nullStream
+            . setStderr (useHandleOpen errors)
+            $ proc binary [checkFlag]
     kept = layoutFailedLog layout
     keepLog failure
         | keepsLog failure = do
