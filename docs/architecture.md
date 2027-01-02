@@ -2120,8 +2120,14 @@ Otherwise a config value that never ends, or a `main` that waits before
 it calls `wmonad`, would hang the rebuild and the session's start. No
 step budget stops a loop that never yields. The compositor raises a
 diagnostic with a code of its own, which names what to look for. The
-limit is fixed in the front door for now, and its value is not yet ruled
-on. The compositor logs each step. On `built` it ends the old WM and
+limit is fixed, not a config value: at the session's start no config
+has loaded yet, and on mod+q the config under check would set its own
+guard. The front door reports each check's time as an event, and a
+check that runs past half the limit gets a warning that names its time
+and the limit. Tripwire for the limit: a real config's check past half
+of it reopens the number. It may instead add a debug environment
+variable for the limit, as section 4.6 does for the recorder's budgets.
+The compositor logs each step. On `built` it ends the old WM and
 starts the new one, and on `no-config` it starts the stock WM with a
 notice that says how to start a config.
 

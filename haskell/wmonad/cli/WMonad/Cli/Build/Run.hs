@@ -61,7 +61,7 @@ import System.Process.Typed (
  )
 import System.Timeout (timeout)
 import WMonad.Cli.Build (
-    BuildEvent (Building, CheckStarted, CheckSucceeded, LogNotKept, LogPathTaken, OldLogNotRemoved, ScriptSkipped, StepStarted, StepSucceeded),
+    BuildEvent (Building, CheckFailedAfter, CheckSlow, CheckStarted, CheckSucceeded, LogNotKept, LogPathTaken, OldLogNotRemoved, ScriptSkipped, StepStarted, StepSucceeded),
     BuildFailure (CannotWrite, CheckFailed, MissingConfig, MissingTool, NoBinary, StepFailed),
     BuildScript (BuildScriptExecutable, BuildScriptNotExecutable, NoBuildScript),
     CheckFailure (CheckGaveNoReport, CheckTimedOut),
@@ -73,6 +73,7 @@ import WMonad.Cli.Build (
     Step (stepArgs, stepTool),
     Tool (BuildScriptTool),
     buildLog,
+    checkIsSlow,
     checkReport,
     checkTimeLimit,
     choose,
@@ -219,9 +220,9 @@ buildWithin limit env report = do
         if made
             then check (slotBinary (layoutFresh layout)) >>= maybe (writing (layoutSlot layout) (replaceSlot layout)) (pure . Left . CheckFailed (slotBinary (layoutFresh layout)))
             else pure (Left (NoBinary route))
-    -- The new WM's check of its config, with its stderr in the build log.
     -- The new WM's check of its config, with its report in a file of its
-    -- own and its stdout and stderr in the build log.
+    -- own and its stdout and stderr in the build log. It reports its time,
+    -- and a warning when it took more than half of its limit.
     check binary = do
         report (CheckStarted binary)
         let written = checkReport (layoutFresh layout)
@@ -236,7 +237,12 @@ buildWithin limit env report = do
             -- The binary could not start: its reason goes in the log.
             Left (err :: IOException) -> Just (CheckGaveNoReport 127 "it could not start") <$ logLine (show err)
         removeQuietly written
-        maybe (report (CheckSucceeded binary seconds)) (const (pure ())) verdict
+        case verdict of
+            Nothing -> report (CheckSucceeded binary seconds)
+            -- Its failure names the limit it ran to.
+            Just (CheckTimedOut _) -> pure ()
+            Just _ -> report (CheckFailedAfter binary seconds)
+        when (checkIsSlow limit seconds) (report (CheckSlow binary seconds limit))
         pure verdict
     checkProcess binary written output =
         setWorkingDir (layoutConfig layout)

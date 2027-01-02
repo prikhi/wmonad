@@ -34,6 +34,7 @@ module WMonad.Cli.Build (
     CheckFailure (..),
     judgeCheck,
     checkTimeLimit,
+    checkIsSlow,
     Failed (..),
     NotKept (..),
     keepsLog,
@@ -249,6 +250,14 @@ data BuildEvent
       CheckStarted FilePath
     | -- | The new WM's check found no error, after this many seconds.
       CheckSucceeded FilePath Double
+    | {- | The new WM's check ended, and the config fails it, after this
+      many seconds.
+      -}
+      CheckFailedAfter FilePath Double
+    | {- | The new WM's check ran this many seconds, more than half of its
+      time limit, the last number ('checkIsSlow').
+      -}
+      CheckSlow FilePath Double Double
     | -- | The build failed, and the last good WM in the slot starts.
       StartingLastGood
     | -- | There is no config to build, and the stock WM starts.
@@ -321,10 +330,18 @@ data CheckFailure
 
 {- | How long the new WM's check may run, in seconds, before the build
 stops it: a config value that never ends, or a main that waits before
-it calls wmonad, would hang the rebuild and the session's start.
+it calls wmonad, would hang the rebuild and the session's start. It is
+fixed, not a config value: at the session's start no config has loaded
+yet, and on mod+q the config under check would set its own guard.
 -}
 checkTimeLimit :: Double
 checkTimeLimit = 10
+
+{- | Whether a check that ran this many seconds, the second number, took
+more than half of its time limit, the first.
+-}
+checkIsSlow :: Double -> Double -> Bool
+checkIsSlow limit seconds = seconds > limit / 2
 
 {- | How the new WM's check went, from its exit code and its report's
 text, or why the report could not be read: nothing for a config that
@@ -406,6 +423,17 @@ describeEvent home layout = \case
         Message Success (stepLine step <> ": done in " <> duration seconds)
     CheckStarted binary -> Message Notice ("checking the config's values: " <> checkLine binary)
     CheckSucceeded binary seconds -> Message Success (checkLine binary <> ": done in " <> duration seconds)
+    CheckFailedAfter binary seconds -> Message Notice (checkLine binary <> ": ended in " <> duration seconds)
+    CheckSlow binary seconds limit ->
+        Message
+            Warning
+            ( checkLine binary
+                <> ": took "
+                <> duration seconds
+                <> ", more than half of its "
+                <> duration limit
+                <> " time limit, past which the build fails. Look for a config value that is slow to compute."
+            )
     StartingLastGood ->
         Message
             Warning

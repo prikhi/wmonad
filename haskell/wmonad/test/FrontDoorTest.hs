@@ -33,7 +33,7 @@ import System.Posix.IO (OpenMode (WriteOnly), closeFd, defaultFileFlags, fdWrite
 import System.Posix.Signals (nullSignal, signalProcess)
 import System.Posix.Types (CPid)
 import System.Process.Typed (createPipe, getStdout, readProcessStdout, setStdout, setWorkingDir, waitExitCode, withProcessTerm)
-import Test.Assert (assertAll, assertContains, assertJust, assertLeft, assertLeft_, assertLength, assertMatch, assertNotContains, assertOne, assertRight, assertRight_, assertThrows, matching, satisfying)
+import Test.Assert (assertAll, assertContains, assertJust, assertLeft, assertLeft_, assertLength, assertMatch, assertNotContains, assertOne, assertPredicate, assertRight, assertRight_, assertThrows, matching, satisfying)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Text.Read (readMaybe)
@@ -221,7 +221,7 @@ buildInWithin limit env = do
 
 -- | Each event, without the seconds a step took.
 withoutTimes :: [BuildEvent] -> [BuildEvent]
-withoutTimes = map (\case StepSucceeded step _ -> StepSucceeded step 0; CheckSucceeded binary _ -> CheckSucceeded binary 0; event -> event)
+withoutTimes = map (\case StepSucceeded step _ -> StepSucceeded step 0; CheckSucceeded binary _ -> CheckSucceeded binary 0; CheckFailedAfter binary _ -> CheckFailedAfter binary 0; event -> event)
 
 -- | A fake ghc that writes a WM where @-o@ says.
 fakeGhc :: FilePath -> IO FilePath
@@ -255,6 +255,7 @@ ghcBuild = withScratch $ \(env, bin) -> do
     doesFileExist (checkReport slot) >>= (@?= False)
     let step = NonEmpty.head (steps GhcRoute layout)
         fresh = slotBinary (layoutFresh layout)
+    -- A quick check reports its time, and no warning that it was slow.
     withoutTimes events @?= [Building GhcRoute, StepStarted step, StepSucceeded step 0, CheckStarted fresh, CheckSucceeded fresh 0]
     readFile (buildLog slot) >>= assertContains "the slot's build log" "$ ghc --make wmonad.hs -threaded -fno-omit-yields"
     doesDirectoryExist (layoutFresh layout) >>= (@?= False)
@@ -572,8 +573,11 @@ buildChecking body (env, bin) = do
     configFile env "wmonad.hs" "main = pure ()"
     old <- earlierWm env
     _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" body)
-    (result, _) <- buildIn env
+    (result, events) <- buildIn env
     failure <- assertLeft "the build whose check fails" result
+    -- A check that ended reports its time, as one that passes does.
+    let fresh = slotBinary (layoutFresh (layoutOf env))
+    assertOne "the time of the check" [binary | CheckFailedAfter binary _ <- events] >>= (@?= fresh)
     -- The old WM stays in the slot.
     readFile old >>= (@?= "old wm")
     failedLog failure @?= Just (layoutFailedLog (layoutOf env))
@@ -629,9 +633,14 @@ checkNeverEnds = withScratch $ \(env, bin) -> do
     let pidFile = envHome env </> "check.pid"
     _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" ("echo $$ > '" <> pidFile <> "'\n" <> standInWm exe neverEndsRole))
     -- A check the build fails to stop fails the test at its own deadline.
-    (result, _) <- withinDeadline (("the check wrote its pid: " <>) . show <$> doesFileExist pidFile) (buildInWithin 1 env)
+    (result, events) <- withinDeadline (("the check wrote its pid: " <>) . show <$> doesFileExist pidFile) (buildInWithin 1 env)
     failure <- assertLeft "the build whose check never ends" result
-    failedWhy failure @?= CheckFailed (slotBinary (layoutFresh (layoutOf env))) (CheckTimedOut 1)
+    let fresh = slotBinary (layoutFresh (layoutOf env))
+    failedWhy failure @?= CheckFailed fresh (CheckTimedOut 1)
+    -- It ran past half its limit, so a warning names its time and the limit.
+    (binary, seconds, limit) <- assertOne "the warning of a slow check" [(slow, took, of') | CheckSlow slow took of' <- events]
+    (binary, limit) @?= (fresh, 1)
+    assertPredicate "the slow check's time" (satisfying "at least its limit" (>= 1)) seconds
     readFile old >>= (@?= "old wm")
     -- The check is gone: the build killed it and waited for it.
     pid <- assertJust "the check's pid" . readMaybe =<< readFile pidFile
@@ -671,6 +680,13 @@ failedCheckMessage = do
     let unreadable = messageText (describeFailure "/home/u" layout (Failed (CheckFailed binary (CheckUnreadable "a line is not hexadecimal")) kept))
     assertContains "the message of a report that does not read" "wrote a report that wmonad cannot read, because a line is not hexadecimal, so the WM that built before stays." unreadable
     messageText (describeEvent "/home/u" layout (CheckStarted binary)) @?= "checking the config's values: /home/u/.local/state/wmonad/generations/new/wmonad --check"
+    messageText (describeEvent "/home/u" layout (CheckFailedAfter binary 0.25)) @?= "/home/u/.local/state/wmonad/generations/new/wmonad --check: ended in 250ms"
+    let slow = describeEvent "/home/u" layout (CheckSlow binary 6.5 10)
+    messageSeverity slow @?= Warning
+    for_ ["--check: took 6s500ms, more than half of its 10s time limit", "a config value that is slow to compute"] $ \fragment ->
+        assertContains "the warning of a slow check" fragment (messageText slow)
+    -- Past half the limit, and only past it, a check is slow.
+    map (checkIsSlow 10) [4.99, 5, 5.01] @?= [False, False, True]
 
 -- | The stand-in role of a WM whose config is 'neverEnds'.
 neverEndsRole :: String
@@ -749,11 +765,11 @@ withoutScratch home = \case
     Aeson.Array values -> Aeson.Array (fmap (withoutScratch home) values)
     other -> other
   where
-    zeroTimes text = case T.breakOn done text of
+    zeroTimes text = foldr (zeroAfter . T.pack) text ["done in ", "ended in "]
+    zeroAfter marker text = case T.breakOn marker text of
         (before, rest)
             | T.null rest -> before
-            | otherwise -> before <> done <> T.pack "0ms" <> zeroTimes (T.dropWhile (/= ' ') (T.drop (T.length done) rest))
-    done = T.pack "done in "
+            | otherwise -> before <> marker <> T.pack "0ms" <> zeroAfter marker (T.dropWhile (/= ' ') (T.drop (T.length marker) rest))
 
 buildJsonCheckFailed :: Assertion
 buildJsonCheckFailed = withScratch $ \scratch@(env, bin) -> do
