@@ -494,9 +494,11 @@ standIns =
 {- | Print the results @buildResult@ words, one ASCII line each, as
 the test of the C locale runs it: a failed build with paths past
 ASCII in its log and message, a failed build whose log and message
-hold a byte that is not UTF-8, a built WM, and no config. Each path
-is as a read under a filesystem encoding that is not UTF-8 gives it:
-its UTF-8 bytes as surrogate escapes, or the byte itself.
+hold a byte that is not UTF-8, a failed build whose message holds a
+literal past ASCII beside a path past ASCII, a built WM, and no
+config. Each path is as a read under a filesystem encoding that is
+not UTF-8 gives it: its UTF-8 bytes as surrogate escapes, or the
+byte itself.
 -}
 buildResultLines :: IO ()
 buildResultLines =
@@ -512,6 +514,10 @@ buildResultLines =
             )
         , Right (cLocaleForm "/home/café/wm")
         , Left (Failed MissingConfig Nothing, Message Failure ("cannot build " <> cLocaleForm "/home/café/config" <> ": no config."))
+        , Left
+            ( Failed (NoBinary GhcRoute) (Just (cLocaleForm "/home/café/logs/build-error.log"))
+            , Message Failure ("cannot write " <> cLocaleForm "/home/café/state" <> " — é: permission denied.")
+            )
         ]
   where
     printLine input = buildResult [cLocaleForm "/home/café/front-door", "stock-wm"] input >>= sayLine . asciiLine
@@ -877,13 +883,15 @@ utf8BytesReadsFilesystemBytes = do
 {- | The results @buildResult@ words under the C locale, whose
 filesystem encoding is @char8@: a path past ASCII in the @log@, the
 @message@ and the @wm@ comes back as written, a byte that is not
-UTF-8 shows as U+FFFD, and each line for @executeFile@ is ASCII.
+UTF-8 shows as U+FFFD, a literal past ASCII in a @message@ beside a
+path past ASCII comes back as written, and each line for
+@executeFile@ is ASCII.
 -}
 buildResultUnderCLocale :: Assertion
 buildResultUnderCLocale = do
     (code, out, _) <- runRole "front-door-build-result" [("LC_ALL", "C"), ("LANG", "C")]
     code @?= ExitSuccess
-    [cafeLine, untextLine, builtLine, noConfigLine] <- pure (lines out)
+    [cafeLine, untextLine, builtLine, noConfigLine, literalLine] <- pure (lines out)
     cafe <- asciiResult cafeLine
     field "result" cafe @?= textField "failed"
     field "log" cafe @?= textField "/home/café/logs/build-error.log"
@@ -898,6 +906,10 @@ buildResultUnderCLocale = do
     field "result" noConfig @?= textField "no-config"
     field "message" noConfig @?= textField "cannot build /home/café/config: no config."
     field "wm" noConfig @?= Just (Aeson.toJSON ["/home/café/front-door", "stock-wm" :: String])
+    literal <- asciiResult literalLine
+    field "result" literal @?= textField "failed"
+    field "log" literal @?= textField "/home/café/logs/build-error.log"
+    field "message" literal @?= textField "cannot write /home/café/state — é: permission denied."
   where
     -- A line is ASCII, and decodes to the value it words.
     asciiResult line = do
