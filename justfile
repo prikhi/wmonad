@@ -517,11 +517,11 @@ coverage:
     # first, and a failed report costs only the per-line section:
     # the totals still print below.
     rm -f coverage/haskell.lcov
-    hpc_lcov_args=()
-    for hpcdir in "${hpcdirs[@]}"; do
-        hpc_lcov_args+=(--hpcdir "${hpcdir#--hpcdir=}")
+    hpc_codecov_args=()
+    for dir in "${dirs[@]}"; do
+        hpc_codecov_args+=(--mix="$dir")
     done
-    if ! cargo run -q --locked -p xtask -- hpc-lcov "$PWD" "$tix" coverage/haskell.lcov "${hpc_lcov_args[@]}"; then
+    if ! hpc-codecov --format=lcov --src="$PWD/haskell/wmonad" --exclude=Paths_wmonad --out=coverage/haskell.lcov "${hpc_codecov_args[@]}" "$tix"; then
         rm -f coverage/haskell.lcov
         echo "coverage: the per-line Haskell report could not be written; the totals go on without it."
     fi

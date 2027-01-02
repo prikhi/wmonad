@@ -80,6 +80,8 @@ _: {
             haskellPackages.fourmolu
             haskellPackages.hlint
             haskellPackages.cabal-gild
+            # The per-line Haskell report of `just coverage`.
+            haskellPackages.hpc-codecov
 
             # Reads cargo's metadata in `just nested`, `just log` and `just msg`.
             pkgs.jq
