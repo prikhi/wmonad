@@ -801,7 +801,8 @@ Its `Facts` holds `nested` and `xwayland` today. Facts for drm-lease and
 HDR are planned with their research tracks (#138, R2, and #137, R1).
 
 Fields for accessibility, input-method preedit and commit, and HDR hints
-are to be reserved in the schema (#59, M1). None is reserved yet.
+are not reserved in the schema. Each comes in a minor version with the
+feature that needs it, since a new field is a minor version anyway.
 Preedit is the text an input method shows while the user is still
 composing it.
 
