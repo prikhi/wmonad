@@ -373,5 +373,10 @@ floatWaitsToLand = do
     [recordMessage r | r <- snd (runLogW (Filter (Through Debug) []) connecting), Field "window" (WindowValue (window 2)) `elem` recordFields r] @?= ["a floating window that waited for an output lands on one and keeps its middle at the same part of it"]
     -- Positive control: window 1, which never floated, lands tiled.
     layerOf (window 1) landed @?= Just TiledLayer
+    -- A restart whose snapshot holds an output lands the waiting float there, with the same record.
+    let snapshot = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floatingOnRight)) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [window 1, window 2]
+        ontoOutput = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names waiting))) snapshot
+    fmap floatRect (floatPlaceOf (window 2) (unlogged ontoOutput)) @?= Just rightFloat
+    [recordMessage r | r <- snd (runLogW (Filter (Through Debug) []) ontoOutput), Field "window" (WindowValue (window 2)) `elem` recordFields r] @?= ["a floating window that waited for an output lands on one and keeps its middle at the same part of it"]
     -- A move to a tag of a connected output places it too, and it floats there.
     fmap (fmap floatRect . floatPlaceOf (window 2)) (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder termTag (window 2) (connectOutput defaultConnection (term :| [www]) left screen waiting))) @?= Right (Just rightFloat)

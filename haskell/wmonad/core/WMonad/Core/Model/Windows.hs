@@ -16,6 +16,7 @@ module WMonad.Core.Model.Windows (
     OpenError (..),
     openWindow,
     placeWaiting,
+    LandedAfter (..),
     floatLanded,
     waitingWindows,
     ChangePropsError (..),
@@ -147,20 +148,35 @@ placeWaiting arrival landing order model = foldM landOne model (waitingInOrder m
   where
     landOne made Waits{waitWindow, waitProps, waitFloat} = case land arrival landing order waitWindow waitProps made of
         Nothing -> pure made
-        Just landed -> maybe (pure landed) (\place -> floatLanded "a floating window that waited for an output lands on one and keeps its middle at the same part of it" waitWindow place landed) waitFloat
+        Just landed -> maybe (pure landed) (\place -> floatLanded Waited waitWindow place landed) waitFloat
 
 {- | Make a window that landed on an output after a restart float there, as
 it floated before. It keeps its middle at the same part of the output it
 landed on, as a float moved to another output does, and its size. Each
-makes one debug record under @wm.core@ with the message, which says why it
-landed. A window that is not placed stays as it is.
+makes one debug record under @wm.core@ that says why it landed. A window
+that is not placed stays as it is.
 -}
-floatLanded :: Text -> WindowId -> FloatPlace -> Model -> LogW Model
-floatLanded message window place model = case IndexedMap.lookup window (modelWindows model) of
+floatLanded :: LandedAfter -> WindowId -> FloatPlace -> Model -> LogW Model
+floatLanded after window place model = case IndexedMap.lookup window (modelWindows model) of
     Just known@Window{windowPlacement = Placed landed} -> do
-        logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (homeOutput landed)))] message
+        logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (homeOutput landed)))] (landedMessage after)
         pure (putWindow window known{windowPlacement = Placed landed{homeFloat = Just place}} model)
     _ -> pure model
+
+-- | Why a window that floated before a restart lands on an output again.
+type LandedAfter :: Type
+data LandedAfter
+    = -- | The output it floated on is gone.
+      OutputGone
+    | -- | It waited for an output, and may land on the one it floated on.
+      Waited
+    deriving stock (Eq, Show)
+
+-- | The message of a landing's record.
+landedMessage :: LandedAfter -> Text
+landedMessage = \case
+    OutputGone -> "a floating window whose output is gone lands on another output and keeps its middle at the same part of it"
+    Waited -> "a floating window that waited for an output lands on one and keeps its middle at the same part of it"
 
 -- | The windows that wait for an output, the one that opened first first.
 waitingWindows :: Model -> [WindowId]

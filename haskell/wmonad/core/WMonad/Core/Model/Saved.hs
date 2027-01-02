@@ -75,7 +75,7 @@ import WMonad.Core.Model.Stored (
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, mkOutputId, mkTagName, outputIdText, tagNameText)
 import WMonad.Core.Model.Window (WindowId, windowIdFromWire, windowIdToWire)
-import WMonad.Core.Model.Windows (floatLanded, openWindow, propsOf, windowIds)
+import WMonad.Core.Model.Windows (LandedAfter (OutputGone, Waited), floatLanded, openWindow, propsOf, windowIds)
 import WMonad.Core.NonEmptyMap (NonEmptyMap)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Core.PointedMap (PointedMap)
@@ -387,10 +387,15 @@ restoreSaved arrival landing order names saved model = withLayouts <$> foldM rel
     reland built (w, props) = floatAgain w (fromRight built (openWindow arrival landing order w props built))
     {- A window that floated, on an output that is gone or while it waited,
     floats again where it landed, or waits on with its float. -}
-    floatAgain w built = case (savedFloat =<< Map.lookup w (savedWindows saved), IndexedMap.lookup w (modelWindows built)) of
-        (Just place, Just known@Window{windowPlacement = Waiting n _}) -> pure (putWindow w known{windowPlacement = Waiting n (Just place)} built)
-        (Just place, Just _) -> floatLanded "a floating window whose output is gone lands on another output and keeps its middle at the same part of it" w place built
+    floatAgain w built = case (Map.lookup w (savedWindows saved), IndexedMap.lookup w (modelWindows built)) of
+        (Just savedAs, Just known)
+            | Just place <- savedFloat savedAs -> case windowPlacement known of
+                Waiting n _ -> pure (putWindow w known{windowPlacement = Waiting n (Just place)} built)
+                Placed _ -> floatLanded (landedAfter savedAs) w place built
         _ -> pure built
+    landedAfter = \case
+        Placed _ -> OutputGone
+        Waiting _ _ -> Waited
     savedFloat = \case
         Placed Home{homeFloat} -> homeFloat
         Waiting _ floated -> floated
