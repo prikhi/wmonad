@@ -53,9 +53,9 @@ Outside contributors claim an issue with a draft pull request that has
   changes.
 - **Give each behavior a source.** A behavior is something a user sees,
   such as what a key does, where a window lands, a default or a policy.
-  Its source is an ADR, an issue that states the behavior outright, or
-  the owner's ruling. A behavior with no source is a question for the
-  owner, as below.
+  Its source is an ADR, a line of `docs/architecture.md` or a rule file,
+  an issue that states the behavior outright, or the owner's ruling. A
+  behavior with no source is a question for the owner, as below.
 - **Read what wmonad replaces.** Before you pick a default, read how
   xmonad and awesome behave today, in their source. Read the owner's
   public configs of both as well. An ADR or a ruling wins where they
@@ -92,6 +92,13 @@ Outside contributors claim an issue with a draft pull request that has
   names, a behavior with no source and changes to an accepted ADR are
   such questions.
   ADRs are the one-page decision records in `docs/adr/`.
+- **Before you ask:** search the rule files, `docs/architecture.md` and
+  the ADRs for the line that decides it. When one does, follow it and
+  cite it instead of asking.
+- **A ruling covers its edits:** a ruling also covers the mechanical edits
+  it needs. For example, the owner rules that a module may be imported only
+  from its own tree. That ruling also covers the check's self-test case
+  for the rule. Make such edits without asking again.
 - **While you wait for the answer:** you may add `S-needs-owner` to mark
   the issue as waiting. Remove the label when the owner answers, and
   record the answer in the issue.

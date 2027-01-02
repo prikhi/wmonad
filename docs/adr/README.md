@@ -24,11 +24,13 @@ makes it.
    or the tripwire: the event that reopens the decision. The ADR stays
    Proposed until the spike reports.
 6. Name no person. Write "the owner" or "a contributor" instead.
-7. Do not keep a list that grows after the decision up to date, such as
+7. Name each thing by what it is, and define a term in the sentence that
+   first uses it (`docs/agents/docs-style.md`).
+8. Do not keep a list that grows after the decision up to date, such as
    every check or every crate. Name where the live list is: the code, or
    the command that prints it. A list of how things stood when the
    decision was made says so.
-8. Open a pull request. The ADR may come with the code it decides.
+9. Open a pull request. The ADR may come with the code it decides.
 
 `xtask check adr` refuses an ADR that lacks a section, has an empty
 Evidence or Alternatives section, or has a status this page does not

@@ -16,7 +16,7 @@ Code that needs `unsafe` lives in its own small crate, `wmonad-backend`.
 | `wmonad-text`       | text drawing: bitmap fonts pixel-exact, outline fonts         | forbidden        |
 | `wmonad-test-support` | the compositor tests' shared support, a dev-dependency only | forbidden        |
 | `test-assert`       | the tests' assertions, which depend on no wmonad crate        | forbidden        |
-| `xtask`             | the schema code generator and repository checks               | forbidden        |
+| `xtask`             | the code generators, the repository checks and the CI helper tasks that are no checks | forbidden |
 | `check-engine`      | runs xtask's registry of checks: lists their files, reports, writes the hooks file; depends on no wmonad crate | forbidden |
 | `check-engine-test-support` | the checks' shared test support, a dev-dependency only | forbidden |
 

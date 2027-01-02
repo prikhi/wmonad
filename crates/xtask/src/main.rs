@@ -1,4 +1,5 @@
-//! Repository tasks: the schema code generator and repository checks.
+//! Repository tasks: the code generators, the repository checks and CI's
+//! helper tasks that are no checks.
 //!
 //! `xtask check` runs the checks of the registry (ADR 0037), and `xtask
 //! check NAME` runs one.
