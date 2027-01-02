@@ -1,15 +1,18 @@
-//! The Rust lines whose coverage differs between a base and a branch.
+//! The lines whose coverage differs between a base and a branch.
 //!
-//! `just coverage` writes each side's per-line report as
-//! `coverage/rust.lcov`. This task reads both reports and the diff
-//! between the base and the working tree, then lists the lines that
-//! differ: inside the diff, the new lines no test reaches, and
-//! outside it, the lines hit on one side only. A side with no
-//! report gives one line that says the comparison cannot run.
+//! `just coverage` writes each side's per-line reports as
+//! `coverage/rust.lcov` and `coverage/haskell.lcov`. This task
+//! reads both languages' reports and the diff between the base
+//! and the working tree, then lists the lines that differ in
+//! each language: inside the diff, the new lines no test
+//! reaches, and outside it, the lines hit on one side only. A
+//! language with a side that has no report, or a report that
+//! does not parse, gives one line that says the comparison
+//! cannot run for it, and the other language still prints.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use thiserror::Error;
 
@@ -41,15 +44,6 @@ pub(crate) enum CoverageError {
     /// A file could not be read.
     #[error(transparent)]
     Read(#[from] ReadError),
-    /// A per-line report does not parse.
-    #[error("{path}: {source}")]
-    Lcov {
-        /// The report that does not parse.
-        path: PathBuf,
-        /// What is wrong with it.
-        #[source]
-        source: LcovError,
-    },
     /// A diff header whose path cannot be read as written.
     #[error("{source}")]
     Diff {
@@ -57,6 +51,54 @@ pub(crate) enum CoverageError {
         #[source]
         source: QuotedPathError,
     },
+}
+
+/// One language's per-line report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Language {
+    /// Rust, from llvm-cov's `coverage/rust.lcov`.
+    Rust,
+    /// Haskell, from hpc's `coverage/haskell.lcov`.
+    Haskell,
+}
+
+impl Language {
+    /// The report's file name under `coverage/`.
+    const fn file(self) -> &'static str {
+        match self {
+            Self::Rust => "rust.lcov",
+            Self::Haskell => "haskell.lcov",
+        }
+    }
+
+    /// The source files' extension, as git spells it.
+    const fn extension(self) -> &'static str {
+        match self {
+            Self::Rust => "rs",
+            Self::Haskell => "hs",
+        }
+    }
+
+    /// The language's name in the report's heading.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Rust => "Rust",
+            Self::Haskell => "Haskell",
+        }
+    }
+
+    /// The sentence under the heading that says what a line
+    /// counts.
+    const fn counting(self) -> &'static str {
+        match self {
+            Self::Rust => {
+                "A line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\n"
+            }
+            Self::Haskell => {
+                "A line counts when any hpc box that starts on it ran, so an expressions total above can move with no line listed.\n"
+            }
+        }
+    }
 }
 
 /// The lines whose coverage differs, by path from the checkout root.
@@ -79,17 +121,17 @@ impl Comparison {
     /// in CI it is the merge commit. When `base_moved` holds, the
     /// base is no ancestor of this branch, so the report says
     /// that its newer lines count as this diff.
-    pub(crate) fn render(&self, base: &str, base_moved: bool) -> String {
-        let mut text =
-            format!("== Rust lines whose coverage differs between {base} and this branch\n");
+    pub(crate) fn render(&self, base: &str, base_moved: bool, language: Language) -> String {
+        let mut text = format!(
+            "== {} lines whose coverage differs between {base} and this branch\n",
+            language.name()
+        );
         if base_moved {
             text.push_str(
                 "The base is not an ancestor of this branch, so lines the base changed since the branch point count as this diff. Merge the base first to see the pull request's view.\n",
             );
         }
-        text.push_str(
-            "A line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\n",
-        );
+        text.push_str(language.counting());
         section(
             &mut text,
             "In this pull request's diff, not covered",
@@ -160,29 +202,48 @@ fn format_lines(lines: &BTreeSet<usize>) -> String {
 /// The per-line comparison of `branch`, the checkout being reported,
 /// against the checkout `base_dir` measured for `base`, an exact
 /// commit. The diff runs between `base` and the branch's working
-/// tree.
+/// tree. Each language compares on its own, Rust first: a
+/// language whose side has no report, or a report that does not
+/// parse, gives its one line that says the comparison cannot run
+/// for it, and the other language still prints.
 ///
 /// # Errors
 ///
-/// Fails when git fails, a report cannot be read, or a report does
-/// not parse. It also fails when a `--- `, `+++ `, `rename from` or
-/// `rename to` header in the diff still hides its path. A report
-/// that is not there is no error: the result is the one line that
-/// says the comparison cannot run.
+/// Fails when git fails, a report cannot be read, or a `--- `,
+/// `+++ `, `rename from` or `rename to` header in a diff still
+/// hides its path.
 pub(crate) fn run(branch: &Path, base_dir: &Path, base: &str) -> Result<String, CoverageError> {
-    let base_path = base_dir.join("coverage/rust.lcov");
-    let Some(base_text) = read_if_any(&base_path)? else {
-        return Ok(
-            "The per-line comparison cannot run: the base side has no coverage/rust.lcov.\n"
-                .to_owned(),
-        );
+    let mut text = String::new();
+    text.push_str(&compare_language(branch, base_dir, base, Language::Rust)?);
+    text.push_str(&compare_language(
+        branch,
+        base_dir,
+        base,
+        Language::Haskell,
+    )?);
+    Ok(text)
+}
+
+/// One language's per-line comparison, as `run` reports it.
+///
+/// # Errors
+///
+/// Fails when git fails, a report cannot be read, or a diff
+/// header still hides its path. A report that is not there, or
+/// that does not parse, is the one line that says the
+/// comparison cannot run for this language.
+fn compare_language(
+    branch: &Path,
+    base_dir: &Path,
+    base: &str,
+    language: Language,
+) -> Result<String, CoverageError> {
+    let file = language.file();
+    let Some(base_text) = read_if_any(&base_dir.join("coverage").join(file))? else {
+        return Ok(no_report(language, "the base side"));
     };
-    let branch_path = branch.join("coverage/rust.lcov");
-    let Some(branch_text) = read_if_any(&branch_path)? else {
-        return Ok(
-            "The per-line comparison cannot run: this branch has no coverage/rust.lcov.\n"
-                .to_owned(),
-        );
+    let Some(branch_text) = read_if_any(&branch.join("coverage").join(file))? else {
+        return Ok(no_report(language, "this branch"));
     };
     let base_root = git_stdout(base_dir, &["rev-parse", "--show-toplevel"])?
         .trim()
@@ -190,37 +251,54 @@ pub(crate) fn run(branch: &Path, base_dir: &Path, base: &str) -> Result<String, 
     let branch_root = git_stdout(branch, &["rev-parse", "--show-toplevel"])?
         .trim()
         .to_owned();
-    let base_cov = parse_lcov(&base_text, &base_root).map_err(|source| CoverageError::Lcov {
-        path: base_path.clone(),
-        source,
-    })?;
-    let branch_cov =
-        parse_lcov(&branch_text, &branch_root).map_err(|source| CoverageError::Lcov {
-            path: branch_path.clone(),
-            source,
-        })?;
-    let diff = git_stdout(branch, &diff_args(&["-M", base, "--", "*.rs"]))?;
-    let untracked = untracked_rust(branch)?;
+    let Ok(base_cov) = parse_lcov(&base_text, &base_root) else {
+        return Ok(unparsable(language, "the base side"));
+    };
+    let Ok(branch_cov) = parse_lcov(&branch_text, &branch_root) else {
+        return Ok(unparsable(language, "this branch"));
+    };
+    let diff = git_stdout(
+        branch,
+        &diff_args(&["-M", base, "--", &format!("*.{}", language.extension())]),
+    )?;
+    let untracked = untracked_for(branch, language.extension())?;
     let base_label = git_stdout(branch, &["rev-parse", "--short", base])?
         .trim()
         .to_owned();
     let diff = parse_diff(&diff).map_err(|source| CoverageError::Diff { source })?;
     let found = compare(&base_cov, &branch_cov, &diff, &untracked);
     let base_moved = !is_ancestor(branch, base)?;
-    Ok(found.render(&base_label, base_moved))
+    Ok(found.render(&base_label, base_moved, language))
 }
 
-/// The Rust files the branch has but git does not know, as paths
-/// from the repository root. A file measured but not committed
-/// counts as wholly added.
+/// The one line a language with no report on one side gives.
+fn no_report(language: Language, side: &str) -> String {
+    format!(
+        "The per-line comparison cannot run: {side} has no coverage/{}.\n",
+        language.file()
+    )
+}
+
+/// The one line a language with a report that does not parse on
+/// one side gives.
+fn unparsable(language: Language, side: &str) -> String {
+    format!(
+        "The per-line comparison cannot run: {side}'s coverage/{} does not parse.\n",
+        language.file()
+    )
+}
+
+/// The files of `extension` that the branch has but git does not
+/// know, as paths from the repository root. A file measured but
+/// not committed counts as wholly added.
 ///
 /// # Errors
 ///
 /// Fails when git cannot list the untracked files.
-fn untracked_rust(dir: &Path) -> Result<Vec<String>, GitError> {
+fn untracked_for(dir: &Path, extension: &str) -> Result<Vec<String>, GitError> {
     Ok(untracked(dir)?
         .into_iter()
-        .filter(|path| has_extension(path, "rs"))
+        .filter(|path| has_extension(path, extension))
         .collect())
 }
 
@@ -656,14 +734,22 @@ mod tests {
     #[test]
     fn empty_lists_print_none() {
         assert_eq!(
-            Comparison::default().render("abc1234", false),
+            Comparison::default().render("abc1234", false, Language::Rust),
             "== Rust lines whose coverage differs between abc1234 and this branch\nA line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\nIn this pull request's diff, not covered (0):\n  (none)\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\n"
         );
     }
 
     #[test]
+    fn haskell_lists_print_under_the_haskell_heading() {
+        assert_eq!(
+            Comparison::default().render("abc1234", false, Language::Haskell),
+            "== Haskell lines whose coverage differs between abc1234 and this branch\nA line counts when any hpc box that starts on it ran, so an expressions total above can move with no line listed.\nIn this pull request's diff, not covered (0):\n  (none)\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\n"
+        );
+    }
+
+    #[test]
     fn a_moved_base_prints_its_line_under_the_heading() {
-        let text = Comparison::default().render("abc1234", true);
+        let text = Comparison::default().render("abc1234", true, Language::Rust);
         assert_starts_with!(
             "the rendered report",
             "== Rust lines whose coverage differs between abc1234 and this branch\nThe base is not an ancestor of this branch, so lines the base changed since the branch point count as this diff. Merge the base first to see the pull request's view.\nA line counts when any code on it ran",
@@ -1059,7 +1145,7 @@ mod tests {
         assert_contains!(
             "the rendered report",
             "In this pull request's diff, not covered (7):\n  crates/x.rs: 190-193, 195-196, 200\n",
-            &comparison.render("abc1234", false)
+            &comparison.render("abc1234", false, Language::Rust)
         );
     }
 
@@ -1071,7 +1157,7 @@ mod tests {
             branch_only: BTreeMap::new(),
         };
         assert_eq!(
-            comparison.render("abc1234", false),
+            comparison.render("abc1234", false, Language::Rust),
             "== Rust lines whose coverage differs between abc1234 and this branch\nA line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\nIn this pull request's diff, not covered (2):\n  crates/a.rs: 2\n  crates/z.rs: 1\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\n"
         );
     }
@@ -1099,28 +1185,49 @@ mod tests {
     }
 
     #[test]
-    fn waits_a_run_with_a_malformed_base_report_is_an_error_naming_the_base() {
+    fn waits_a_run_with_a_malformed_base_report_says_so_and_still_prints_the_other_language() {
         let (repo, base) = one_commit_repo();
         let base_dir = crate::support::empty_base_dir();
         crate::support::write_file(&base_dir.path().join("coverage/rust.lcov"), "DA:1,1\n");
         crate::support::write_file(&repo.path().join("coverage/rust.lcov"), "");
-        let err = assert_err!(
+        // Positive control: the Haskell side parses on both
+        // sides, so it prints its (empty) lists.
+        crate::support::write_lcov(base_dir.path(), "haskell.lcov", &[]);
+        crate::support::write_lcov(repo.path(), "haskell.lcov", &[]);
+        let found = assert_ok!(
             "the run with a malformed base report",
             run(repo.path(), base_dir.path(), &base)
         );
         assert_contains!(
-            "the error",
-            &base_dir
-                .path()
-                .join("coverage/rust.lcov")
-                .display()
-                .to_string(),
-            &err.to_string()
+            "the run's report",
+            "The per-line comparison cannot run: the base side's coverage/rust.lcov does not parse.\n",
+            &found
         );
         assert_contains!(
-            "the error",
-            "line 1: DA: outside a file record",
-            &err.to_string()
+            "the run's report",
+            "== Haskell lines whose coverage differs between",
+            &found
+        );
+    }
+
+    #[test]
+    fn waits_a_run_counts_an_untracked_haskell_file_as_wholly_added() {
+        let (repo, base) = one_commit_repo();
+        let base_dir = crate::support::measured_out(
+            &repo,
+            "haskell.lcov",
+            &[],
+            &[("haskell/wmonad/Spike.hs", &[(1, 0)])],
+        );
+        crate::support::write_file(&repo.path().join("haskell/wmonad/Spike.hs"), "x\n");
+        let found = assert_ok!(
+            "the run with an untracked Haskell file",
+            run(repo.path(), base_dir.path(), &base)
+        );
+        assert_contains!(
+            "the run's report",
+            "In this pull request's diff, not covered (1):\n  haskell/wmonad/Spike.hs: 1\n",
+            &found
         );
     }
 

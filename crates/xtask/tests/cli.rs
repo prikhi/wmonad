@@ -11,7 +11,9 @@ use std::process::{Command, Output};
 
 use std::path::Path;
 
-use support::{Repo, branch, hide, measured_base, measured_out, tree, without_git_env, write_file};
+use support::{
+    Repo, branch, hide, measured_base, measured_out, tree, without_git_env, write_file, write_lcov,
+};
 use test_assert::{
     assert_contains, assert_ends_with, assert_exit, assert_not_contains, assert_starts_with,
 };
@@ -729,10 +731,10 @@ fn measured_run(
 }
 
 /// The report a change to line 2 of `crates/x.rs` gives, for the
-/// base `base_short`.
+/// base `base_short`, with no Haskell report on either side.
 fn lines_report(base_short: &str) -> String {
     format!(
-        "== Rust lines whose coverage differs between {base_short} and this branch\nA line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\nIn this pull request's diff, not covered (1):\n  crates/x.rs: 2\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\n"
+        "== Rust lines whose coverage differs between {base_short} and this branch\nA line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\nIn this pull request's diff, not covered (1):\n  crates/x.rs: 2\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\nThe per-line comparison cannot run: the base side has no coverage/haskell.lcov.\n"
     )
 }
 
@@ -765,7 +767,7 @@ fn waits_coverage_diff_says_so_when_the_branch_has_no_lcov() {
     assert_exit!("the run with no branch report", 0, &out);
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "The per-line comparison cannot run: this branch has no coverage/rust.lcov.\n"
+        "The per-line comparison cannot run: this branch has no coverage/rust.lcov.\nThe per-line comparison cannot run: the base side has no coverage/haskell.lcov.\n"
     );
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
 }
@@ -813,24 +815,18 @@ fn waits_coverage_diff_fails_when_a_report_cannot_be_read() {
 }
 
 #[test]
-fn waits_coverage_diff_fails_when_a_report_is_malformed() {
+fn waits_coverage_diff_says_so_when_a_report_is_malformed() {
     let repo = Repo::init();
     repo.commit(&[("crates/x.rs", "one\n")], "base");
     let base_dir = measured_base("rust.lcov");
     write_file(&repo.path().join("coverage/rust.lcov"), "DA:1,1\n");
     let out = coverage_diff_in(repo.path(), base_dir.path(), "master");
-    assert_exit!("the run with a malformed branch report", 2, &out);
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
-    assert_starts_with!(
-        "what the run printed as errors",
-        "coverage-diff: could not run: ",
-        &String::from_utf8_lossy(&out.stderr)
+    assert_exit!("the run with a malformed branch report", 0, &out);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "The per-line comparison cannot run: this branch's coverage/rust.lcov does not parse.\nThe per-line comparison cannot run: the base side has no coverage/haskell.lcov.\n"
     );
-    assert_contains!(
-        "what the run printed as errors",
-        "line 1: DA: outside a file record",
-        &String::from_utf8_lossy(&out.stderr)
-    );
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
 }
 
 #[test]
@@ -843,9 +839,80 @@ fn waits_coverage_diff_says_so_when_the_base_has_no_lcov() {
     assert_exit!("the run with no base report", 0, &out);
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "The per-line comparison cannot run: the base side has no coverage/rust.lcov.\n"
+        "The per-line comparison cannot run: the base side has no coverage/rust.lcov.\nThe per-line comparison cannot run: the base side has no coverage/haskell.lcov.\n"
     );
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+}
+
+#[test]
+fn waits_coverage_diff_lists_both_languages() {
+    let repo = Repo::init();
+    repo.commit(
+        &[
+            ("crates/x.rs", "one\ntwo\n"),
+            ("haskell/wmonad/Spike.hs", "one\ntwo\n"),
+        ],
+        "base",
+    );
+    let base = repo.head();
+    let base_short = head_short(&repo);
+    repo.commit(
+        &[
+            ("crates/x.rs", "one\nchanged\n"),
+            ("haskell/wmonad/Spike.hs", "one\nchanged\n"),
+        ],
+        "change",
+    );
+    let base_dir = measured_out(
+        &repo,
+        "rust.lcov",
+        &[("crates/x.rs", &[(1, 1), (2, 1)])],
+        &[("crates/x.rs", &[(1, 1), (2, 0)])],
+    );
+    write_lcov(
+        base_dir.path(),
+        "haskell.lcov",
+        &[("haskell/wmonad/Spike.hs", &[(1, 1), (2, 1)])],
+    );
+    write_lcov(
+        repo.path(),
+        "haskell.lcov",
+        &[("haskell/wmonad/Spike.hs", &[(1, 1), (2, 0)])],
+    );
+    let out = coverage_diff_in(repo.path(), base_dir.path(), &base);
+    assert_exit!("the run with both languages", 0, &out);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!(
+            "== Rust lines whose coverage differs between {base_short} and this branch\nA line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\nIn this pull request's diff, not covered (1):\n  crates/x.rs: 2\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\n== Haskell lines whose coverage differs between {base_short} and this branch\nA line counts when any hpc box that starts on it ran, so an expressions total above can move with no line listed.\nIn this pull request's diff, not covered (1):\n  haskell/wmonad/Spike.hs: 2\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\n"
+        )
+    );
+}
+
+#[test]
+fn waits_coverage_diff_prints_haskell_when_the_rust_report_is_missing() {
+    let repo = Repo::init();
+    repo.commit(&[("haskell/wmonad/Spike.hs", "one\ntwo\n")], "base");
+    let base = repo.head();
+    repo.commit(&[("haskell/wmonad/Spike.hs", "one\nchanged\n")], "change");
+    let base_dir = measured_out(
+        &repo,
+        "haskell.lcov",
+        &[("haskell/wmonad/Spike.hs", &[(1, 1), (2, 1)])],
+        &[("haskell/wmonad/Spike.hs", &[(1, 1), (2, 0)])],
+    );
+    let out = coverage_diff_in(repo.path(), base_dir.path(), &base);
+    assert_exit!("the run with no Rust report", 0, &out);
+    assert_contains!(
+        "the run with no Rust report",
+        "The per-line comparison cannot run: the base side has no coverage/rust.lcov.\n",
+        &String::from_utf8_lossy(&out.stdout)
+    );
+    assert_contains!(
+        "the run with no Rust report",
+        "In this pull request's diff, not covered (1):\n  haskell/wmonad/Spike.hs: 2\n",
+        &String::from_utf8_lossy(&out.stdout)
+    );
 }
 
 #[test]
