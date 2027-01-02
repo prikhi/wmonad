@@ -371,8 +371,7 @@ restartRecords :: Assertion
 restartRecords = do
     let dp = outputNamed "DP-1"
         two = TagId dp (tagNamed "2")
-        step kind model = fst (unlogged (update defaultConfig (Event (Time 5) kind) model))
-        before = valid (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder two (window 1) (step (WindowOpened (window 1) (plainProps "one")) (step (OutputConnected dp (Rect 0 0 1920 1080)) emptyModel))))
+        before = valid (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder two (window 1) (fst (updateUnlogged defaultConfig (Event (Time 5) (WindowOpened (window 1) (plainProps "one"))) (fst (updateUnlogged defaultConfig (Event (Time 5) (OutputConnected dp (Rect 0 0 1920 1080))) emptyModel))))))
         ((after, _), records) = runLogW (Filter (Through Debug) []) (run defaultConfig emptyModel [Event (Time 5) (OutputConnected dp (Rect 0 0 1920 1080)), Event (Time 5) (WindowOpened (window 1) (plainProps "one")), Event (Time 5) (StateRestored (savedState defaultConfig before))])
     tagsOf (window 1) after @?= Just (two :| [])
     map recordFacts records @?= [(Debug, "wm.core", [Field "output" (TextValue "DP-1"), Field "tag" (TextValue "1")]), (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "DP-1"), Field "tags" (TextValue "1")]), (Debug, "wm.core", [Field "output" (TextValue "DP-1"), Field "tag" (TextValue "1")]), (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "DP-1"), Field "tags" (TextValue "2")])]
@@ -387,8 +386,7 @@ restartReturnsSeveralTags :: Assertion
 restartReturnsSeveralTags = do
     let dp = outputNamed "DP-1"
         two = TagId dp (tagNamed "2")
-        step kind model = fst (unlogged (update defaultConfig (Event (Time 5) kind) model))
-        beforeOpened = step (WindowOpened (window 1) (plainProps "one")) (step (OutputConnected dp (Rect 0 0 1920 1080)) emptyModel)
+        beforeOpened = fst (updateUnlogged defaultConfig (Event (Time 5) (WindowOpened (window 1) (plainProps "one"))) (fst (updateUnlogged defaultConfig (Event (Time 5) (OutputConnected dp (Rect 0 0 1920 1080))) emptyModel)))
         before = valid (unlogged (toggleTag defaultArrival focusNeighbor byShownOrder two (window 1) beforeOpened))
         ((after, _), records) = runLogW (Filter (Through Debug) []) (run defaultConfig emptyModel [Event (Time 5) (OutputConnected dp (Rect 0 0 1920 1080)), Event (Time 5) (WindowOpened (window 1) (plainProps "one")), Event (Time 5) (StateRestored (savedState defaultConfig before))])
     tagsOf (window 1) after @?= Just (TagId dp (tagNamed "1") :| [two])
