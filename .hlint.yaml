@@ -42,6 +42,7 @@
     - {name: [WMonad.Cli.Control.Internal, WMonad.Cli.Control.Internal.**], within: [WMonad.Cli.Control, WMonad.Cli.Control.**]}
     - {name: [WMonad.Core.Model.Base.Internal, WMonad.Core.Model.Base.Internal.**], within: [WMonad.Core.Model.Base, WMonad.Core.Model.Base.**]}
     - {name: [WMonad.Core.Internal, WMonad.Core.Internal.**], within: [WMonad.Core, WMonad.Core.**]}
+    - {name: [WMonad.Core.Act.Internal, WMonad.Core.Act.Internal.**], within: [WMonad.Core.Act, WMonad.Core.Act.**]}
 
 # Hand-written checks that a Test.Assert helper says better: the helper
 # names the value and what was expected (docs/agents/testing.md). Each

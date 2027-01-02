@@ -1,8 +1,7 @@
-{-# LANGUAGE RoleAnnotations #-}
-
 {- | The types at the root of the core, in one module so that they can
 name each other: the config, the commands for the compositor, and the
-monad that config actions run in ("WMonad.Core.Act"). "WMonad.Core" and
+type of the actions that a config binds ("WMonad.Core.Act"), whose
+inside is in "WMonad.Core.Act.Internal". "WMonad.Core" and
 "WMonad.Core.Act" re-export them. Only the core's own modules import
 this one.
 -}
@@ -16,21 +15,19 @@ module WMonad.Core.Internal (
     Effect (..),
 
     -- * Actions
-    Act (..),
-    Seen (..),
-    Done (..),
+    Act,
 ) where
 
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 import GHC.Generics (Generic)
+import WMonad.Core.Act.Type (ActOf)
 import WMonad.Core.Budget (FaultBudget, StepBudget)
 import WMonad.Core.ConfigCode (ConfigCode, Slot, codePlace)
 import WMonad.Core.Key (Key)
 import WMonad.Core.Layout (Borders, Layout, Point, Rect, Tiling)
-import WMonad.Core.Log (Filter, LogRecord, Logs (emit, thresholdOf), thresholdFor)
-import WMonad.Core.Model (Arrival, Connection, Departure, Landing, Model, OutputOrder, Refocus, ViewOrder)
+import WMonad.Core.Model (Arrival, Connection, Departure, Landing, OutputOrder, Refocus, ViewOrder)
 import WMonad.Core.Model.Tag (TagName)
 import WMonad.Core.Model.Window (WindowId)
 import WMonad.Core.Pointer (FocusClick, FocusStyle, Warp)
@@ -167,50 +164,10 @@ data Effect
     deriving stock (Eq, Show)
 
 {- | A config action that gives @a@. It sees the config and the log
-filter, and keeps the model, the commands it queued and its records,
-newest first.
+filter, and keeps the model, the commands it queued and its records.
+Its inside is in "WMonad.Core.Act.Internal", and this module sees only
+the type ("WMonad.Core.Act.Type"), so only "WMonad.Core.Act" can build
+or run one.
 -}
 type Act :: Type -> Type
-
-type role Act representational
-newtype Act a = Act (Seen -> Done -> (Done, a))
-
--- | What an action sees and never changes.
-type Seen :: Type
-data Seen = Seen
-    { seenConfig :: Config
-    -- ^ The config the WM runs.
-    , seenFilter :: !Filter
-    -- ^ The session's log filter.
-    }
-
--- | What an action has done so far.
-type Done :: Type
-data Done = Done
-    { doneModel :: Model
-    -- ^ Lazy, so reading only the commands or the records forces no model.
-    , doneEffects :: [Effect]
-    -- ^ Newest first.
-    , doneRecords :: [LogRecord]
-    -- ^ Newest first.
-    }
-
-instance Functor Act where
-    fmap f (Act run) = Act (\seen done -> fmap f (run seen done))
-
-instance Applicative Act where
-    pure x = Act (\_ done -> (done, x))
-    Act runF <*> Act runX = Act $ \seen done ->
-        let (afterF, f) = runF seen done
-            (afterX, x) = runX seen afterF
-         in (afterX, f x)
-
-instance Monad Act where
-    Act run >>= next = Act $ \seen done ->
-        let (after, x) = run seen done
-            Act runNext = next x
-         in runNext seen after
-
-instance Logs Act where
-    thresholdOf from = Act (\seen done -> (done, thresholdFor (seenFilter seen) from))
-    emit record = Act (\_ done -> (done{doneRecords = record : doneRecords done}, ()))
+type Act = ActOf Config Effect

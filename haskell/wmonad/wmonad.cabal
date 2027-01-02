@@ -74,6 +74,8 @@ library core
   exposed-modules:
     WMonad.Core
     WMonad.Core.Act
+    WMonad.Core.Act.Internal
+    WMonad.Core.Act.Type
     WMonad.Core.Budget
     WMonad.Core.ChoiceName
     WMonad.Core.ConfigCode

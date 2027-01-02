@@ -22,7 +22,8 @@ module WMonad.Core.Act (
 
 import Data.Kind (Type)
 import WMonad.Core (focusRaise)
-import WMonad.Core.Internal (Act (Act), Config, Done (Done, doneEffects, doneModel, doneRecords), Effect, Seen (Seen, seenConfig, seenFilter))
+import WMonad.Core.Act.Internal (ActOf (Act), Done (Done, doneEffects, doneModel, doneRecords), Seen (Seen, seenConfig, seenFilter))
+import WMonad.Core.Internal (Act, Config, Effect)
 import WMonad.Core.Log (Filter, LogRecord)
 import WMonad.Core.Model (Model)
 
