@@ -29,7 +29,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (createNamedPipe)
 import System.Posix.IO (OpenMode (WriteOnly), closeFd, defaultFileFlags, fdWrite, openFd)
 import System.Process.Typed (createPipe, getStdout, readProcessStdout, setStdout, setWorkingDir, waitExitCode, withProcessTerm)
-import Test.Assert (assertContains, assertLeft, assertLeft_, assertMatch, assertNotContains, assertRight, assertRight_, matching)
+import Test.Assert (assertAll, assertContains, assertLeft, assertLeft_, assertMatch, assertNotContains, assertOne, assertRight, assertRight_, matching, satisfying)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import WMonad.Cli (Backend (Nested), Command (Start), parseCommand, stockWmRole)
@@ -780,22 +780,18 @@ holds a measured duration, so the test decodes it and checks its fields.
 startedFailedWith :: (HasCallStack) => FilePath -> [String] -> FilePath -> Assertion
 startedFailedWith compositor wm logPath = do
     self <- getExecutablePath
-    [call] <- fakeToolCalls compositor
+    call <- assertOne "the fake compositor's calls" =<< fakeToolCalls compositor
     let (headArgs, rest) = splitAt 4 (callArgs call)
         (lineAndWm, wmArgs) = splitAt 2 rest
     headArgs @?= ["--nested", "--build", self, "--build-failed"]
-    line <- case lineAndWm of
-        [line, "--wm"] -> pure line
-        other -> fail ("the failed result before --wm: Got " <> show other)
+    line <- assertMatch "the failed result before --wm" (matching "the failed result and --wm" (\case [line, "--wm"] -> Just line; _ -> Nothing)) lineAndWm
     wmArgs @?= wm
     result <- jsonLine line
     field "result" result @?= textField "failed"
     field "failure" result @?= textField "step-failed"
     field "log" result @?= Just (Aeson.String (T.pack logPath))
-    case field "message" result of
-        Just (Aeson.String message) ->
-            assertContains "the failed result's message" "ghc --make" (T.unpack message)
-        other -> fail ("the failed result's message, as a text: Got " <> show other)
+    message <- assertMatch "the failed result's message" (matching "a text" (\case Just (Aeson.String message) -> Just message; _ -> Nothing)) (field "message" result)
+    assertContains "the failed result's message" "ghc --make" (T.unpack message)
 
 {- | Bare @wmonad@ with the variable @given@ set to @value@, and the other
 of the two unset, becomes the compositor with the built WM, as
@@ -881,7 +877,7 @@ buildResultUnderCLocale :: Assertion
 buildResultUnderCLocale = do
     (code, out, _) <- runRole "front-door-build-result" [("LC_ALL", "C"), ("LANG", "C")]
     code @?= ExitSuccess
-    [cafeLine, untextLine, builtLine, noConfigLine, literalLine] <- pure (lines out)
+    (cafeLine, untextLine, builtLine, noConfigLine, literalLine) <- assertMatch "the build-result lines" (matching "five lines" (\case [cafe, untext, built, noConfig, literal] -> Just (cafe, untext, built, noConfig, literal); _ -> Nothing)) (lines out)
     cafe <- asciiResult cafeLine
     field "result" cafe @?= textField "failed"
     field "log" cafe @?= textField "/home/café/logs/build-error.log"
@@ -902,8 +898,9 @@ buildResultUnderCLocale = do
     field "message" literal @?= textField "cannot write /home/café/state — é: permission denied."
   where
     -- A line is ASCII, and decodes to the value it words.
+    asciiResult :: (HasCallStack) => String -> IO Aeson.Value
     asciiResult line = do
-        all (\c -> ord c < 128) line @?= True
+        assertAll "the line" (satisfying "an ASCII character" (\c -> ord c < 128)) line
         jsonLine line
 
 asciiLineEscapesAstral :: Assertion

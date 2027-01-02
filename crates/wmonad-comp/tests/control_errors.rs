@@ -1219,9 +1219,9 @@ fn waits_a_failed_build_at_start_whose_log_cannot_be_read_is_listed_without_an_e
         assert_eq!(failed.level, wmonad_comp::log::Level::Warn);
         assert_eq!(text(&failed, "failure"), Some("step-failed"));
         assert_eq!(text(&failed, "log"), Some(log.as_str()));
-        assert!(
-            text(&failed, "unread").is_some(),
-            "the record says why the log has no output"
+        assert_some!(
+            "the failed build's record's unread field",
+            text(&failed, "unread")
         );
         assert_eq!(text(&failed, "output"), None);
     });
