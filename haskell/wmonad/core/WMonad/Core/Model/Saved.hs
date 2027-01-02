@@ -364,6 +364,7 @@ restoreSaved arrival landing order names saved model = do
     ran, takes a number below the state's, so the state's focus and its
     order of views win. -}
     restoreOutputs = foldM restoreOutput (foldl lowerOutput model{modelTags = modelTags model <> Set.filter (connected . tagOutput) (savedTags saved), modelViewedAt = views} (Map.toList unsavedOutputs)) (Map.toList (savedOutputs saved))
+    restoreOutput :: Model -> (OutputId, SavedOutput) -> LogW Model
     restoreOutput built (o, kept) = case Map.lookup o (modelOutputs built) of
         Just known -> do
             logWith Debug (target "wm.core") [Field "output" (TextValue (outputIdText o)), Field "tag" (TextValue (tagNameText (fst (PointedMap.pointed (savedViews kept)))))] "an output shows its tag from before the restart"
@@ -387,7 +388,9 @@ restoreSaved arrival landing order names saved model = do
         Waiting _ _ -> False
     -- The others, which land again after the restored ones.
     others = [(w, props) | w <- windowIds model, Map.notMember w restored, Just props <- [propsOf w model]]
+    restorePlaced :: Model -> LogW Model
     restorePlaced outputs = foldM restoreWindow (foldl (flip deleteWindow) outputs (map fst others)) (Map.toList restored)
+    restoreWindow :: Model -> (WindowId, Placement) -> LogW Model
     restoreWindow built (w, placement) = case propsOf w model of
         Just props -> case placement of
             Placed home -> do
