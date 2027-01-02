@@ -16,6 +16,7 @@ module WMonad.Runtime.Diagnostic (
     Code (..),
     Severity (..),
     LogLocation (..),
+    wireLocation,
 
     -- * Showing a code
     renderCode,
@@ -135,7 +136,7 @@ threwDiagnostic step by at what =
 
 -- | Where the config made the blamed code, on the wire.
 blameWireLocation :: Blame -> Maybe LogLocation
-blameWireLocation = fmap (\Location{locationFile, locationLine} -> LogLocation locationFile locationLine) . blameLocation
+blameWireLocation = fmap wireLocation . blameLocation
 
 {- | The error diagnostic for a step that ran past its time budget. When
 the budget stopped it in config code, its subject is the diagnostic's,
@@ -391,7 +392,7 @@ subjectOf written description
 bindingAt :: Maybe Location -> Text
 bindingAt = maybe "a binding" (\Location{locationFile, locationLine} -> "the binding at " <> locationFile <> ":" <> Text.pack (show locationLine))
 
--- | A place in the user's source, on the wire.
+-- | A place in the source, on the wire.
 wireLocation :: Location -> LogLocation
 wireLocation Location{locationFile, locationLine} = LogLocation locationFile locationLine
 

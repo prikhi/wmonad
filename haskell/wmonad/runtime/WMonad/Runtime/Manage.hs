@@ -82,7 +82,6 @@ import WMonad.Core.Log (
     Field (Field),
     Filter (Filter),
     Level (Debug, Error, Info, Trace, Warn),
-    Location (Location, locationFile, locationLine),
     LogRecord (LogRecord, recordFields, recordLevel, recordLocation, recordMessage, recordTarget),
     LogW,
     Threshold (Off, Through),
@@ -104,7 +103,7 @@ import WMonad.Protocol.Generated.Outputs qualified as O
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Protocol.Wire (Framed (frameType), Since (since), toBytes)
-import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode), commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordOverBudget, logRecordThrew, stepOverBudget, stepThrew, stockAttemptOverBudget, stoodInOverBudget, stoodInThrew)
+import WMonad.Runtime.Diagnostic (Diagnostic (diagnosticCode), commandsOverBudget, commandsStep, commandsThrew, errorThrew, faultBudgetSpent, logRecordOverBudget, logRecordThrew, stepOverBudget, stepThrew, stockAttemptOverBudget, stoodInOverBudget, stoodInThrew, wireLocation)
 import WMonad.Runtime.Faults (Counted (Counted, Spent), Failure (RanOver, Threw), Faults, Verdict (Slotted, Unblamed, Uncounted), countFailure, noFaults, quarantined, verdict)
 import WMonad.Runtime.Frame (Frame (frameNumber), FrameError, encodeFrame, frameMessage, takeFrame)
 import WMonad.Runtime.Hello (Agreed (agreedMajor, agreedMinor, agreedStart))
@@ -335,11 +334,11 @@ sendRecords budget current waiting = fmap (nub . reverse) <$> runState [] (go st
             guardedOrNot <- guardRecordWithin budget (queuedRecord queued)
             case guardedOrNot of
                 Just (guarded, warning) -> do
-                    when (isJust warning) $ modify (logRecordThrew (wireLocation guarded) :)
+                    when (isJust warning) $ modify (logRecordThrew (recordWireLocation guarded) :)
                     fit packing generation batch rest (\record -> queued{queuedRecord = record}) (guarded : maybe [] pure warning)
                 Nothing -> do
                     let stopped = queuedRecord queued
-                    modify (logRecordOverBudget (wireLocation stopped) :)
+                    modify (logRecordOverBudget (recordWireLocation stopped) :)
                     fit packing generation batch (countDropped 1 rest) (\record -> queued{queuedRecord = record}) [overBudgetRecord stopped]
     -- The warning that stands in for a record whose text ran past the budget.
     overBudgetRecord stopped =
@@ -680,7 +679,7 @@ wireRecord event record =
         , L.logRecordFields = [L.LogField name (wireValue value) | Field name value <- recordFields record]
         , L.logRecordEvent = Just event
         , L.logRecordWindows = nub [windowIdToWire window | Field _ (WindowValue window) <- recordFields record]
-        , L.logRecordLocation = wireLocation record
+        , L.logRecordLocation = recordWireLocation record
         }
   where
     wireValue value = case value of
@@ -691,8 +690,8 @@ wireRecord event record =
         WindowValue window -> L.LogValueUint (windowIdToWire window)
 
 -- | A record's place in the source, on the wire.
-wireLocation :: LogRecord -> Maybe L.LogLocation
-wireLocation = fmap (\Location{locationFile, locationLine} -> L.LogLocation locationFile locationLine) . recordLocation
+recordWireLocation :: LogRecord -> Maybe L.LogLocation
+recordWireLocation = fmap wireLocation . recordLocation
 
 wireLevel :: Level -> L.Level
 wireLevel level = case level of
