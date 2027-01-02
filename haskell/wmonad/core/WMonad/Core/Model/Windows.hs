@@ -138,24 +138,23 @@ window, the output and the tags it landed on. Each open that waits makes
 one debug record under @wm.core@ with the window. A refusal makes none.
 -}
 openWindow :: Arrival -> Landing -> ViewOrder -> WindowId -> WindowProps -> Model -> LogW (Either OpenError Model)
-openWindow = openWindowAs "a new window lands on an output"
+openWindow = openWindowAs "a new window lands on an output" "a new window waits for an output"
 
-{- | 'openWindow' with the message of its landing record. A window that
-lands again after a restart lands with the message that says so, so its
-record does not read as a new window's. Each open that lands makes one
-debug record under @wm.core@ with the window, the output and the tags it
-landed on, and each open that waits makes one with the window, as
-'openWindow' does. A refusal makes none.
+{- | 'openWindow' with the messages of its records. A window that lands
+again after a restart uses the messages that say so. Each open that lands
+makes one debug record under @wm.core@ with the window, the output and
+the tags it landed on, and each open that waits makes one with the
+window, as 'openWindow' does. A refusal makes none.
 -}
-openWindowAs :: Text -> Arrival -> Landing -> ViewOrder -> WindowId -> WindowProps -> Model -> LogW (Either OpenError Model)
-openWindowAs message arrival landing order window props model
+openWindowAs :: Text -> Text -> Arrival -> Landing -> ViewOrder -> WindowId -> WindowProps -> Model -> LogW (Either OpenError Model)
+openWindowAs landingMessage waitingMessage arrival landing order window props model
     | isJust (IndexedMap.lookup window (modelWindows model)) = pure (Left (OpenWindowExists window))
     | otherwise = case land arrival landing order window props model of
         Just (landed, picked) -> do
-            logLanding window picked message
+            logLanding window picked landingMessage
             pure (Right landed)
         Nothing -> do
-            logWith Debug (target "wm.core") [Field "window" (WindowValue window)] "a new window waits for an output"
+            logWith Debug (target "wm.core") [Field "window" (WindowValue window)] waitingMessage
             pure (Right waiting)
   where
     waiting = putWindow window Window{windowProps = props, windowPlacement = Waiting (aboveAll (map waitOrder (waitingInOrder model))) Nothing} model

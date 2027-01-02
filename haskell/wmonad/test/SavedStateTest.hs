@@ -52,6 +52,7 @@ tests =
         , testCase "a float whose output is gone floats on the output it lands on, its middle at the same part of it" floatLandsElsewhere
         , testCase "after a restart, the records end on the tag a window returns to" restartRecords
         , testCase "after a restart, a window returns to every tag it held" restartReturnsSeveralTags
+        , testCase "a window that waits again after a restart says so" waitsAgainAfterRestart
         , testCase "a float restored while no output is connected waits as a float, and floats on the output it lands on" floatWaitsToLand
         , testCase "a waiting float lands with only the float's record, after the connect and the tiled landing" waitingFloatRecords
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
@@ -391,6 +392,17 @@ restartReturnsSeveralTags = do
         ((after, _), records) = runLogW (Filter (Through Debug) []) (run defaultConfig emptyModel [Event (Time 5) (OutputConnected dp (Rect 0 0 1920 1080)), Event (Time 5) (WindowOpened (window 1) (plainProps "one")), Event (Time 5) (StateRestored (savedState defaultConfig before))])
     tagsOf (window 1) after @?= Just (TagId dp (tagNamed "1") :| [two])
     last [fields | (_, _, fields) <- map recordFacts records, Field "window" (WindowValue (window 1)) `elem` fields] @?= [Field "window" (WindowValue (window 1)), Field "output" (TextValue "DP-1"), Field "tags" (TextValue "1, 2")]
+
+{- | A window whose output is gone after a restart waits again, and its
+record says it waits again, not that it is a new window.
+-}
+waitsAgainAfterRestart :: Assertion
+waitsAgainAfterRestart = do
+    let noOutput = maybe emptyModel (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 1) props emptyModel))) (propsOf (window 1) base)
+        restoring = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names base))) noOutput
+    waitingWindows (unlogged restoring) @?= [window 1]
+    map recordFacts (snd (runLogW (Filter (Through Debug) []) restoring)) @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 1))])]
+    map recordMessage (snd (runLogW (Filter (Through Debug) []) restoring)) @?= ["a window waits again after the restart"]
 
 {- | Window 2 floats on the right output, and no output is connected after
 two restarts in a row, so both windows wait. Window 2 floats on the

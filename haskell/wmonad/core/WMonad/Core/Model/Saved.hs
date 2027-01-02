@@ -349,7 +349,9 @@ Each connected output the state holds makes one debug record under
 state places makes one debug record under @wm.core@ with the window,
 the output and its tags. A window that lands again makes one debug
 record under @wm.core@, as a new window's landing does, with the
-message @a window lands again after the restart@.
+message @a window lands again after the restart@. A window that waits
+again makes one debug record under @wm.core@ with the window, with the
+message @a window waits again after the restart@.
 -}
 restoreSaved :: Arrival -> Landing -> ViewOrder -> [NonEmpty LayoutName] -> Saved -> Model -> LogW Model
 restoreSaved arrival landing order names saved model = do
@@ -394,7 +396,7 @@ restoreSaved arrival landing order names saved model = do
         logLanding w (fmap (TagId (homeOutput home) . fst) (NonEmptyMap.toList (homeSpots home))) "a window returns to its place from before the restart"
         pure (putWindow w Window{windowProps = props, windowPlacement = Placed home} built)
     reland built (w, props) = do
-        opened <- openWindowAs "a window lands again after the restart" arrival landing order w props built
+        opened <- openWindowAs "a window lands again after the restart" "a window waits again after the restart" arrival landing order w props built
         floatAgain
             w
             ( case opened of
