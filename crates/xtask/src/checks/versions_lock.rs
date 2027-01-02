@@ -91,15 +91,15 @@ mod tests {
     #[track_caller]
     fn refusals(base: Option<&str>, topic: Option<&str>) -> Vec<VersionsLock> {
         let base: Vec<(&str, &str)> = base.map_or_else(Vec::new, |text| vec![(LOCK, text)]);
-        let repo = match topic {
-            Some(text) => branch(&base, &[(LOCK, text)]),
-            None => {
+        let repo = topic.map_or_else(
+            || {
                 let repo = branch(&base, &[]);
                 std::fs::remove_file(repo.path().join(LOCK)).unwrap();
                 repo.commit(&[], "remove");
                 repo
-            }
-        };
+            },
+            |text| branch(&base, &[(LOCK, text)]),
+        );
         run(repo.path(), "master").unwrap()
     }
 
