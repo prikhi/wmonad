@@ -300,9 +300,11 @@ impl wire::Message for SetBorder {
     }
 }
 
-/// Put a window above every other window, of every output: the outputs
-/// share one order of windows, so a window that spills onto a second
-/// output is drawn above that output's windows that it was raised after.
+/// Put a window above every other window, of every output.
+///
+/// The outputs share one order of windows, so a window that spills onto a
+/// second output is drawn above that output's windows that it was raised
+/// after.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Raise {
     /// The window's id.
