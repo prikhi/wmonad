@@ -536,6 +536,55 @@ fn waits_a_client_that_writes_without_pause_cannot_hold_the_loop() {
     assert_eq!(reply["reply"], "version");
 }
 
+/// Blank lines past a dispatch's 64 reads, with one request after
+/// them, are answered only after the timer resumes its read. The
+/// first dispatch that reads answers nothing and puts the rest off.
+/// Nothing arrives after that, and the client reads nothing. So
+/// the edge-triggered source does not fire again. Only the timer
+/// reads the rest, and then the request gets its reply.
+#[test]
+fn waits_a_request_after_the_read_budget_is_answered_only_after_the_timer_reads_the_rest() {
+    // 64 reads of 4096 bytes of blank lines, which get no reply,
+    // then one version request. The dispatch that reads the 64
+    // buffers leaves the request unread, so a reply can come only
+    // from a later read of it.
+    const BLANKS: usize = 64 * 4096;
+    const TOTAL: usize = BLANKS + 22;
+    let mut fixture = Fixture::new();
+    let mut control = Control::connect(&fixture.path);
+    // Enlarge the send buffer so the whole request is queued
+    // before the first dispatch that reads it. The request is
+    // more than 64 reads of 4096 bytes, so only the timer can
+    // read the rest. The kernel doubles the value set.
+    assert_ok!(
+        "a send buffer holding the whole request",
+        rustix::net::sockopt::set_socket_send_buffer_size(control.stream(), TOTAL)
+    );
+    let mut request = "\n".repeat(BLANKS);
+    request.push_str("{\"request\":\"version\"}\n");
+    assert_eq!(request.len(), TOTAL);
+    control.send(&request);
+    // One dispatch takes the client, the next reads 64 buffers and
+    // puts the rest off. The client reads nothing between them, so
+    // no writability edge can fire the source again either.
+    fixture
+        .headless
+        .dispatch()
+        .expect("dispatch the compositor");
+    control.exchange(&mut fixture.headless);
+    assert_eq!(
+        control.take_replies().len(),
+        0,
+        "replies before the timer reads the rest"
+    );
+    control.exchange(&mut fixture.headless);
+    let [reply] = assert_exactly!(
+        "the replies once the timer reads the rest",
+        control.take_replies()
+    );
+    assert_eq!(reply["reply"], "version");
+}
+
 /// A client's threads write blank lines, which get no reply, until the
 /// compositor has finished ten dispatches, then the client sends a version
 /// request and reads its reply. No reply ever passes the backlog, so only

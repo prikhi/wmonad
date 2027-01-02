@@ -739,3 +739,34 @@ fn octal(bytes: &[u8]) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::time::Duration;
+
+    #[test]
+    fn waits_fake_wm_wait_for_more_returns_true_with_input_already_buffered() {
+        let (mut compositor, mut wm) = FakeWm::pair();
+        compositor
+            .write_all(b"0123456789")
+            .expect("write to the fake WM");
+        assert_eq!(wm.read_bytes(4), b"0123".to_vec());
+        // Six bytes, "456789", stay buffered in `input`; nothing is left
+        // on the socket. A wait that read the socket would block with no
+        // bound, so the wait runs on a thread with its own deadline.
+        let (more, mut wm) = crate::turns::finished_within(
+            Duration::from_secs(5),
+            "wait_for_more with input already buffered",
+            move || {
+                let more = wm.wait_for_more();
+                (more, wm)
+            },
+            || "6 bytes buffered in input, none on the socket".to_owned(),
+        );
+        assert!(more, "wait_for_more with input already buffered");
+        // The buffered bytes stay, in order, for the next read.
+        assert_eq!(wm.read_bytes(6), b"456789".to_vec());
+    }
+}
