@@ -22,13 +22,15 @@ use smithay::input::keyboard::Keysym;
 use wmonad_comp::chords::{BusyPolicy, Chord, Mods, ReservedAction, ReservedChords};
 use wmonad_comp::diag::build_excerpt;
 use wmonad_comp::headless::Headless;
-use wmonad_comp::log::{Draft, Hub, Level};
+use wmonad_comp::log::{Draft, Hub, Level, Value};
 use wmonad_comp::wm::supervisor::WmCommand;
+use wmonad_proto::generated::diagnostics::{Code, Diagnostic, Severity};
+use wmonad_proto::generated::log::LogLocation;
 use wmonad_proto::generated::session::{HelloAck, ManageStart, SessionStart};
 use wmonad_proto::wire::Framed;
 use wmonad_test_support::build::{FakeBuild, Gate};
 use wmonad_test_support::keys::{LEFT_ALT, LEFT_META, Q, R, chord};
-use wmonad_test_support::log::{capturing, text, with_message};
+use wmonad_test_support::log::{capturing, field, text, with_message};
 use wmonad_test_support::turns::until_filled;
 use wmonad_test_support::wm::{FakeWmProgram, frame_types, version};
 
@@ -217,6 +219,72 @@ fn waits_a_failed_build_keeps_the_old_wm_and_logs_why() {
         assert!(!started.new.exists(), "no new WM started");
         assert_eq!(started.build.runs(), ["build --json"]);
     });
+}
+
+/// A diagnostic of the WM's load, of `code`, at line `line` of wmonad.hs.
+fn load_error(code: Code, line: u32) -> Diagnostic {
+    Diagnostic {
+        code,
+        severity: Severity::Error,
+        what: "The key of the binding at wmonad.hs:3 is not a key.".to_owned(),
+        next: "Write the key as the message says, then rebuild the config.".to_owned(),
+        location: Some(LogLocation {
+            file: "wmonad.hs".to_owned(),
+            line,
+        }),
+        subject: Some(format!("the binding at line {line}")),
+        output: None,
+    }
+}
+
+#[test]
+fn waits_a_failed_check_raises_each_diagnostic_it_lists_and_keeps_the_old_wm() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let listed = [
+            load_error(Code::KeyNotAKey, 3),
+            load_error(Code::KeyBoundTwice, 4),
+        ];
+        let started = rig.start(|_| FakeBuild::check_failed(&listed));
+
+        rig.mod_q();
+        let failed = rig.until_logged("the new WM's config fails to load; the WM keeps running", 1);
+        assert_eq!(failed.level, Level::Warn);
+        assert_eq!(text(&failed, "failure"), Some("check-failed"));
+        assert_eq!(field(&failed, "diagnostics"), Some(&Value::Uint(2)));
+        // One diagnostic for each the check listed, in its order, and no
+        // diagnostic of the compositor's own.
+        assert_eq!(diagnostic_codes(&rig), ["WMONAD-0015", "WMONAD-0017"]);
+        assert_eq!(
+            rig.logged("the config's build failed; the WM keeps running")
+                .len(),
+            0
+        );
+        assert_eq!(rig.logged("ending the WM for its restart").len(), 0);
+        assert_eq!(starts(&started.old), 1);
+        assert!(!started.new.exists(), "no new WM started");
+    });
+}
+
+#[test]
+fn waits_a_failed_check_whose_diagnostics_do_not_read_raises_the_compositors_own() {
+    for listed in [vec!["zz".to_owned()], vec!["a0".to_owned()], Vec::new()] {
+        capturing("info", |hub| {
+            let mut rig = Rig::new(hub);
+            let started = rig.start(|_| FakeBuild::check_failed_listing(&listed));
+
+            rig.mod_q();
+            let failed = rig.until_logged("the config's build failed; the WM keeps running", 1);
+            assert_eq!(text(&failed, "failure"), Some("check-failed"));
+            assert_eq!(
+                text(&failed, "unreadable").is_some(),
+                !listed.is_empty(),
+                "the record says why a listed diagnostic does not read: {listed:?}"
+            );
+            assert_eq!(diagnostic_codes(&rig), ["WMONAD-0020"]);
+            assert_eq!(starts(&started.old), 1);
+        });
+    }
 }
 
 #[test]

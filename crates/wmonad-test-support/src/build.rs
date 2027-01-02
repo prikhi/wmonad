@@ -20,8 +20,11 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use test_assert::bytes::hex;
 use test_assert::{assert_matches, assert_ok, assert_some, hint};
 use wmonad_comp::wm::supervisor::WmCommand;
+use wmonad_proto::generated::diagnostics::Diagnostic;
+use wmonad_proto::wire::Message as _;
 
 use crate::fs::make_fifo;
 
@@ -93,6 +96,37 @@ impl FakeBuild {
         let mut fake = Self::answering(&[result], Gate::Open);
         fake.log = Some(folder);
         fake
+    }
+
+    /// Says that the new WM's check of its config failed, and lists
+    /// `diagnostics`, each as its CBOR in hexadecimal, as the front door
+    /// lists those of a check that found errors.
+    ///
+    /// # Panics
+    ///
+    /// When a diagnostic cannot be written.
+    #[must_use]
+    #[track_caller]
+    pub fn check_failed(diagnostics: &[Diagnostic]) -> Self {
+        let listed: Vec<String> = diagnostics
+            .iter()
+            .map(|diagnostic| hex(&diagnostic.to_bytes().expect("write the diagnostic")))
+            .collect();
+        Self::check_failed_listing(&listed)
+    }
+
+    /// Says that the new WM's check of its config failed, and lists
+    /// `listed` as its diagnostics, as they are.
+    #[must_use]
+    #[track_caller]
+    pub fn check_failed_listing(listed: &[String]) -> Self {
+        Self::answering(
+            &[
+                json!({"event": "notice", "message": "checking the config's values"}),
+                json!({"result": "failed", "failure": "check-failed", "message": "the config fails to load", "log": "/build.log", "diagnostics": listed}),
+            ],
+            Gate::Open,
+        )
     }
 
     /// The build log the fake's result names, if the fake wrote one.

@@ -847,6 +847,18 @@ impl Session {
 /// chord, when the WM runs and `front_door` builds the config.
 #[track_caller]
 fn listed_after_build(session: &Session, front_door: std::path::PathBuf) -> Value {
+    let [entry] = assert_exactly!(
+        "the diagnostics listed after the failed build",
+        all_listed_after_build(session, front_door)
+    );
+    entry
+}
+
+/// Each entry `wmonad msg errors` lists after `session`'s restart chord,
+/// once it lists any, when the WM runs and `front_door` builds the
+/// config.
+#[track_caller]
+fn all_listed_after_build(session: &Session, front_door: std::path::PathBuf) -> Vec<Value> {
     let wm = FakeWmProgram::hello(vec![version(MAJOR, 0)]).command();
     let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
     fixture.headless.set_reserved_chords(session.chords.clone());
@@ -858,22 +870,66 @@ fn listed_after_build(session: &Session, front_door: std::path::PathBuf) -> Valu
         Some(ReservedAction::RestartWm(BusyPolicy::Queue)),
         "the restart chord restarts the WM"
     );
-    wait_for_first_diagnostic(&mut control, &mut fixture, "the failed build's diagnostic")
+    wait_for_all_diagnostics(&mut control, &mut fixture, "the failed build's diagnostic")
 }
 
 /// The one diagnostic `wmonad msg errors` lists, waiting for it to
 /// appear, once the compositor has run.
 #[track_caller]
 fn wait_for_first_diagnostic(control: &mut Control, fixture: &mut Fixture, what: &str) -> Value {
-    let listed = until_filled(what, &mut None, |got| {
+    let [entry] = assert_exactly!(
+        "the diagnostics listed",
+        wait_for_all_diagnostics(control, fixture, what)
+    );
+    entry
+}
+
+/// Each diagnostic `wmonad msg errors` lists, waiting for any to
+/// appear, once the compositor has run.
+#[track_caller]
+fn wait_for_all_diagnostics(control: &mut Control, fixture: &mut Fixture, what: &str) -> Vec<Value> {
+    until_filled(what, &mut None, |got| {
         let reply = control.ask(&mut fixture.headless, ERRORS);
         *got = reply["diagnostics"]
             .as_array()
             .filter(|listed| !listed.is_empty())
             .cloned();
-    });
-    let [entry] = assert_exactly!("the diagnostics listed", listed);
-    entry
+    })
+}
+
+#[test]
+fn waits_a_failed_check_on_mod_q_lists_each_diagnostic_of_the_new_wm() {
+    let load_error = |subject: &str, line| Diagnostic {
+        code: Code::KeyBoundTwice,
+        severity: Severity::Error,
+        what: "The key M-b of the binding is bound already, so the config fails to load."
+            .to_owned(),
+        next: "Keep one of the two bindings, then rebuild the config.".to_owned(),
+        location: Some(Location {
+            file: "wmonad.hs".to_owned(),
+            line,
+        }),
+        subject: Some(subject.to_owned()),
+        output: None,
+    };
+    let build = FakeBuild::check_failed(&[
+        load_error("\"M-b\" (one)", 4),
+        load_error("\"M-c\" (two)", 7),
+    ]);
+    let listed = all_listed_after_build(&Session::default(), build.program());
+    // The check's diagnostics all came in one build's end, so one ask sees both.
+    let [first, second] = assert_exactly!("the diagnostics listed after the failed check", listed);
+    for (entry, (subject, line)) in [
+        (first, ("\"M-b\" (one)", 4)),
+        (second, ("\"M-c\" (two)", 7)),
+    ] {
+        assert_eq!(entry["code"], "WMONAD-0017");
+        assert_eq!(entry["subject"], subject);
+        assert_eq!(
+            (&entry["file"], &entry["line"]),
+            (&json!("wmonad.hs"), &json!(line))
+        );
+    }
 }
 
 /// `entry` is a failed build's diagnostic of `message`, with the

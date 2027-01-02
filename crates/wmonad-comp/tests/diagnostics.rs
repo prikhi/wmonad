@@ -611,6 +611,7 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
         BuildFailure::LeftNoWm,
         BuildFailure::ToolMissing,
         BuildFailure::CannotWrite,
+        BuildFailure::CheckFailed,
     ]
     .into_iter()
     .map(|failure| build_failed(failure, "m", None, None, None, BuildAt::Rebuild).code)
@@ -626,6 +627,7 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
             Code::BuildLeftNoWm,
             Code::BuildToolMissing,
             Code::BuildCannotWrite,
+            Code::BuildCheckFailed,
             Code::BuildNoResult,
             Code::BuildDidNotStart
         ]
@@ -683,6 +685,24 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
         )
         .what
     );
+    let unchecked = build_failed(
+        BuildFailure::CheckFailed,
+        "it exited with code 3",
+        Some("~/build-error.log"),
+        None,
+        None,
+        BuildAt::Rebuild,
+    );
+    assert_contains!(
+        "a failed check's what",
+        "check of its config gave no report, so the WM that runs keeps running: it exited with code 3",
+        &unchecked.what
+    );
+    assert_contains!(
+        "a failed check's next step",
+        "The build's whole output is in ~/build-error.log.",
+        &unchecked.next
+    );
     assert_contains!(
         "a reaped build with no result",
         "exit status: 3",
@@ -706,7 +726,7 @@ fn each_kind_of_build_failure_has_a_code_of_its_own() {
 
 /// Each diagnostic of a build that failed, of each kind, in a session
 /// whose restart chord is `restart`.
-fn each_failed_build(restart: Option<&str>) -> [Diagnostic; 6] {
+fn each_failed_build(restart: Option<&str>) -> [Diagnostic; 7] {
     [
         build_failed(
             BuildFailure::StepFailed,
@@ -734,6 +754,14 @@ fn each_failed_build(restart: Option<&str>) -> [Diagnostic; 6] {
         ),
         build_failed(
             BuildFailure::CannotWrite,
+            "m",
+            None,
+            None,
+            restart,
+            BuildAt::Rebuild,
+        ),
+        build_failed(
+            BuildFailure::CheckFailed,
             "m",
             None,
             None,

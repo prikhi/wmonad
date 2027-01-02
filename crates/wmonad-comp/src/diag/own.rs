@@ -127,8 +127,8 @@ pub enum BuildAt {
 /// that built starts, since no WM was running yet; on mod+q it says
 /// the WM that runs keeps running.
 ///
-/// A build keeps its log when its step failed or its steps left no WM
-/// binary. Then `log` is the kept log's path as the user reads it, and
+/// A build keeps its log when its step failed, its steps left no WM
+/// binary or the new WM's check failed. Then `log` is the kept log's path as the user reads it, and
 /// `output` is what was read of the log. The diagnostic names the path. It
 /// carries the excerpt that [`BuildOutput::excerpt`] gives, at the place of
 /// the first GHC error.
@@ -161,6 +161,11 @@ pub fn build_failed(
             Code::BuildCannotWrite,
             "The config could not build",
             "Make room on the disk, or let wmonad write the folder the message names",
+        ),
+        BuildFailure::CheckFailed => (
+            Code::BuildCheckFailed,
+            "The new WM's check of its config gave no report",
+            "Fix what the check wrote in the build's output",
         ),
     };
     let what = match at {
