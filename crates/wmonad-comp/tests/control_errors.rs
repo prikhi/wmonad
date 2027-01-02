@@ -1220,6 +1220,55 @@ fn waits_a_failed_build_at_start_whose_log_cannot_be_read_is_listed_without_an_e
     });
 }
 
+#[test]
+fn waits_a_wm_restart_after_a_failed_start_raises_the_start_diagnostic_once() {
+    let folder = short_temp_dir();
+    let starts = folder.path().join("starts");
+    assert_ok!("the empty list of starts", std::fs::write(&starts, ""));
+    let rest = format!("echo $$ >>'{}'; exec cat >/dev/null", starts.display());
+    let wm = FakeWmProgram::joins_then(vec![version(MAJOR, 0)], &rest).command();
+    let build = StartBuild::failed_with_output(
+        "ghc --make wmonad.hs: failed with exit code 1 after 1s200ms.",
+        &ghc_build_log(),
+    );
+    let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
+    fixture
+        .headless
+        .supervise_wm_with_failed_build(wm, None, Some(build.line().to_owned()));
+    let mut control = fixture.connect();
+    control.wait_joined(&mut fixture.headless);
+    starts_listed(&mut control, &mut fixture, &starts, 1);
+    let entry =
+        wait_for_first_diagnostic(&mut control, &mut fixture, "the start build's diagnostic");
+    assert_eq!(entry["code"], "WMONAD-0008");
+    assert_eq!(entry["count"], 1);
+    // Restart the WM, as the restart chord asks, with no rebuild.
+    assert_eq!(
+        chord(&mut fixture.headless, &[LEFT_META], Q),
+        Some(ReservedAction::RestartWm(BusyPolicy::Queue)),
+        "the action of mod+q"
+    );
+    until_no_wm(&mut control, &mut fixture, "the old WM's connection to end");
+    starts_listed(&mut control, &mut fixture, &starts, 2);
+    control.wait_joined(&mut fixture.headless);
+    let [entry] = assert_exactly!(
+        "the diagnostics listed after the restart",
+        control.ask(&mut fixture.headless, ERRORS)["diagnostics"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    );
+    assert_eq!(entry["code"], "WMONAD-0008");
+    // The fake clock stands still, so a second raising would bump this
+    // entry's count within the repeat window instead of adding another.
+    assert_eq!(entry["count"], 1);
+    assert_contains!(
+        "what the diagnostic says after the restart",
+        "the last WM that built starts",
+        entry["what"].as_str().unwrap_or_default()
+    );
+}
+
 /// A session started with `line` that is not a `failed` result lists no
 /// diagnostic, and logs a warning that names what it got.
 #[track_caller]
