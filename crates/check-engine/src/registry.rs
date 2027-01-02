@@ -906,7 +906,7 @@ mod tests {
         );
     }
 
-    /// The report of `entries` run BranchOnly against `HEAD^1`, at a
+    /// The report of `entries` run `BranchOnly` against `HEAD^1`, at a
     /// root with no git: a Branch-only run lists nothing.
     #[track_caller]
     fn branch_only(entries: &[Entry]) -> Report {
