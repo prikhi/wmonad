@@ -2106,9 +2106,16 @@ front door cannot read, such as one from another wmonad version. The
 kind `check-gave-no-report` is a check that ended without a report: it
 crashed, was killed, could not start or wrote none. For these two the
 compositor raises its own diagnostic, which says which it was and names
-the kept log. The compositor logs each step. On `built` it ends the old
-WM and starts the new one, and on `no-config` it starts the stock WM
-with a notice that says how to start a config.
+the kept log. The kind `check-timed-out` is a check that did not finish
+within 10 s, the front door's time limit: the front door kills it.
+Otherwise a config value that never ends, or a `main` that waits before
+it calls `wmonad`, would hang the rebuild and the session's start. No
+step budget stops a loop that never yields. The compositor raises a
+diagnostic with a code of its own, which names what to look for. The
+limit is fixed in the front door for now, and its value is not yet ruled
+on. The compositor logs each step. On `built` it ends the old WM and
+starts the new one, and on `no-config` it starts the stock WM with a
+notice that says how to start a config.
 
 On `failed` the compositor keeps the old WM. Its reader thread reads a
 kept log of up to 2 MiB whole. Of a longer one it reads the first MiB up
@@ -2622,7 +2629,8 @@ not start or exits by itself while it runs. It raises one for a build on
 mod+q that fails, ends without a result or cannot start (section 6.2).
 It raises one for a build that fails at the session's start (section
 2.2). It raises one for a new WM whose check ended without a report or
-wrote one that does not read, too. It raises one too when it stops a WM
+wrote one that does not read, too. A check that did not finish in time
+gets one with a code of its own. It raises one too when it stops a WM
 for a fault in its session, or after the WM's connection closed while it
 still ran. Such a stop says what the WM did in plain words, and the log
 record of the session's end keeps the detail. When the connection closes

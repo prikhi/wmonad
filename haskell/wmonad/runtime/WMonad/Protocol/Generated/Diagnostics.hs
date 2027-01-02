@@ -195,6 +195,13 @@ data Code
       fails to load as for a string that is no key, above.
       -}
       CodeConfigValueRanPast
+    | {- | The new WM\'s check of its config on mod+q, its --check run, did not
+      finish within the front door\'s time limit, so the front door stopped
+      it. The old WM keeps running. The compositor raises it, with a next
+      step that names what to look for: a config value that never ends, or
+      a main that waits before it calls wmonad, and the kept build log.
+      -}
+      CodeBuildCheckTimedOut
     deriving stock (Eq, Ord, Show, Bounded, Enum)
 
 instance Wire.Numbered Code where
@@ -220,6 +227,7 @@ instance Wire.Numbered Code where
     number CodeConfigValueThrew = 19
     number CodeBuildCheckFailed = 20
     number CodeConfigValueRanPast = 21
+    number CodeBuildCheckTimedOut = 22
 
 instance Wire.Since Code where
     since CodeStepThrew = 5
@@ -244,6 +252,7 @@ instance Wire.Since Code where
     since CodeConfigValueThrew = 8
     since CodeBuildCheckFailed = 8
     since CodeConfigValueRanPast = 8
+    since CodeBuildCheckTimedOut = 8
 
 instance Wire.Wire Code where
     encodeWire = Wire.enumValue . Wire.number
@@ -270,6 +279,7 @@ instance Wire.Wire Code where
         19 -> Just CodeConfigValueThrew
         20 -> Just CodeBuildCheckFailed
         21 -> Just CodeConfigValueRanPast
+        22 -> Just CodeBuildCheckTimedOut
         _ -> Nothing
 
 -- | How severe a diagnostic is.

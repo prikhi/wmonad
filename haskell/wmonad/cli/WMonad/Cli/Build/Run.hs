@@ -11,12 +11,13 @@ module WMonad.Cli.Build.Run (
     searchPath,
     inspect,
     build,
+    buildWithin,
 ) where
 
 import Control.Exception (IOException, onException, try)
 import Control.Monad (when)
 import Data.ByteString qualified as BS
-import Data.Foldable (foldlM)
+import Data.Foldable (foldlM, traverse_)
 import Data.Kind (Type)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -42,7 +43,10 @@ import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (splitSearchPath, takeDirectory, (</>))
 import System.IO (IOMode (AppendMode), withFile)
 import System.IO.Error (ioeGetErrorString, isPermissionError)
+import System.Posix.Signals (sigKILL, signalProcess)
 import System.Process.Typed (
+    ProcessConfig,
+    getPid,
     nullStream,
     proc,
     runProcess,
@@ -52,12 +56,15 @@ import System.Process.Typed (
     setStdout,
     setWorkingDir,
     useHandleOpen,
+    waitExitCode,
+    withProcessTerm,
  )
+import System.Timeout (timeout)
 import WMonad.Cli.Build (
     BuildEvent (Building, CheckStarted, CheckSucceeded, LogNotKept, LogPathTaken, OldLogNotRemoved, ScriptSkipped, StepStarted, StepSucceeded),
     BuildFailure (CannotWrite, CheckFailed, MissingConfig, MissingTool, NoBinary, StepFailed),
     BuildScript (BuildScriptExecutable, BuildScriptNotExecutable, NoBuildScript),
-    CheckFailure (CheckGaveNoReport),
+    CheckFailure (CheckGaveNoReport, CheckTimedOut),
     Failed (Failed),
     Folder (Folder, folderBuildScript),
     Layout (layoutConfig, layoutFailedLog, layoutFresh, layoutSlot),
@@ -67,6 +74,7 @@ import WMonad.Cli.Build (
     Tool (BuildScriptTool),
     buildLog,
     checkReport,
+    checkTimeLimit,
     choose,
     judgeCheck,
     keepsLog,
@@ -148,10 +156,17 @@ it was. A build whose step fails, or whose steps leave no WM binary,
 moves its build log to the layout's 'layoutFailedLog'. So the next build
 does not empty it. A build that succeeds removes that log. A log that
 cannot move stays in the fresh folder, and a log that cannot be removed
-stays. Each is a warning event, and the build's own result stands.
+stays. Each is a warning event, and the build's own result stands. A
+check that runs past 'checkTimeLimit' is stopped, and the build fails.
 -}
 build :: Environment -> (BuildEvent -> IO ()) -> IO (Either Failed FilePath)
-build env report = do
+build = buildWithin checkTimeLimit
+
+{- | 'build', with the check stopped after this many seconds in place of
+'checkTimeLimit'.
+-}
+buildWithin :: Double -> Environment -> (BuildEvent -> IO ()) -> IO (Either Failed FilePath)
+buildWithin limit env report = do
     folder <- inspect (layoutConfig layout)
     when (folderBuildScript folder == BuildScriptNotExecutable) (report ScriptSkipped)
     built <- case choose folder of
@@ -212,10 +227,12 @@ build env report = do
         let written = checkReport (layoutFresh layout)
         logLine ("$ " <> binary <> " " <> checkFlag <> " " <> written)
         started <- getMonotonicTime
-        result <- withFile (buildLog (layoutFresh layout)) AppendMode (try . runProcess . checkProcess binary written)
+        result <- withFile (buildLog (layoutFresh layout)) AppendMode (try . runWithin limit . checkProcess binary written)
         seconds <- subtract started <$> getMonotonicTime
         verdict <- case result of
-            Right code -> judgeCheck code <$> readReport written
+            Right (Just code) -> judgeCheck code <$> readReport written
+            -- It ran past its limit, and was killed.
+            Right Nothing -> pure (Just (CheckTimedOut limit))
             -- The binary could not start: its reason goes in the log.
             Left (err :: IOException) -> Just (CheckGaveNoReport 127 "it could not start") <$ logLine (show err)
         removeQuietly written
@@ -255,6 +272,18 @@ build env report = do
 -- | Run the action that writes the folder, or say why it could not.
 writing :: FilePath -> IO a -> IO (Either BuildFailure a)
 writing folder action = either (Left . CannotWrite folder . ioReason) Right <$> try action
+
+{- | Run the process until it exits, and give its exit code, or kill it
+once it runs past this many seconds, wait for it, and give nothing.
+-}
+runWithin :: Double -> ProcessConfig () () () -> IO (Maybe ExitCode)
+runWithin limit config = withProcessTerm config $ \process -> do
+    ended <- timeout (round (limit * 1_000_000)) (waitExitCode process)
+    case ended of
+        Just code -> pure (Just code)
+        Nothing -> do
+            getPid process >>= traverse_ (signalProcess sigKILL)
+            Nothing <$ waitExitCode process
 
 {- | The text of the check's report at the path, or why it could not be
 read.

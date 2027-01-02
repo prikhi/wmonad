@@ -146,6 +146,9 @@ pub enum BuildFailure {
     /// with a code other than 0 or 1, was killed, could not start, or
     /// wrote none.
     CheckGaveNoReport,
+    /// The new WM's check of its config did not finish within the front
+    /// door's time limit, so the front door stopped it.
+    CheckTimedOut,
 }
 
 impl BuildFailure {
@@ -160,6 +163,7 @@ impl BuildFailure {
             Self::CheckFoundErrors => "check-found-errors",
             Self::CheckUnreadable => "check-unreadable",
             Self::CheckGaveNoReport => "check-gave-no-report",
+            Self::CheckTimedOut => "check-timed-out",
         }
     }
 }
@@ -1023,13 +1027,15 @@ mod tests {
             [
                 BuildFailure::CheckFoundErrors,
                 BuildFailure::CheckUnreadable,
-                BuildFailure::CheckGaveNoReport
+                BuildFailure::CheckGaveNoReport,
+                BuildFailure::CheckTimedOut
             ]
             .map(BuildFailure::word),
             [
                 "check-found-errors",
                 "check-unreadable",
-                "check-gave-no-report"
+                "check-gave-no-report",
+                "check-timed-out"
             ]
         );
     }

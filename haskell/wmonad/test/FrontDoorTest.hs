@@ -5,7 +5,7 @@ the steps it runs, the build into the generation slot with fake tools on
 module FrontDoorTest (tests, standIns) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
-import Control.Exception (finally)
+import Control.Exception (IOException, finally)
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -30,20 +30,24 @@ import System.IO (hGetLine)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (createNamedPipe)
 import System.Posix.IO (OpenMode (WriteOnly), closeFd, defaultFileFlags, fdWrite, openFd)
+import System.Posix.Signals (nullSignal, signalProcess)
+import System.Posix.Types (CPid)
 import System.Process.Typed (createPipe, getStdout, readProcessStdout, setStdout, setWorkingDir, waitExitCode, withProcessTerm)
-import Test.Assert (assertAll, assertContains, assertJust, assertLeft, assertLeft_, assertLength, assertMatch, assertNotContains, assertOne, assertRight, assertRight_, matching, satisfying)
+import Test.Assert (assertAll, assertContains, assertJust, assertLeft, assertLeft_, assertLength, assertMatch, assertNotContains, assertOne, assertRight, assertRight_, assertThrows, matching, satisfying)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
+import Text.Read (readMaybe)
 import WMonad.Cli (Backend (Nested), Command (Start), parseCommand, stockWmRole)
 import WMonad.Cli.Build
-import WMonad.Cli.Build.Run (Environment (..), build, configDirVariable, layoutOf)
+import WMonad.Cli.Build.Run (Environment (..), buildWithin, configDirVariable, layoutOf)
 import WMonad.Cli.Main qualified as Cli
 import WMonad.Cli.Start (asciiLine, buildResult, compositorName, messageObject, start)
 import WMonad.Core (Config (configKeys, configStepBudget), defaultConfig)
 import WMonad.Core.Budget (stepBudget)
 import WMonad.Core.ConfigCode (configCode)
-import WMonad.Core.Key (KeyError (KeyError), KeyProblem (NotOneKey, UnknownName))
-import WMonad.Core.Keymap (Binding (Binding, bindingAction, bindingDescription, bindingGroup, bindingKey))
+import WMonad.Core.Key (KeyError (KeyError), KeyProblem (NotOneKey, UnknownName), modKey, (#))
+import WMonad.Core.Keymap (Binding (Binding, bindingAction, bindingDescription, bindingGroup, bindingKey), bind)
+import WMonad.Core.Keysyms (xK_x)
 import WMonad.Core.Log (Location (Location))
 import WMonad.Protocol.Wire (toBytes)
 import WMonad.Runtime.Check (reportLine)
@@ -98,6 +102,7 @@ tests =
                 , testCase "a new WM whose check report cannot be read keeps the old WM" checkUnreadable
                 , testCase "a new WM that reports no error but exits 1 keeps the old WM" checkReportsNothing
                 , testCase "a config that prints before its check still reports each error" checkAfterPrinting
+                , testCase "a new WM whose check never ends is stopped at its time limit, and the old WM stays" checkNeverEnds
                 ]
         , localOption (mkTimeout 10_000_000) $
             testGroup
@@ -204,9 +209,13 @@ configFile env name = writeFile (envConfig env </> name)
 
 -- | Build, and give the result with every event reported.
 buildIn :: Environment -> IO (Either Failed FilePath, [BuildEvent])
-buildIn env = do
+buildIn = buildInWithin checkTimeLimit
+
+-- | 'buildIn', with the check stopped after this many seconds.
+buildInWithin :: Double -> Environment -> IO (Either Failed FilePath, [BuildEvent])
+buildInWithin limit env = do
     events <- newTVarIO []
-    result <- build env (\event -> atomically (modifyTVar' events (event :)))
+    result <- buildWithin limit env (\event -> atomically (modifyTVar' events (event :)))
     (,) result . reverse <$> readTVarIO events
 
 -- | Each event, without the seconds a step took.
@@ -446,9 +455,10 @@ failureWords = do
             , CheckFailed "/wm" (CheckFound checkErrors)
             , CheckFailed "/wm" (CheckUnreadable "a line is not hexadecimal")
             , CheckFailed "/wm" (CheckGaveNoReport 3 "it exited with code 3")
+            , CheckFailed "/wm" (CheckTimedOut 10)
             ]
-    map failureWord failures @?= ["missing-config", "tool-missing", "step-failed", "left-no-wm", "cannot-write", "check-found-errors", "check-unreadable", "check-gave-no-report"]
-    map keepsLog failures @?= [False, False, True, True, False, True, True, True]
+    map failureWord failures @?= ["missing-config", "tool-missing", "step-failed", "left-no-wm", "cannot-write", "check-found-errors", "check-unreadable", "check-gave-no-report", "check-timed-out"]
+    map keepsLog failures @?= [False, False, True, True, False, True, True, True, True]
 
 noBinary :: Assertion
 noBinary = withScratch $ \(env, _) -> do
@@ -609,6 +619,27 @@ checkReportsNothing = withScratch $ \scratch@(env, _) -> do
         (failedWhy missing)
         >>= assertContains "why the check gave no report" "its report could not be read"
 
+checkNeverEnds :: Assertion
+checkNeverEnds = withScratch $ \(env, bin) -> do
+    exe <- getExecutablePath
+    configFile env "wmonad.hs" "main = pure ()"
+    old <- earlierWm env
+    -- The WM writes its pid, then becomes the stand-in, which keeps it.
+    let pidFile = envHome env </> "check.pid"
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" ("echo $$ > '" <> pidFile <> "'\n" <> standInWm exe neverEndsRole))
+    -- A check the build fails to stop fails the test at its own deadline.
+    (result, _) <- withinDeadline (("the check wrote its pid: " <>) . show <$> doesFileExist pidFile) (buildInWithin 1 env)
+    failure <- assertLeft "the build whose check never ends" result
+    failedWhy failure @?= CheckFailed (slotBinary (layoutFresh (layoutOf env))) (CheckTimedOut 1)
+    readFile old >>= (@?= "old wm")
+    -- The check is gone: the build killed it and waited for it.
+    pid <- assertJust "the check's pid" . readMaybe =<< readFile pidFile
+    _ :: IOException <- assertThrows "a signal to the check's pid" (signalProcess nullSignal (pid :: CPid))
+    -- Its message says what to look for.
+    let message = messageText (describeFailure (envHome env) (layoutOf env) failure)
+    for_ ["did not finish within 1s", "a config value that never ends", "a main that waits before it calls wmonad"] $ \fragment ->
+        assertContains "the message of a check that did not finish" fragment message
+
 checkAfterPrinting :: Assertion
 checkAfterPrinting = withScratch $ \scratch -> do
     exe <- getExecutablePath
@@ -639,6 +670,17 @@ failedCheckMessage = do
     let unreadable = messageText (describeFailure "/home/u" layout (Failed (CheckFailed binary (CheckUnreadable "a line is not hexadecimal")) kept))
     assertContains "the message of a report that does not read" "wrote a report that wmonad cannot read, because a line is not hexadecimal, so the WM that built before stays." unreadable
     messageText (describeEvent "/home/u" layout (CheckStarted binary)) @?= "checking the config's values: /home/u/.local/state/wmonad/generations/new/wmonad --check"
+
+-- | The stand-in role of a WM whose config is 'neverEnds'.
+neverEndsRole :: String
+neverEndsRole = "check-never-ends"
+
+{- | A config whose keys never end: a binding again and again. The load
+counts them in a loop that the step budget cannot stop, since it never
+yields.
+-}
+neverEnds :: Config
+neverEnds = defaultConfig{configKeys = repeat (bind (modKey # xK_x) (T.pack "x") (T.pack "a group") (pure ()))}
 
 -- | The stand-in role of a WM whose config has 'hundredErrors' as its keys.
 hundredErrorsRole :: String
@@ -746,6 +788,7 @@ standIns =
     [ ("front-door-nested", start Nested)
     , ("front-door-build-result", buildResultLines)
     , (hundredErrorsRole, runWm hundredErrors)
+    , (neverEndsRole, runWm neverEnds)
     , ("front-door-build-json", withArgs ["build", "--json"] Cli.main)
     , ("front-door-stock-wm", withArgs [stockWmRole] Cli.main)
     , ("front-door-log", withArgs ("log" : logFlags) Cli.main)

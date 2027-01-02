@@ -301,10 +301,48 @@ fn waits_a_failed_check_whose_diagnostics_do_not_read_raises_the_compositors_own
     }
 }
 
+/// The codes of the diagnostics raised, and the last one's text and next
+/// step, once mod+q built with a front door that says the new WM's check
+/// failed as `failure`, and the old WM kept running.
+#[track_caller]
+fn raised_for_failed_check(rig: &mut Rig<'_>, failure: &str) -> (Vec<String>, String, String) {
+    let started = rig.start(|_| {
+        FakeBuild::answering(
+            &[json!({"result": "failed", "failure": failure, "message": "the check of the new WM", "log": "/build.log"})],
+            Gate::Open,
+        )
+    });
+    rig.mod_q();
+    let failed = rig.until_logged("the config's build failed; the WM keeps running", 1);
+    assert_eq!(text(&failed, "failure"), Some(failure));
+    let raised = rig.until_logged("a diagnostic", 1);
+    assert_eq!(starts(&started.old), 1);
+    (
+        diagnostic_codes(rig),
+        text(&raised, "what").unwrap_or_default().to_owned(),
+        text(&raised, "next").unwrap_or_default().to_owned(),
+    )
+}
+
+#[test]
+fn waits_a_check_that_did_not_finish_in_time_has_a_code_of_its_own() {
+    capturing("info", |hub| {
+        let mut rig = Rig::new(hub);
+        let (codes, what, step) = raised_for_failed_check(&mut rig, "check-timed-out");
+        assert_eq!(codes, ["WMONAD-0022"]);
+        assert_contains!("what the diagnostic says", "did not finish in time", &what);
+        for fragment in [
+            "a config value that never ends",
+            "a main that waits before it calls wmonad",
+        ] {
+            assert_contains!("the diagnostic's next step", fragment, &step);
+        }
+    });
+}
+
 #[test]
 fn waits_a_check_that_gave_no_report_or_one_that_does_not_read_says_which() {
-    // What the front door says of each, and what the compositor's
-    // diagnostic must say and must not.
+    // What the compositor's diagnostic must say of each, and must not.
     for (failure, says, next, never) in [
         (
             "check-unreadable",
@@ -321,20 +359,8 @@ fn waits_a_check_that_gave_no_report_or_one_that_does_not_read_says_which() {
     ] {
         capturing("info", |hub| {
             let mut rig = Rig::new(hub);
-            let started = rig.start(|_| {
-                FakeBuild::answering(
-                    &[json!({"result": "failed", "failure": failure, "message": "the check of the new WM", "log": "/build.log"})],
-                    Gate::Open,
-                )
-            });
-
-            rig.mod_q();
-            let failed = rig.until_logged("the config's build failed; the WM keeps running", 1);
-            assert_eq!(text(&failed, "failure"), Some(failure));
-            assert_eq!(diagnostic_codes(&rig), ["WMONAD-0020"]);
-            let raised = rig.until_logged("a diagnostic", 1);
-            let what = text(&raised, "what").unwrap_or_default();
-            let step = text(&raised, "next").unwrap_or_default();
+            let (codes, what, step) = raised_for_failed_check(&mut rig, failure);
+            assert_eq!(codes, ["WMONAD-0020"]);
             assert_contains!("what the diagnostic says", says, &what);
             assert_contains!("the diagnostic's next step", next, &step);
             // A check that gave no report gets no next step that points at one.
@@ -345,7 +371,6 @@ fn waits_a_check_that_gave_no_report_or_one_that_does_not_read_says_which() {
                     .next()
                     .unwrap_or_default()
             );
-            assert_eq!(starts(&started.old), 1);
         });
     }
 }

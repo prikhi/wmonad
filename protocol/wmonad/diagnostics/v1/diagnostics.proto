@@ -166,6 +166,12 @@ enum Code {
   // for a throw. A throw and a run past the budget count apart. The config
   // fails to load as for a string that is no key, above.
   CODE_CONFIG_VALUE_RAN_PAST = 21 [(wmonad.value_since) = 8];
+  // The new WM's check of its config on mod+q, its --check run, did not
+  // finish within the front door's time limit, so the front door stopped
+  // it. The old WM keeps running. The compositor raises it, with a next
+  // step that names what to look for: a config value that never ends, or
+  // a main that waits before it calls wmonad, and the kept build log.
+  CODE_BUILD_CHECK_TIMED_OUT = 22 [(wmonad.value_since) = 8];
 }
 
 // How severe a diagnostic is.

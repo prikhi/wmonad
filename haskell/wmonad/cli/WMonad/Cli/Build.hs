@@ -33,6 +33,7 @@ module WMonad.Cli.Build (
     BuildFailure (..),
     CheckFailure (..),
     judgeCheck,
+    checkTimeLimit,
     Failed (..),
     NotKept (..),
     keepsLog,
@@ -306,7 +307,18 @@ data CheckFailure
       was killed by the signal of its negative, for this reason.
       -}
       CheckGaveNoReport Int String
+    | {- | The check did not finish within this many seconds, so the build
+      stopped it.
+      -}
+      CheckTimedOut Double
     deriving stock (Eq, Show)
+
+{- | How long the new WM's check may run, in seconds, before the build
+stops it: a config value that never ends, or a main that waits before
+it calls wmonad, would hang the rebuild and the session's start.
+-}
+checkTimeLimit :: Double
+checkTimeLimit = 10
 
 {- | How the new WM's check went, from its exit code and its report's
 text, or why the report could not be read: nothing for a config that
@@ -366,6 +378,7 @@ failureWord = \case
         CheckFound{} -> "check-found-errors"
         CheckUnreadable{} -> "check-unreadable"
         CheckGaveNoReport{} -> "check-gave-no-report"
+        CheckTimedOut{} -> "check-timed-out"
 
 {- | The message for an event. Paths under the home folder, the first
 argument, show as @~@.
@@ -496,6 +509,13 @@ describeFailure home layout Failed{failedWhy, failedLog} =
                 <> ": the new WM's check of its config wrote a report that wmonad cannot read, because "
                 <> why
                 <> ", so the WM that built before stays."
+                <> outputIn
+        CheckFailed binary (CheckTimedOut limit) ->
+            checkLine (short binary)
+                <> ": the new WM's check of its config did not finish within "
+                <> duration limit
+                <> ", so wmonad stopped it, and the WM that built before stays."
+                <> " Look for a config value that never ends, such as a list without end, or a main that waits before it calls wmonad."
                 <> outputIn
         CheckFailed binary (CheckGaveNoReport _ why) ->
             checkLine (short binary)

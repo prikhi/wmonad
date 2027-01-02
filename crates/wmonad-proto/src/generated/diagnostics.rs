@@ -158,6 +158,12 @@ pub enum Code {
     /// for a throw. A throw and a run past the budget count apart. The config
     /// fails to load as for a string that is no key, above.
     ConfigValueRanPast,
+    /// The new WM's check of its config on mod+q, its --check run, did not
+    /// finish within the front door's time limit, so the front door stopped
+    /// it. The old WM keeps running. The compositor raises it, with a next
+    /// step that names what to look for: a config value that never ends, or
+    /// a main that waits before it calls wmonad, and the kept build log.
+    BuildCheckTimedOut,
 }
 
 impl Code {
@@ -187,6 +193,7 @@ impl Code {
             Self::ConfigValueThrew => 19,
             Self::BuildCheckFailed => 20,
             Self::ConfigValueRanPast => 21,
+            Self::BuildCheckTimedOut => 22,
         }
     }
 
@@ -215,7 +222,8 @@ impl Code {
             | Self::KeyReserved
             | Self::ConfigValueThrew
             | Self::BuildCheckFailed
-            | Self::ConfigValueRanPast => 8,
+            | Self::ConfigValueRanPast
+            | Self::BuildCheckTimedOut => 8,
         }
     }
 }
@@ -249,6 +257,7 @@ impl Wire for Code {
             19 => Ok(Self::ConfigValueThrew),
             20 => Ok(Self::BuildCheckFailed),
             21 => Ok(Self::ConfigValueRanPast),
+            22 => Ok(Self::BuildCheckTimedOut),
             value => Err(DecodeError::UnknownValue {
                 enumeration: "Code",
                 value,
