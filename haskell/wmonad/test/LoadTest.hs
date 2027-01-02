@@ -16,14 +16,17 @@ import Data.Bits ((.|.))
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word32)
 import Effectful (runEff)
 import GHC.Stack (HasCallStack)
 import Network.Socket (close)
-import System.Environment (withArgs)
+import System.Environment (lookupEnv, withArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
 import System.Process.Typed (waitExitCode)
 import Test.Assert (assertContains, assertLeft, assertLength, assertOne, assertRight, assertRight_)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
@@ -74,9 +77,9 @@ tests =
                 "run"
                 [ testCase "a WM whose keymap fails to load answers its first cycle with each diagnostic, and exits 1" badKeysAnswer
                 , testCase "a WM whose value fails to load answers its first cycle with its diagnostic, and exits 1" badValueAnswer
-                , testCase "--check on a config that loads prints no diagnostic and exits 0" checkClean
-                , testCase "--check on a config that fails to load prints each diagnostic and exits 1" checkBadKeys
-                , testCase "--check on a value that fails to load prints its diagnostic and exits 1" checkBadValue
+                , testCase "--check on a config that loads reports no diagnostic and exits 0" checkClean
+                , testCase "--check on a config that fails to load reports each diagnostic and exits 1" checkBadKeys
+                , testCase "--check on a value that fails to load reports its diagnostic and exits 1" checkBadValue
                 ]
         ]
 
@@ -85,10 +88,30 @@ standIns :: [(String, IO ())]
 standIns =
     [ ("load-bad-keys", runWm badKeys)
     , ("load-bad-value", runWm badValue)
-    , ("check-clean", withArgs ["--check"] (runWm clean))
-    , ("check-bad-keys", withArgs ["--check"] (runWm badKeys))
-    , ("check-bad-value", withArgs ["--check"] (runWm badValue))
+    , ("check-clean", checking clean)
+    , ("check-bad-keys", checking badKeys)
+    , ("check-bad-value", checking badValue)
     ]
+
+-- | The variable that names the report of a checking stand-in.
+reportVariable :: String
+reportVariable = "WMONAD_TEST_REPORT"
+
+-- | Run the WM with the config as @--check@ runs it, with the report that 'reportVariable' names.
+checking :: Config -> IO ()
+checking config = do
+    report <- fromMaybe "report" <$> lookupEnv reportVariable
+    withArgs ["--check", report] (runWm config)
+
+{- | Run the checking stand-in of @role@, and give its exit code, the text
+of its report, and what it printed on stdout.
+-}
+runCheck :: (HasCallStack) => String -> IO (ExitCode, String, String)
+runCheck role = withSystemTempDirectory "wmonad-check" $ \folder -> do
+    let report = folder </> "report"
+    (code, out, _) <- runRole role [(reportVariable, report)]
+    written <- readFile report
+    pure (code, length written `seq` written, out)
 
 -- | A step budget of an hour, so no stall of a busy machine stops a value.
 anHour :: StepBudget
@@ -302,23 +325,26 @@ badValueAnswer = withStandIn "load-bad-value" $ \socket wm -> do
 
 checkClean :: Assertion
 checkClean = do
-    (code, out, _) <- runRole "check-clean" []
+    (code, report, out) <- runCheck "check-clean"
     code @?= ExitSuccess
-    assertRight "the report of the check" (readCheckReport out) >>= (@?= [])
+    assertRight "the report of the check" (readCheckReport report) >>= (@?= [])
+    -- The check writes nothing on stdout.
+    out @?= ""
 
 checkBadKeys :: Assertion
 checkBadKeys = do
-    (code, out, _) <- runRole "check-bad-keys" []
+    (code, report, out) <- runCheck "check-bad-keys"
     code @?= ExitFailure 1
-    reported <- assertRight "the report of the check" (readCheckReport out)
+    out @?= ""
+    reported <- assertRight "the report of the check" (readCheckReport report)
     map diagnosticCode reported @?= [CodeKeyNotAKey, CodeKeyUnknownName, CodeKeyBoundTwice, CodeKeyReserved]
     map diagnosticLocation reported @?= map at failingLines
 
 checkBadValue :: Assertion
 checkBadValue = do
-    (code, out, _) <- runRole "check-bad-value" []
+    (code, report, _) <- runCheck "check-bad-value"
     code @?= ExitFailure 1
-    reported <- assertRight "the report of the check" (readCheckReport out)
+    reported <- assertRight "the report of the check" (readCheckReport report)
     map diagnosticSubject reported @?= [Just "the config's tags"]
 
 -- | The only diagnostic.

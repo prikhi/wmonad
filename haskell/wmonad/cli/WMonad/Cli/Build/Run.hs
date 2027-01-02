@@ -16,7 +16,6 @@ module WMonad.Cli.Build.Run (
 import Control.Exception (IOException, onException, try)
 import Control.Monad (when)
 import Data.ByteString qualified as BS
-import Data.ByteString.Lazy qualified as BL
 import Data.Foldable (foldlM)
 import Data.Kind (Type)
 import Data.Text qualified as T
@@ -33,6 +32,7 @@ import System.Directory (
     getPermissions,
     getXdgDirectory,
     makeAbsolute,
+    removeFile,
     removePathForcibly,
     renameDirectory,
     renameFile,
@@ -45,7 +45,6 @@ import System.IO.Error (ioeGetErrorString, isPermissionError)
 import System.Process.Typed (
     nullStream,
     proc,
-    readProcessStdout,
     runProcess,
     setEnv,
     setStderr,
@@ -67,6 +66,7 @@ import WMonad.Cli.Build (
     Step (stepArgs, stepTool),
     Tool (BuildScriptTool),
     buildLog,
+    checkReport,
     choose,
     judgeCheck,
     keepsLog,
@@ -205,24 +205,29 @@ build env report = do
             then check (slotBinary (layoutFresh layout)) >>= maybe (writing (layoutSlot layout) (replaceSlot layout)) (pure . Left . CheckFailed (slotBinary (layoutFresh layout)))
             else pure (Left (NoBinary route))
     -- The new WM's check of its config, with its stderr in the build log.
+    -- The new WM's check of its config, with its report in a file of its
+    -- own and its stdout and stderr in the build log.
     check binary = do
         report (CheckStarted binary)
-        logLine ("$ " <> binary <> " " <> checkFlag)
+        let written = checkReport (layoutFresh layout)
+        logLine ("$ " <> binary <> " " <> checkFlag <> " " <> written)
         started <- getMonotonicTime
-        result <- withFile (buildLog (layoutFresh layout)) AppendMode (try . readProcessStdout . checkProcess binary)
+        result <- withFile (buildLog (layoutFresh layout)) AppendMode (try . runProcess . checkProcess binary written)
         seconds <- subtract started <$> getMonotonicTime
         verdict <- case result of
-            Right (code, output) -> pure (judgeCheck code (T.unpack (TE.decodeUtf8Lenient (BL.toStrict output))))
+            Right code -> judgeCheck code <$> readReport written
             -- The binary could not start: its reason goes in the log.
             Left (err :: IOException) -> Just (CheckGaveNoReport 127 "it could not start") <$ logLine (show err)
+        removeQuietly written
         maybe (report (CheckSucceeded binary seconds)) (const (pure ())) verdict
         pure verdict
-    checkProcess binary errors =
+    checkProcess binary written output =
         setWorkingDir (layoutConfig layout)
             . setEnv (envVariables env)
             . setStdin nullStream
-            . setStderr (useHandleOpen errors)
-            $ proc binary [checkFlag]
+            . setStdout (useHandleOpen output)
+            . setStderr (useHandleOpen output)
+            $ proc binary [checkFlag, written]
     kept = layoutFailedLog layout
     keepLog failure
         | keepsLog failure = do
@@ -250,6 +255,18 @@ build env report = do
 -- | Run the action that writes the folder, or say why it could not.
 writing :: FilePath -> IO a -> IO (Either BuildFailure a)
 writing folder action = either (Left . CannotWrite folder . ioReason) Right <$> try action
+
+{- | The text of the check's report at the path, or why it could not be
+read.
+-}
+readReport :: FilePath -> IO (Either String String)
+readReport path = either (Left . ioReason) (Right . T.unpack . TE.decodeUtf8Lenient) <$> try (BS.readFile path)
+
+{- | Remove the file at the path, if it is there. A file that cannot go
+stays: the next build empties its folder.
+-}
+removeQuietly :: FilePath -> IO ()
+removeQuietly path = either (\(_ :: IOException) -> ()) id <$> try (removeFile path)
 
 -- | Why an IO action failed, in a person's words.
 ioReason :: IOException -> String

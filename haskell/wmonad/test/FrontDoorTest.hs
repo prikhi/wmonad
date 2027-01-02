@@ -97,6 +97,7 @@ tests =
                 , testCase "a new WM killed during its check keeps the old WM" checkKilled
                 , testCase "a new WM whose check report cannot be read keeps the old WM" checkUnreadable
                 , testCase "a new WM that reports no error but exits 1 keeps the old WM" checkReportsNothing
+                , testCase "a config that prints before its check still reports each error" checkAfterPrinting
                 ]
         , localOption (mkTimeout 10_000_000) $
             testGroup
@@ -217,10 +218,10 @@ fakeGhc :: FilePath -> IO FilePath
 fakeGhc bin = writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" (fakeWm "new wm"))
 
 {- | The body of a fake WM named @name@: a comment that names it, then an
-exit with 0, so its check of its config passes.
+exit with 0, so its check of its config passes, with an empty report.
 -}
 fakeWm :: String -> String
-fakeWm name = "# " <> name <> "\nexit 0"
+fakeWm name = "# " <> name <> "\nif [ \"$1\" = --check ]; then : > \"$2\"; fi\nexit 0"
 
 -- | The WM binary at the path is the fake WM named @name@.
 isWm :: (HasCallStack) => String -> FilePath -> Assertion
@@ -238,8 +239,10 @@ ghcBuild = withScratch $ \(env, bin) -> do
     isWm "new wm" built
     calls <- fakeToolCalls ghc
     calls @?= map (Call (envConfig env) . stepArgs) (NonEmpty.toList (steps GhcRoute layout))
-    -- The new WM checked its config in the config folder, before it moved into the slot.
-    fakeToolCalls built >>= (@?= [Call (envConfig env) ["--check"]])
+    -- The new WM checked its config in the config folder, before it moved
+    -- into the slot, with a report in the fresh folder, which then went.
+    fakeToolCalls built >>= (@?= [Call (envConfig env) ["--check", checkReport (layoutFresh layout)]])
+    doesFileExist (checkReport slot) >>= (@?= False)
     let step = NonEmpty.head (steps GhcRoute layout)
         fresh = slotBinary (layoutFresh layout)
     withoutTimes events @?= [Building GhcRoute, StepStarted step, StepSucceeded step 0, CheckStarted fresh, CheckSucceeded fresh 0]
@@ -525,16 +528,17 @@ checkErrors =
     keyNotAKey (T.pack "bad string") (Just (Location (T.pack "wmonad.hs") 3)) (KeyError (T.pack "M-Q-x") NotOneKey)
         :| [keyNotAKey (T.pack "misspelt") (Just (Location (T.pack "wmonad.hs") 4)) (KeyError (T.pack "M-<Rteurn>") (UnknownName (T.pack "Rteurn")))]
 
-{- | The body of a fake WM whose check prints @report@, each line of it
-on stdout, and a line on stderr, and exits with @code@. Any other run
-exits with 0.
+{- | The body of a fake WM whose check writes @report@, each line of it,
+in the report its second argument names, a line on stdout and a line on
+stderr, and exits with @code@. Any other run exits with 0.
 -}
 checkingWm :: [String] -> Int -> String
 checkingWm report code =
     unlines
         [ "# checking wm"
         , "if [ \"$1\" = --check ]; then"
-        , concatMap (\line -> "  echo '" <> line <> "'\n") report <> "  echo 'the check says why' >&2"
+        , "  : > \"$2\""
+        , concatMap (\line -> "  echo '" <> line <> "' >> \"$2\"\n") report <> "  echo 'the check printed this'\n  echo 'the check says why' >&2"
         , "  exit " <> show code
         , "fi"
         , "exit 0"
@@ -561,7 +565,8 @@ checkFinds :: Assertion
 checkFinds = withScratch $ \scratch@(env, _) -> do
     (failure, _, kept) <- buildChecking (checkingWm (map reportLine (NonEmpty.toList checkErrors)) 1) scratch
     failedWhy failure @?= CheckFailed (slotBinary (layoutFresh (layoutOf env))) (CheckFound checkErrors)
-    assertContains "the kept build log" "the check says why" kept
+    -- Its stdout and stderr go in the build log.
+    for_ ["the check printed this", "the check says why"] $ \line -> assertContains "the kept build log" line kept
 
 checkCrashes :: Assertion
 checkCrashes = withScratch $ \scratch@(env, _) -> do
@@ -575,7 +580,7 @@ checkKilled = withScratch $ \scratch@(env, _) -> do
 
 checkUnreadable :: Assertion
 checkUnreadable = withScratch $ \scratch -> do
-    (failure, _, _) <- buildChecking (checkingWm ["wmonad-diagnostic zz"] 1) scratch
+    (failure, _, _) <- buildChecking (checkingWm ["zz"] 1) scratch
     assertMatch
         "the failure"
         (matching "a check that gave no report" (\case CheckFailed _ (CheckGaveNoReport 1 why) -> Just why; _ -> Nothing))
@@ -584,9 +589,26 @@ checkUnreadable = withScratch $ \scratch -> do
 
 checkReportsNothing :: Assertion
 checkReportsNothing = withScratch $ \scratch@(env, _) -> do
-    -- A line of the config's own output is no part of the report.
-    (failure, _, _) <- buildChecking (checkingWm ["a line the config printed"] 1) scratch
+    -- What the check printed on stdout is no part of the report.
+    (failure, _, _) <- buildChecking (checkingWm [] 1) scratch
     failedWhy failure @?= CheckFailed (slotBinary (layoutFresh (layoutOf env))) (CheckGaveNoReport 1 "it reported no error")
+    -- A check that wrote no report at all gave none either.
+    (missing, _, _) <- buildChecking "if [ \"$1\" = --check ]; then exit 1; fi\nexit 0" scratch
+    assertMatch
+        "the failure"
+        (matching "a check that gave no report" (\case CheckFailed _ (CheckGaveNoReport 1 why) -> Just why; _ -> Nothing))
+        (failedWhy missing)
+        >>= assertContains "why the check gave no report" "its report could not be read"
+
+checkAfterPrinting :: Assertion
+checkAfterPrinting = withScratch $ \scratch -> do
+    exe <- getExecutablePath
+    -- The config's main prints a part of a line before it calls wmonad.
+    (failure, _, kept) <- buildChecking ("printf 'printed first'\n" <> standInWm exe hundredErrorsRole) scratch
+    found <- assertMatch "the failure" (matching "a check that found errors" (\case CheckFailed _ (CheckFound errors) -> Just errors; _ -> Nothing)) (failedWhy failure)
+    assertLength "the errors the check found" 100 found
+    -- What the config printed goes in the build log.
+    assertContains "the kept build log" "printed first" kept
 
 failedCheckMessage :: Assertion
 failedCheckMessage = do

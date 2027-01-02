@@ -1,26 +1,29 @@
 {- | The report of the WM's @--check@ run (@docs\/architecture.md@,
-section 2.6): a built WM binary run with 'checkFlag' loads its config's
-values, prints the diagnostic of each error on stdout, and exits without
-joining a session. The front door runs it before a new WM replaces the
-old one, and reads the report back with 'readCheckReport'.
+section 2.6): a built WM binary run with 'checkFlag' and the path of a
+report loads its config's values, writes the diagnostic of each error in
+the report, and exits without joining a session. The front door runs it
+before a new WM replaces the old one, names the report, and reads it back
+with 'readCheckReport'.
 
-Each diagnostic is one line: 'reportPrefix', then the diagnostic's CBOR
-in hexadecimal. A line without the prefix is no part of the report, so a
-config that prints to stdout does not spoil it.
+The report is a file of its own, so nothing the config prints on its
+stdout or stderr can spoil it. Each diagnostic is one line: its CBOR in
+hexadecimal.
 -}
 module WMonad.Runtime.Check (
     checkFlag,
-    reportPrefix,
+    checkReportPath,
     checkExitCode,
     reportLine,
+    writeReport,
     readCheckReport,
     Unreadable (..),
     unreadableMessage,
 ) where
 
+import Control.Exception (IOException, try)
 import Data.Char (isSpace)
 import Data.Kind (Type)
-import Data.List (dropWhileEnd, stripPrefix)
+import Data.List (dropWhileEnd)
 import Data.List.NonEmpty (NonEmpty)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import WMonad.Protocol.Generated.Diagnostics (Diagnostic)
@@ -31,9 +34,14 @@ import WMonad.Runtime.Hex (BadHex, hex, parseHex)
 checkFlag :: String
 checkFlag = "--check"
 
--- | What starts each line of the report that holds a diagnostic.
-reportPrefix :: String
-reportPrefix = "wmonad-diagnostic "
+{- | The path of the report that the WM's arguments ask for: the two
+arguments 'checkFlag' and the path. Any other arguments ask for none, and
+the WM joins its session.
+-}
+checkReportPath :: [String] -> Maybe FilePath
+checkReportPath = \case
+    [flag, path] | flag == checkFlag -> Just path
+    _ -> Nothing
 
 {- | The check's exit code: 0 for a config that loads, and 1 for one that
 fails to load, whose report then holds each error.
@@ -43,9 +51,16 @@ checkExitCode = either (const (ExitFailure 1)) (const ExitSuccess)
 
 -- | The line of the report for a diagnostic, without its newline.
 reportLine :: Diagnostic -> String
-reportLine diagnostic = reportPrefix <> hex (toBytes diagnostic)
+reportLine = hex . toBytes
 
--- | Why the check's output holds no report that the front door can read.
+{- | Write the report at the path: a line for each diagnostic, in its
+order. An empty report is a config that loads. Give why the file could
+not be written, if it could not.
+-}
+writeReport :: FilePath -> [Diagnostic] -> IO (Either IOException ())
+writeReport path = try . writeFile path . unlines . map reportLine
+
+-- | Why the check's report cannot be read.
 type Unreadable :: Type
 data Unreadable
     = -- | A line of the report, this one, is not hexadecimal.
@@ -60,13 +75,13 @@ unreadableMessage = \case
     NotHex line _ -> "the line " <> show line <> " is not hexadecimal"
     NotADiagnostic _ err -> "a line holds no diagnostic that this wmonad reads: " <> show err
 
-{- | Each diagnostic that the check's output reports, in its order, or why
-a line of the report cannot be read.
+{- | Each diagnostic that the report's text holds, a line each, in its
+order, or why a line of it cannot be read.
 -}
 readCheckReport :: String -> Either Unreadable [Diagnostic]
-readCheckReport output = traverse readLine [(line, digits) | line <- lines output, Just digits <- [stripPrefix reportPrefix line]]
+readCheckReport = traverse readLine . lines
   where
-    readLine :: (String, String) -> Either Unreadable Diagnostic
-    readLine (line, digits) = do
-        bytes <- either (Left . NotHex line) Right (parseHex (dropWhileEnd isSpace digits))
+    readLine :: String -> Either Unreadable Diagnostic
+    readLine line = do
+        bytes <- either (Left . NotHex line) Right (parseHex (dropWhileEnd isSpace line))
         either (Left . NotADiagnostic line) Right (fromBytes bytes)

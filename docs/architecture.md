@@ -399,7 +399,7 @@ packaged.
 | `wmonad msg explain`, `wmonad msg pick` | compositor, forwarded to the WM | M6 |
 | `wmonad init` | front door | M8 |
 | `<wm binary> --probe` | each built WM binary: prints the version list its `Hello` sends, and exits. The front door calls it | M2 |
-| `<wm binary> --check` | each built WM binary: loads the config's values and checks its keymap (section 5.5), prints each error as a diagnostic on stdout without connecting, and exits 0 when the config loads and 1 when it does not. The rebuild runs it before switching (section 6.2) | M1 |
+| `<wm binary> --check REPORT` | each built WM binary: loads the config's values and checks its keymap (section 5.5), writes each error as a diagnostic in the file REPORT without connecting, and exits 0 when the config loads and 1 when it does not. The report is a file of its own, so nothing the config prints spoils it. The rebuild runs it before switching (section 6.2) | M1 |
 | `wmonad-compositor --nested`, `--headless N`, each with `--build PROGRAM`, `--build-failed JSON` and `--wm PROGRAM [ARG...]` | compositor flags that the front door and tests pass; `--wm` names the WM the supervisor starts, `--build` the front door whose `build --json` mod+q runs, and `--build-failed` the failed result of a build that failed at the session's start. Users run `wmonad --nested` | M0 |
 | `wmonad-compositor --version` | the compositor: its version and the protocol version it speaks, as one line. `wmonad version` shows it | M0 |
 | `wmonad-compositor log [FLAGS]` | the compositor: renders the session file for `wmonad log`, with the renderer its stderr uses | M0 |
@@ -2087,23 +2087,24 @@ the stock WM's command line. It is `failed` with the failure's kind,
 such as `step-failed`, and a message. A build whose step failed, or
 whose steps left no WM binary, also names its kept log (section 6.1).
 
-Before a new WM binary replaces the slot's, the front door runs it with
-`--check` in the config folder, as a stage of the build. The check's
-stderr goes in the build log. A check that fails is the kind
-`check-failed`, and the slot keeps the WM that built before, on mod+q
-and at the session's start alike. A check that finds errors in the
+Before a new WM binary replaces the slot's, the front door runs it in
+the config folder, as a stage of the build. It runs it with `--check`
+and a report file in the fresh build folder. The check's stdout and
+stderr go in the build log. The front door reads the report, one
+diagnostic in hexadecimal a line, then removes it. A check that fails is
+the kind `check-failed`, and the slot keeps the WM that built before, on
+mod+q and at the session's start alike. A check that finds errors in the
 config lists each diagnostic on a line of its own before the result:
 `{"diagnostic":…}`, with its CBOR in hexadecimal. The result counts
 them. So a check with many errors stays under the compositor's cap on a
 line, the log hub's cap on a message of section 4.7. The compositor puts
 each in its ring as the WM made it. Lines that do not match the count,
-or do not read, get the compositor's own diagnostic instead. A check that
-crashes, or gives no report the front door reads, is a failed build
-too. The compositor then raises its own diagnostic, which names the
-kept log.
-The compositor logs each step. On `built` it ends the old WM and starts
-the new one, and on `no-config` it starts
-the stock WM with a notice that says how to start a config.
+or do not read, get the compositor's own diagnostic instead. A check
+that crashes, or gives no report the front door reads, is a failed build
+too. The compositor then raises its own diagnostic, which names the kept
+log. The compositor logs each step. On `built` it ends the old WM and
+starts the new one, and on `no-config` it starts the stock WM with a
+notice that says how to start a config.
 
 On `failed` the compositor keeps the old WM. Its reader thread reads a
 kept log of up to 2 MiB whole. Of a longer one it reads the first MiB up

@@ -6,9 +6,10 @@ The load forces the config's values and checks its keymap
 ("WMonad.Runtime.Load"). A config that fails to load is a failed start:
 the WM joins, answers its first cycle with the diagnostic of each error
 and no other command, and exits with 1, so the compositor counts the
-failure (section 2.4). Run with @--check@, the WM only loads the config:
-it prints the report of "WMonad.Runtime.Check" on stdout, joins no
-session, and exits with 0 when the config loads and 1 when it does not.
+failure (section 2.4). Run with @--check@ and the path of a report, the
+WM only loads the config: it writes the report of "WMonad.Runtime.Check"
+there, joins no session, and exits with 0 when the config loads and 1
+when it does not.
 
 Three threads share the socket. A reader thread puts what the compositor
 sends on a queue of at most 'chunkBudget' bytes, and ends the whole WM at
@@ -31,10 +32,11 @@ module WMonad.Runtime.Run (
 ) where
 
 import Control.Concurrent.STM (atomically, readTBQueue)
-import Control.Exception (IOException)
+import Control.Exception (IOException, displayException)
 import Control.Monad (forever, unless)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
+import Data.Text qualified as Text
 import Effectful (Eff, IOE, liftIO, runEff, (:>))
 import Effectful.Concurrent (forkIO, runConcurrent)
 import Effectful.Exception (try)
@@ -44,8 +46,8 @@ import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.Posix.Process (exitImmediately)
 import WMonad.Core (Config)
 import WMonad.Protocol.Generated.Session qualified as S
-import WMonad.Runtime.Check (checkExitCode, checkFlag, reportLine)
-import WMonad.Runtime.Console (printReport)
+import WMonad.Runtime.Check (checkExitCode, checkReportPath, writeReport)
+import WMonad.Runtime.Console (sayWhyItExits)
 import WMonad.Runtime.Diagnostic (Diagnostic)
 import WMonad.Runtime.Load (Loaded (loadedConfig), loadConfig)
 import WMonad.Runtime.Manage (answerFailedLoad, serve)
@@ -54,20 +56,26 @@ import WMonad.Runtime.Start (Session (Session, sessionAgreed, sessionRest, sessi
 import WMonad.Runtime.StepTimer (runStepTimer)
 
 {- | Run the WM with the config: load it, join the session on standard
-input, serve it, and exit. With the one argument @--check@, only load it
-and print its report. Call it as the whole of @main@.
+input, serve it, and exit. With the two arguments @--check@ and a path,
+only load it and write its report at the path. Call it as the whole of
+@main@.
 -}
 runWm :: Config -> IO a
 runWm config = do
     args <- getArgs
     loaded <- runEff (runConcurrent (runStepTimer (loadConfig config)))
-    if args == [checkFlag]
-        then do
-            printReport (either (map reportLine . toList) (const []) loaded)
+    case checkReportPath args of
+        Just report -> do
+            written <- writeReport report (either toList (const []) loaded)
+            -- The exit code still says whether the config loads.
+            either (sayWhyItExits . cannotWrite report) pure written
             exitWith (checkExitCode loaded)
-        else do
+        Nothing -> do
             session <- startSession
             either (answerLoadFailure session) (\good -> serveSession (loadedConfig good) session) loaded >>= exitWith
+  where
+    cannotWrite :: FilePath -> IOException -> Text.Text
+    cannotWrite report err = Text.pack ("the check could not write its report to " <> report <> ": " <> displayException err)
 
 {- | Answer the first cycle of a joined session with the diagnostics of a
 config that failed to load, and give the exit code of a failed start, 1.

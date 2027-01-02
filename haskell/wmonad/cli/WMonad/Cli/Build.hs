@@ -17,6 +17,7 @@ module WMonad.Cli.Build (
     layoutFor,
     slotBinary,
     buildLog,
+    checkReport,
 
     -- * Steps
     Step (..),
@@ -141,6 +142,12 @@ slotBinary folder = folder </> "wmonad"
 -- | The build's log inside a slot or a fresh build folder.
 buildLog :: FilePath -> FilePath
 buildLog folder = folder </> "build.log"
+
+{- | Where the new WM's check writes its report, in the folder a build
+writes to. The build reads it, then removes it.
+-}
+checkReport :: FilePath -> FilePath
+checkReport folder = folder </> "check-report"
 
 -- | A program that a build step runs.
 type Tool :: Type
@@ -298,18 +305,20 @@ data CheckFailure
       CheckGaveNoReport Int String
     deriving stock (Eq, Show)
 
-{- | How the new WM's check went, from its exit code and its stdout:
-nothing for a config that loads, which exits 0, and the failure
-otherwise. A check that exits 1 reports each error. Any other exit, or
-a report that cannot be read, is a check that gave no report.
+{- | How the new WM's check went, from its exit code and its report's
+text, or why the report could not be read: nothing for a config that
+loads, which exits 0, and the failure otherwise. A check that exits 1
+reports each error. Any other exit, or a report that is missing or
+cannot be read, is a check that gave no report.
 -}
-judgeCheck :: ExitCode -> String -> Maybe CheckFailure
-judgeCheck code output = case code of
+judgeCheck :: ExitCode -> Either String String -> Maybe CheckFailure
+judgeCheck code report = case code of
     ExitSuccess -> Nothing
-    ExitFailure 1 -> Just $ case readCheckReport output of
-        Right (first : rest) -> CheckFound (first :| rest)
-        Right [] -> CheckGaveNoReport 1 "it reported no error"
-        Left unreadable -> CheckGaveNoReport 1 (unreadableMessage unreadable)
+    ExitFailure 1 -> Just $ case readCheckReport <$> report of
+        Right (Right (first : rest)) -> CheckFound (first :| rest)
+        Right (Right []) -> CheckGaveNoReport 1 "it reported no error"
+        Right (Left unreadable) -> CheckGaveNoReport 1 (unreadableMessage unreadable)
+        Left why -> CheckGaveNoReport 1 ("its report could not be read: " <> why)
     ExitFailure n
         | n < 0 -> Just (CheckGaveNoReport n ("it was killed by signal " <> show (negate n)))
         | otherwise -> Just (CheckGaveNoReport n ("it exited with code " <> show n))
