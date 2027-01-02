@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -37,9 +37,17 @@ that "the implementations can't drift and do the double loop sidepath
 like they do today". The full words are on #784.
 
 On formatting: "do all the outputs require formatting, that could be an
-opt-in declaration as well". This record is Proposed for the owner to
-accept. It differs from the owner's words in one place, the
-after-success step, and the Decision says why.
+opt-in declaration as well". The record differs from the owner's words
+in one place, the after-success step, and the Decision says why.
+
+On how inputs name their files: "why not a glob, don't we have
+libraries to do all that fetching for us if they are globs instead of
+like writing our own traversal + filter?". Shown the globs below, the
+owner answered "that sounds good". On caching a transform by the hashes
+of its inputs: "only worth it if gen today actually wastes time or not,
+if its fast we can skip that idea", and once the run was timed, "skip
+it". After reading the record whole, the owner accepted it in session
+on 2027-01-02: "rest of ADR looks good".
 
 ## Decision
 
@@ -55,16 +63,21 @@ and the fixture, as its inputs. One folder of hedgehog generators holds
 a module from each schema, so two entries would claim one folder. The
 keysym generator is a second entry.
 
-**Inputs.** An input is a file or a folder of the repository, or a file
-that an environment variable names, as `WMONAD_XKB_KEYSYMS` names the
-keysym header. The harness reads each input and hands the transform its
-contents. An input is required or optional. A missing required input
-fails the run, and its message names the path, or the variable and the
-dev shell, as today. A missing optional input reaches the transform as
-absent. Each input carries its path, so a transform's error can name
-the file it could not read, as a bad keysym header does today. A
-generator's own earlier output may be an optional input, which is how
-the lock and the vectors fit.
+**Inputs.** An input is a glob over the repository, from its root, such
+as `protocol/**/*.proto`, or a file that an environment variable names,
+as `WMONAD_XKB_KEYSYMS` names the keysym header. A glob crate lists and
+matches a glob's files from the file system, since the `wmonad-gen`
+check runs on a copy of the tree with no `.git`. No generator walks or
+filters folders itself. The harness reads each input's files and hands
+the transform their contents.
+
+An input is required or optional. A glob that matches no file is a
+missing input. A missing required input fails the run, and its message
+names the glob, or the variable and the dev shell, as today. A missing
+optional input reaches the transform as absent. Each file carries its
+path, so a transform's error can name the file it could not read, as a
+bad keysym header does today. A generator's own earlier output may be
+an optional input, which is how the lock and the vectors fit.
 
 **Places and parts.** An entry declares the places it owns: folders and
 files, fixed in the entry. The transform returns parts of three kinds,
@@ -149,7 +162,8 @@ list of its own, so it stays as it is.
   and fourmolu (`mod.rs`, lines 178 to 237).
 - The lock may be missing, and then starts from its header
   (`lock.rs`, line 133, same commit). The vectors' folder may be missing too
-  (`vectors.rs`, lines 468 to 473, same commit). So some inputs must be optional.
+  (`vectors.rs`, lines 468 to 473, same commit). So some inputs must be
+  optional.
 - Today no file is written when the keysym header is missing: the header
   is read before any write (`mod.rs`, lines 172 to 176, same commit),
   and the test
@@ -163,9 +177,23 @@ list of its own, so it stays as it is.
   `File::from_source` (`src/file/mod.rs`, line 189), read in its source
   on 2027-01-02
   (<https://docs.rs/protox/0.10.0/protox/file/trait.FileResolver.html>).
-  No spike has loaded the schema this way yet: the pull
-  request that builds the harness does, and if it cannot, this record
-  goes back to the owner.
+  A spike on 2027-01-02 loaded both schemas through a resolver of
+  their contents in memory, chained before protox's own
+  `GoogleFileResolver`, and compared the result with today's load from
+  the folders: the real schema's 7 files and the fixture's 2 gave equal
+  descriptor sets, source info included. Its control, one file changed
+  in memory, gave unequal sets. The spike was a scratch crate run with
+  `cargo run --offline -- ~/Projects/wmonad`, outside the repository.
+- Today's listing is a walk of its own: `files::under`
+  (`crates/xtask/src/files.rs`, line 207, same commit) recurses through
+  a folder and keeps one extension, and the schema loader calls it
+  (`codegen/schema.rs`, line 537). No workspace crate depends on a glob
+  crate: `glob-match` 0.2.1 is in `Cargo.lock` only as a dependency of
+  `tango-bench`.
+- `xtask gen` on an unchanged tree, with xtask built: 3.97 s, 4.00 s
+  and 4.00 s in three runs on 2027-01-02, changing no file. Each run was
+  timed with `date` around the built binary in a scratch worktree of
+  `bf521de5`.
 
 ## Alternatives
 
@@ -179,12 +207,15 @@ keep their own writes, so their tests and the whole-run tests in
 scripted formatter. The owner asked that generators "can't drift",
 and the keysym loop shows a drift that the current shape allowed.
 
-**A build system in the manner of Shake**, tracking each output's
-inputs and rebuilding only what changed. It loses because nothing is
-slow enough to need it. The outputs are committed, and the flake check
-runs every generator from scratch anyway. Tripwire: `just gen` takes
-over 10 s warm with nothing changed. Then the harness skips an entry
-whose inputs did not change.
+**A build system in the manner of Shake**, tracking each output's inputs
+and rebuilding only what changed. A lighter form keeps the hashes of the
+inputs in each output, as hpack keeps its own in a cabal file. Both lose
+because a whole run takes 4 s, and a run is needed only after a schema
+or header change. A generator's code is an input too, so a stale hash
+would need a version bumped by hand. The vectors are binary, with no
+place for a hash. The flake check would have to skip the cache to stay a
+check. Tripwire: `just gen` takes over 10 s warm with nothing changed.
+Then the harness skips an entry whose inputs did not change.
 
 **A crate of its own**, as `check-engine` is. It loses because only
 xtask uses the harness, and it needs no test-support crate. Tripwire: a
@@ -208,6 +239,10 @@ the parts cannot see them.
   error type.
 - The tests in `codegen/mod.rs` that run a whole generation with
   scripted formatters move to the harness's tests.
+- A glob crate joins xtask's dependencies, picked by a hands-on trial
+  in the pull request that builds the harness, with its health reported
+  there. `files::under` and its callers move to it in the same pull
+  request.
 - No `xtask gen --check` is built. It would still need to format the
   parts somewhere before it compares them, and the flake check already
   covers it.
@@ -216,3 +251,9 @@ the parts cannot see them.
   any generated file. The harness's tests test the pipeline, and an
   unchanged tree after `just gen` shows that both generators still
   write what they wrote before.
+
+## Amendments
+
+- 2027-01-02: inputs are globs listed by a library, input-hash caching
+  is rejected on a timed run, the in-memory schema load is shown by a
+  spike, and the owner accepted the record.
