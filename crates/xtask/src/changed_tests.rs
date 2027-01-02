@@ -15,7 +15,7 @@ use regex::Regex;
 use thiserror::Error;
 
 use crate::diff::{QuotedPathError, diff_args, parse_diff};
-use crate::files::{GitError, git_stdout, has_extension};
+use crate::files::{GitError, git_stdout, has_extension, merge_base};
 use crate::regexes::pattern;
 
 /// The tests a branch adds or changes.
@@ -68,13 +68,13 @@ pub(crate) enum ChangedTestsError {
 /// Fails when git cannot find where the branch left `base` or read a
 /// changed file, or on a diff header whose path git still hides.
 pub(crate) fn run(dir: &Path, base: &str) -> Result<ChangedTests, ChangedTestsError> {
-    let left = git_stdout(dir, &["merge-base", base, "HEAD"])?;
+    let left = merge_base(dir, base)?;
     let diff = git_stdout(
         dir,
         &diff_args(&[
             "--no-renames",
             "--diff-filter=d",
-            left.trim(),
+            &left,
             "HEAD",
             "--",
             "*.rs",

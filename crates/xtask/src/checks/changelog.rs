@@ -8,7 +8,7 @@ use std::path::Path;
 
 use check_engine::{Place, Refusal};
 
-use crate::files::{GitError, git_stdout};
+use crate::files::{GitError, git_stdout, merge_base};
 
 /// Paths whose changes users see. The docs site joins this list when it
 /// exists.
@@ -87,12 +87,17 @@ impl Changelog {
 ///
 /// Fails when git cannot find the merge base or list the changes.
 pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<Changelog>, GitError> {
-    let merge_base = git_stdout(dir, &["merge-base", base, "HEAD"])?;
-    let merge_base = merge_base.trim();
-    let changed = git_stdout(dir, &["diff", "--name-only", merge_base, "HEAD"])?;
+    let merge_base = merge_base(dir, base)?;
+    let changed = git_stdout(dir, &["diff", "--name-only", &merge_base, "HEAD"])?;
     let added = git_stdout(
         dir,
-        &["diff", "--name-only", "--diff-filter=A", merge_base, "HEAD"],
+        &[
+            "diff",
+            "--name-only",
+            "--diff-filter=A",
+            &merge_base,
+            "HEAD",
+        ],
     )?;
     let visible: Vec<String> = changed
         .split_whitespace()
