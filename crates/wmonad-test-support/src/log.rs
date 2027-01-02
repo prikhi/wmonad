@@ -123,7 +123,7 @@ pub fn with_message<'a, R: DraftSource>(records: &'a [R], message: &str) -> Vec<
 
 /// The drafts of the records among `records` at `level`, oldest first.
 #[must_use]
-pub fn at_level<'a, R: DraftSource>(records: &'a [R], level: Level) -> Vec<&'a Draft> {
+pub fn at_level<R: DraftSource>(records: &[R], level: Level) -> Vec<&Draft> {
     records
         .iter()
         .map(DraftSource::draft_of)
