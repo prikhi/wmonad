@@ -839,6 +839,10 @@ mod tests {
     }
 
     /// A Branch check that refuses one thing.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "it has the signature of a Branch check"
+    )]
     fn branch_refuses(_: &Input<'_>, _: &str) -> Result<Vec<Refusal>, CouldNotRun> {
         Ok(vec![Refusal::new(
             crate::refusal::Place::Nowhere,
