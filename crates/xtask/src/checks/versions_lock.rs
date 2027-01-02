@@ -12,7 +12,7 @@ use check_engine::{Place, Refusal};
 use thiserror::Error;
 
 use crate::codegen::lock::{self, Entry, LOCK, LockError};
-use crate::files::{GitError, git_stdout};
+use crate::files::{GitError, git_stdout, merge_base};
 
 /// What `versions-lock` refuses.
 #[derive(Debug, PartialEq, Eq)]
@@ -54,8 +54,8 @@ pub(crate) enum VersionsLockError {
 /// Fails when git cannot find the merge base or read a lock, or a lock
 /// holds a line it cannot read.
 pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<VersionsLock>, VersionsLockError> {
-    let merge_base = git_stdout(dir, &["merge-base", base, "HEAD"])?;
-    let before = locked(dir, merge_base.trim())?;
+    let merge_base = merge_base(dir, base)?;
+    let before = locked(dir, &merge_base)?;
     let after = locked(dir, "HEAD")?;
     Ok(before
         .into_iter()

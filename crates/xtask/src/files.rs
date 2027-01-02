@@ -23,6 +23,18 @@ pub(crate) use check_engine::files::ReadError;
 
 pub(crate) use check_engine::files::{GitError, git, git_stdout};
 
+/// The commit where `base` and `HEAD` in `dir` last shared history, as a
+/// hash.
+///
+/// # Errors
+///
+/// Fails when git cannot find the merge base.
+pub(crate) fn merge_base(dir: &Path, base: &str) -> Result<String, GitError> {
+    Ok(git_stdout(dir, &["merge-base", base, "HEAD"])?
+        .trim()
+        .to_owned())
+}
+
 /// The files that differ in `dir` from where its branch left `base`:
 /// committed, staged, unstaged and untracked, as paths from the repository
 /// root. A moved file counts at both its paths.
@@ -453,6 +465,21 @@ mod tests {
         assert_err!(
             "whether a base that is not there is an ancestor",
             is_ancestor(repo.path(), "nope")
+        );
+    }
+
+    #[test]
+    fn merge_base_is_where_the_branch_left_master() {
+        let repo = crate::support::Repo::init();
+        repo.commit(&[("a", "1\n")], "base");
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        repo.commit(&[("a", "2\n")], "change");
+        let rev = repo.git(&["rev-parse", "master"]);
+        let master = String::from_utf8_lossy(&rev.stdout);
+        assert_eq!(merge_base(repo.path(), "master").unwrap(), master.trim());
+        assert_err!(
+            "the merge base with a branch that is not there",
+            merge_base(repo.path(), "no-such-branch")
         );
     }
 
