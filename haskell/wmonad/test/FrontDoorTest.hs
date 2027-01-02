@@ -11,13 +11,14 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy.Char8 qualified as BLC
-import Data.Char (chr)
+import Data.Char (chr, ord)
 import Data.Foldable (for_)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Data.Word (Word8)
 import GHC.Stack (HasCallStack)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getPermissions, removeFile, setOwnerWritable, setPermissions)
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
@@ -35,8 +36,9 @@ import WMonad.Cli (Backend (Nested), Command (Start), parseCommand, stockWmRole)
 import WMonad.Cli.Build
 import WMonad.Cli.Build.Run (Environment (..), build, configDirVariable, layoutOf)
 import WMonad.Cli.Main qualified as Cli
-import WMonad.Cli.Start (asciiLine, compositorName, start, utf8Bytes)
+import WMonad.Cli.Start (asciiLine, buildResult, compositorName, start, utf8Bytes)
 import WMonad.Runtime.Hello (helloBytes)
+import WMonad.Test.Console (sayLine)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeTool (Call (Call, callArgs, callFolder), fakeToolCalls, writeFakeTool, writesAfterFlag, writesFirstArgument)
 import WMonad.Test.Socket (recvExactly)
@@ -86,6 +88,7 @@ tests =
                 , testCase "a failed build from a home past ASCII starts the last WM, with its log uncorrupted" startsLastGoodUtf8Home
                 , testCase "a failed build from a home past ASCII starts the last WM under the C locale, with its log uncorrupted" startsLastGoodCLocale
                 , testCase "filesystem bytes read as UTF-8, and a byte that is not UTF-8 shows as U+FFFD" utf8BytesReadsFilesystemBytes
+                , testCase "a result under the C locale names its log, message and WM paths as written, as ASCII" buildResultUnderCLocale
                 , testCase "an ASCII line escapes a character past the BMP as a surrogate pair" asciiLineEscapesAstral
                 , testCase "a missing config starts the stock WM, with no build" startsStock
                 , testCase "wmonad stock-wm runs the stock WM, which says its hello" runsStock
@@ -481,11 +484,48 @@ missingStack = withScratch $ \(env, bin) -> do
 standIns :: [(String, IO ())]
 standIns =
     [ ("front-door-nested", start Nested)
+    , ("front-door-build-result", buildResultLines)
     , ("front-door-build-json", withArgs ["build", "--json"] Cli.main)
     , ("front-door-stock-wm", withArgs [stockWmRole] Cli.main)
     , ("front-door-log", withArgs ("log" : logFlags) Cli.main)
     , ("front-door-bare", bareFrontDoor)
     ]
+
+{- | Print the results @buildResult@ words, one ASCII line each, as
+the test of the C locale runs it: a failed build with paths past
+ASCII in its log and message, a failed build whose log and message
+hold a byte that is not UTF-8, a built WM, and no config. Each path
+is as a read under a filesystem encoding that is not UTF-8 gives it:
+its UTF-8 bytes as surrogate escapes, or the byte itself.
+-}
+buildResultLines :: IO ()
+buildResultLines =
+    mapM_
+        printLine
+        [ Left
+            ( Failed (NoBinary GhcRoute) (Just (cLocaleForm "/home/café/logs/build-error.log"))
+            , Message Failure ("cannot write " <> cLocaleForm "/home/café/state" <> ": permission denied.")
+            )
+        , Left
+            ( Failed (NoBinary GhcRoute) (Just ("/home/" <> [chr 0xDCFF] <> "/log"))
+            , Message Failure ("cannot write /home/" <> [chr 0xDCFF] <> "/state: permission denied.")
+            )
+        , Right (cLocaleForm "/home/café/wm")
+        , Left (Failed MissingConfig Nothing, Message Failure ("cannot build " <> cLocaleForm "/home/café/config" <> ": no config."))
+        ]
+  where
+    printLine input = buildResult [cLocaleForm "/home/café/front-door", "stock-wm"] input >>= sayLine . asciiLine
+
+{- | A path as a read under an ASCII filesystem encoding gives it: each
+UTF-8 byte past ASCII as a surrogate escape.
+-}
+cLocaleForm :: String -> String
+cLocaleForm = map byte . BS.unpack . TE.encodeUtf8 . T.pack
+  where
+    byte :: Word8 -> Char
+    byte b
+        | b < 128 = chr (fromIntegral b)
+        | otherwise = chr (0xDC00 + fromIntegral b)
 
 {- | Bare @wmonad@, with @DISPLAY@ and @WAYLAND_DISPLAY@ set from
 @BARE_DISPLAY@ and @BARE_WAYLAND_DISPLAY@, and unset when those are: a
@@ -833,6 +873,36 @@ utf8BytesReadsFilesystemBytes :: Assertion
 utf8BytesReadsFilesystemBytes = do
     utf8Bytes (BS.pack [0x2f, 0x68, 0x6f, 0x6d, 0x65, 0x2f, 0x63, 0x61, 0x66, 0xc3, 0xa9, 0x2f]) @?= T.pack "/home/café/"
     utf8Bytes (BS.pack [0xff]) @?= T.pack "\xFFFD"
+
+{- | The results @buildResult@ words under the C locale, whose
+filesystem encoding is @char8@: a path past ASCII in the @log@, the
+@message@ and the @wm@ comes back as written, a byte that is not
+UTF-8 shows as U+FFFD, and each line for @executeFile@ is ASCII.
+-}
+buildResultUnderCLocale :: Assertion
+buildResultUnderCLocale = do
+    (code, out, _) <- runRole "front-door-build-result" [("LC_ALL", "C"), ("LANG", "C")]
+    code @?= ExitSuccess
+    [cafeLine, untextLine, builtLine, noConfigLine] <- pure (lines out)
+    cafe <- asciiResult cafeLine
+    field "result" cafe @?= textField "failed"
+    field "log" cafe @?= textField "/home/café/logs/build-error.log"
+    field "message" cafe @?= textField "cannot write /home/café/state: permission denied."
+    untext <- asciiResult untextLine
+    field "log" untext @?= textField "/home/\xFFFD/log"
+    field "message" untext @?= textField "cannot write /home/\xFFFD/state: permission denied."
+    built <- asciiResult builtLine
+    field "result" built @?= textField "built"
+    field "wm" built @?= Just (Aeson.toJSON ["/home/café/wm" :: String])
+    noConfig <- asciiResult noConfigLine
+    field "result" noConfig @?= textField "no-config"
+    field "message" noConfig @?= textField "cannot build /home/café/config: no config."
+    field "wm" noConfig @?= Just (Aeson.toJSON ["/home/café/front-door", "stock-wm" :: String])
+  where
+    -- A line is ASCII, and decodes to the value it words.
+    asciiResult line = do
+        all (\c -> ord c < 128) line @?= True
+        jsonLine line
 
 asciiLineEscapesAstral :: Assertion
 asciiLineEscapesAstral =
