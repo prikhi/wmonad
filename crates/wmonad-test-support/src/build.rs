@@ -89,15 +89,8 @@ impl FakeBuild {
     #[must_use]
     #[track_caller]
     pub fn failed_with_output(message: &str, output: &str) -> Self {
-        let folder = tempfile::tempdir().expect("a folder for the fake's build log");
-        let log = folder.path().join("build-error.log");
-        fs::write(&log, output).expect("write the fake's build log");
-        let mut fake = Self::answering(
-            &[
-                json!({"result": "failed", "failure": "step-failed", "message": message, "log": utf8(&log)}),
-            ],
-            Gate::Open,
-        );
+        let (result, folder) = failed_result(message, Some(output));
+        let mut fake = Self::answering(&[result], Gate::Open);
         fake.log = Some(folder);
         fake
     }
@@ -105,9 +98,7 @@ impl FakeBuild {
     /// The build log the fake's result names, if the fake wrote one.
     #[must_use]
     pub fn log(&self) -> Option<PathBuf> {
-        self.log
-            .as_ref()
-            .map(|folder| folder.path().join("build-error.log"))
+        self.log.as_ref().map(|folder| build_log_in(folder.path()))
     }
 
     /// Says there is no config, and that the stock WM is `stock`.
@@ -238,18 +229,9 @@ impl StartBuild {
     #[must_use]
     #[track_caller]
     pub fn failed_with_output(message: &str, output: &str) -> Self {
-        let folder = tempfile::tempdir().expect("a folder for the start build's log");
-        let log = folder.path().join("build-error.log");
-        fs::write(&log, output).expect("write the start build's log");
-        let line = json!({
-            "result": "failed",
-            "failure": "step-failed",
-            "message": message,
-            "log": utf8(&log),
-        })
-        .to_string();
+        let (result, folder) = failed_result(message, Some(output));
         Self {
-            line,
+            line: result.to_string(),
             log: Some(folder),
         }
     }
@@ -276,17 +258,9 @@ impl StartBuild {
     #[must_use]
     #[track_caller]
     pub fn failed_with_missing_log() -> Self {
-        let folder = tempfile::tempdir().expect("a folder for the start build's log");
-        let log = folder.path().join("build-error.log");
-        let line = json!({
-            "result": "failed",
-            "failure": "step-failed",
-            "message": "the build failed",
-            "log": utf8(&log),
-        })
-        .to_string();
+        let (result, folder) = failed_result("the build failed", None);
         Self {
-            line,
+            line: result.to_string(),
             log: Some(folder),
         }
     }
@@ -301,10 +275,35 @@ impl StartBuild {
     /// The build log the result names, if it wrote one.
     #[must_use]
     pub fn log(&self) -> Option<PathBuf> {
-        self.log
-            .as_ref()
-            .map(|folder| folder.path().join("build-error.log"))
+        self.log.as_ref().map(|folder| build_log_in(folder.path()))
     }
+}
+
+/// A failed build's result, as JSON, and the folder of its log: with
+/// `output`, a log in the folder holding it; with none, a log path in
+/// the folder that nothing wrote. The caller keeps the folder for the
+/// life of the result.
+#[track_caller]
+fn failed_result(message: &str, output: Option<&str>) -> (Value, TempDir) {
+    let folder = tempfile::tempdir().expect("a folder for the failed build's log");
+    let log = build_log_in(folder.path());
+    if let Some(output) = output {
+        fs::write(&log, output).expect("write the failed build's log");
+    }
+    (
+        json!({
+            "result": "failed",
+            "failure": "step-failed",
+            "message": message,
+            "log": utf8(&log),
+        }),
+        folder,
+    )
+}
+
+/// The failed build's log in `folder`.
+fn build_log_in(folder: &Path) -> PathBuf {
+    folder.join("build-error.log")
 }
 
 /// How long [`FrontDoor::build`] lets a build run: under nextest's 30 s
