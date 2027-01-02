@@ -21,7 +21,19 @@ pub(crate) struct ChangedError {
 
 pub(crate) use check_engine::files::ReadError;
 
-pub(crate) use check_engine::files::{GitError, git, git_stdout};
+pub(crate) use check_engine::files::{GitError, git, git_stdout, git_stdout_bytes};
+
+/// The commit where `base` and `HEAD` in `dir` last shared history, as a
+/// hash.
+///
+/// # Errors
+///
+/// Fails when git cannot find the merge base.
+pub(crate) fn merge_base(dir: &Path, base: &str) -> Result<String, GitError> {
+    Ok(git_stdout(dir, &["merge-base", base, "HEAD"])?
+        .trim()
+        .to_owned())
+}
 
 /// The files that differ in `dir` from where its branch left `base`:
 /// committed, staged, unstaged and untracked, as paths from the repository
@@ -38,13 +50,15 @@ pub(crate) fn changed_since(dir: &Path, base: &str) -> Result<Vec<String>, Chang
             reason: e.reason,
         })
     };
-    let left = run(&["merge-base", base, "HEAD"])?;
-    let mut changed: Vec<String> =
-        run(&["diff", "--name-only", "-z", "--no-renames", left.trim()])?
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .map(str::to_owned)
-            .collect();
+    let left = merge_base(dir, base).map_err(|e| ChangedError {
+        base: base.to_owned(),
+        reason: e.reason,
+    })?;
+    let mut changed: Vec<String> = run(&["diff", "--name-only", "-z", "--no-renames", &left])?
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect();
     changed.extend(untracked(dir).map_err(|e| ChangedError {
         base: base.to_owned(),
         reason: e.reason,
@@ -453,6 +467,24 @@ mod tests {
         assert_err!(
             "whether a base that is not there is an ancestor",
             is_ancestor(repo.path(), "nope")
+        );
+    }
+
+    #[test]
+    fn waits_merge_base_is_where_the_branch_left_master() {
+        let repo = crate::support::branch(&[("a", "1\n")], &[("a", "2\n")]);
+        let rev = repo.git(&["rev-parse", "master"]);
+        let master = String::from_utf8_lossy(&rev.stdout);
+        assert_eq!(
+            assert_ok!(
+                "the merge base with master",
+                merge_base(repo.path(), "master")
+            ),
+            master.trim()
+        );
+        assert_err!(
+            "the merge base with a branch that is not there",
+            merge_base(repo.path(), "no-such-branch")
         );
     }
 

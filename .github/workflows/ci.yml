@@ -113,16 +113,12 @@ jobs:
           if [ "$changed" = yes ]; then
             nix build --print-build-logs --no-link .#lint-mutants
           fi
-      # A pull request that changes what users see adds a changelog fragment
-      # (`xtask check changelog`), against the merge commit's first parent.
-      - name: Changelog fragment
+      # Every Branch check runs through one step, against the merge
+      # commit's first parent: a new Branch check runs in CI by its
+      # registry entry alone, with no workflow edit.
+      - name: Branch checks
         if: github.event_name == 'pull_request'
-        run: nix run .#xtask -- check changelog --base HEAD^1
-      # No line of the protocol's versions lock changes or goes (`xtask check
-      # versions-lock`); `xtask gen` in the flake check covers new lines.
-      - name: Versions lock
-        if: github.event_name == 'pull_request'
-        run: nix run .#xtask -- check versions-lock --base HEAD^1
+        run: nix run .#xtask -- check --base HEAD^1 --branch-only
       # Roots every check, package and flake input this commit built, so the
       # cache step's garbage collection keeps them and drops the rest.
       - name: Root what master built

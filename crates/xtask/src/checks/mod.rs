@@ -14,6 +14,7 @@ pub(crate) mod changelog;
 pub(crate) mod commit_msg;
 pub(crate) mod core_reexports;
 pub(crate) mod doc_snippets;
+pub(crate) mod frozen_vectors;
 pub(crate) mod hlint;
 pub(crate) mod hooks_file;
 pub(crate) mod internal_fences;
@@ -233,6 +234,15 @@ pub(crate) const REGISTRY: &[Entry] = &[
         options: &[],
         kind: Kind::Branch {
             check: |input, base| refusals(versions_lock::run(input.root, base)),
+        },
+    },
+    Entry {
+        name: "frozen-vectors",
+        description: "no vector under protocol/vectors changes or goes",
+        rules: section("docs/agents/protocol.md", "Rules"),
+        options: &[],
+        kind: Kind::Branch {
+            check: |input, base| refusals(frozen_vectors::run(input.root, base)),
         },
     },
     Entry {

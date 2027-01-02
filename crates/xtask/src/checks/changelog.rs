@@ -8,7 +8,7 @@ use std::path::Path;
 
 use check_engine::{Place, Refusal};
 
-use crate::files::{GitError, git_stdout};
+use crate::files::{GitError, git_stdout, merge_base};
 
 /// Paths whose changes users see. The docs site joins this list when it
 /// exists.
@@ -87,12 +87,17 @@ impl Changelog {
 ///
 /// Fails when git cannot find the merge base or list the changes.
 pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<Changelog>, GitError> {
-    let merge_base = git_stdout(dir, &["merge-base", base, "HEAD"])?;
-    let merge_base = merge_base.trim();
-    let changed = git_stdout(dir, &["diff", "--name-only", merge_base, "HEAD"])?;
+    let merge_base = merge_base(dir, base)?;
+    let changed = git_stdout(dir, &["diff", "--name-only", &merge_base, "HEAD"])?;
     let added = git_stdout(
         dir,
-        &["diff", "--name-only", "--diff-filter=A", merge_base, "HEAD"],
+        &[
+            "diff",
+            "--name-only",
+            "--diff-filter=A",
+            &merge_base,
+            "HEAD",
+        ],
     )?;
     let visible: Vec<String> = changed
         .split_whitespace()
@@ -136,35 +141,24 @@ fn has_reason(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_contains, assert_err, assert_len, assert_starts_with, hint};
+    use test_assert::{
+        assert_contains, assert_err, assert_len, assert_ok, assert_starts_with, hint,
+    };
 
     use std::path::PathBuf;
 
     use super::*;
-    use crate::support::{Repo, write_file};
+    use crate::support::{branch, write_file};
 
-    /// A repository with a base commit on master and one commit on a
-    /// topic branch that adds `paths`, each holding `x`.
-    #[track_caller]
-    fn branch(paths: &[&str]) -> Repo {
-        let files: Vec<(&str, &str)> = paths.iter().map(|p| (*p, "x\n")).collect();
-        branch_with(&files)
-    }
-
-    /// As `branch`, with each file's text given.
-    #[track_caller]
-    fn branch_with(files: &[(&str, &str)]) -> Repo {
-        let repo = Repo::init();
-        repo.commit(&[("README.md", "base\n")], "base");
-        repo.git(&["checkout", "-q", "-b", "topic"]);
-        repo.commit(files, "change");
-        repo
-    }
-
-    /// What the check refuses on a branch that adds `paths`.
+    /// What the check refuses on a branch that adds `paths`, each holding
+    /// `x`.
     #[track_caller]
     fn refusals(paths: &[&str]) -> Vec<Changelog> {
-        run(branch(paths).path(), "master").unwrap()
+        let files: Vec<(&str, &str)> = paths.iter().map(|p| (*p, "x\n")).collect();
+        assert_ok!(
+            "the run on the topic branch",
+            run(branch(&[], &files).path(), "master")
+        )
     }
 
     #[test]
@@ -238,13 +232,16 @@ mod tests {
 
     #[test]
     fn waits_an_internal_fragment_with_a_reason_passes() {
-        let dir = branch_with(&[
-            ("haskell/wmonad/app/Main.hs", "x\n"),
-            (
-                "changelog.d/+output.internal.md",
-                "Output moves to one module; the text is the same.\n",
-            ),
-        ]);
+        let dir = branch(
+            &[],
+            &[
+                ("haskell/wmonad/app/Main.hs", "x\n"),
+                (
+                    "changelog.d/+output.internal.md",
+                    "Output moves to one module; the text is the same.\n",
+                ),
+            ],
+        );
         assert_eq!(run(dir.path(), "master").unwrap(), []);
     }
 
@@ -259,10 +256,13 @@ mod tests {
             "x\n",
             "One two three four.\n",
         ] {
-            let dir = branch_with(&[
-                ("haskell/wmonad/app/Main.hs", "x\n"),
-                ("changelog.d/+output.internal.md", empty),
-            ]);
+            let dir = branch(
+                &[],
+                &[
+                    ("haskell/wmonad/app/Main.hs", "x\n"),
+                    ("changelog.d/+output.internal.md", empty),
+                ],
+            );
             assert_eq!(
                 run(dir.path(), "master").unwrap(),
                 [Changelog::NoReason {
@@ -275,22 +275,28 @@ mod tests {
 
     #[test]
     fn waits_five_words_are_a_reason() {
-        let dir = branch_with(&[
-            ("haskell/wmonad/app/Main.hs", "x\n"),
-            (
-                "changelog.d/+output.internal.md",
-                "One two three four five.\n",
-            ),
-        ]);
+        let dir = branch(
+            &[],
+            &[
+                ("haskell/wmonad/app/Main.hs", "x\n"),
+                (
+                    "changelog.d/+output.internal.md",
+                    "One two three four five.\n",
+                ),
+            ],
+        );
         assert_eq!(run(dir.path(), "master").unwrap(), []);
     }
 
     #[test]
     fn waits_the_committed_fragment_is_read_not_the_working_copy() {
-        let dir = branch_with(&[
-            ("haskell/wmonad/app/Main.hs", "x\n"),
-            ("changelog.d/+output.internal.md", "\n"),
-        ]);
+        let dir = branch(
+            &[],
+            &[
+                ("haskell/wmonad/app/Main.hs", "x\n"),
+                ("changelog.d/+output.internal.md", "\n"),
+            ],
+        );
         write_file(
             &dir.path().join("changelog.d/+output.internal.md"),
             "A reason written but never committed here.\n",
@@ -304,13 +310,16 @@ mod tests {
 
     #[test]
     fn waits_each_internal_fragment_needs_its_own_reason() {
-        let dir = branch_with(&[
-            (
-                "changelog.d/+a.internal.md",
-                "Output moves to one module; nothing changes.\n",
-            ),
-            ("changelog.d/+b.internal.md", "\n"),
-        ]);
+        let dir = branch(
+            &[],
+            &[
+                (
+                    "changelog.d/+a.internal.md",
+                    "Output moves to one module; nothing changes.\n",
+                ),
+                ("changelog.d/+b.internal.md", "\n"),
+            ],
+        );
         assert_eq!(
             run(dir.path(), "master").unwrap(),
             [Changelog::NoReason {
@@ -321,10 +330,13 @@ mod tests {
 
     #[test]
     fn waits_only_internal_fragments_need_a_reason() {
-        let dir = branch_with(&[
-            ("haskell/wmonad/app/Main.hs", "x\n"),
-            ("changelog.d/42.feature.md", "\n"),
-        ]);
+        let dir = branch(
+            &[],
+            &[
+                ("haskell/wmonad/app/Main.hs", "x\n"),
+                ("changelog.d/42.feature.md", "\n"),
+            ],
+        );
         assert_eq!(run(dir.path(), "master").unwrap(), []);
     }
 
@@ -345,7 +357,7 @@ mod tests {
 
     #[test]
     fn waits_an_unknown_base_is_an_error() {
-        let dir = branch(&["README.md"]);
+        let dir = branch(&[], &[("README.md", "x\n")]);
         let err = assert_err!(
             "the run against a base that is not there",
             run(dir.path(), "no-such-branch")
