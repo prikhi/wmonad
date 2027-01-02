@@ -906,6 +906,22 @@ mod tests {
         );
     }
 
+    /// The report of `entries` run BranchOnly against `HEAD^1`, at a
+    /// root with no git: a Branch-only run lists nothing.
+    #[track_caller]
+    fn branch_only(entries: &[Entry]) -> Report {
+        let registry = assert_ok!("the registry", Registry::new(entries));
+        assert_ok!(
+            "the branch-only run",
+            registry.run(
+                &input(Path::new("/nonexistent")),
+                Selection::BranchOnly {
+                    base: Some("HEAD^1")
+                }
+            )
+        )
+    }
+
     #[test]
     fn a_branch_only_run_runs_only_the_branch_checks_in_registry_order() {
         // The Files entry would list the root, which has no git, and the
@@ -942,16 +958,7 @@ mod tests {
                 },
             ),
         ];
-        let registry = assert_ok!("the registry", Registry::new(&entries));
-        let report = assert_ok!(
-            "the branch-only run",
-            registry.run(
-                &input(Path::new("/nonexistent")),
-                Selection::BranchOnly {
-                    base: Some("HEAD^1")
-                }
-            )
-        );
+        let report = branch_only(&entries);
         assert_eq!(
             BASES.take(),
             [
@@ -987,16 +994,7 @@ mod tests {
                 },
             ),
         ];
-        let registry = assert_ok!("the registry", Registry::new(&entries));
-        let report = assert_ok!(
-            "the branch-only run",
-            registry.run(
-                &input(Path::new("/nonexistent")),
-                Selection::BranchOnly {
-                    base: Some("HEAD^1")
-                }
-            )
-        );
+        let report = branch_only(&entries);
         assert_matches!(
             "the outcome of the check that cannot run",
             &report.checked()[0].outcome,

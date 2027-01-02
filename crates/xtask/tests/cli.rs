@@ -1056,9 +1056,16 @@ fn waits_frozen_vectors_checks_the_branch_in_the_current_folder() {
 
 #[test]
 fn waits_branch_only_runs_only_the_branch_checks() {
-    // A Files check refuses this branch, but no Branch check does.
+    // A Files check refuses this branch, but no Branch check does: the
+    // versions lock stays as the base has it, and no vector changes.
     let repo = Repo::init();
-    repo.commit(&[("README.md", "base\n")], "base");
+    repo.commit(
+        &[
+            ("README.md", "base\n"),
+            ("protocol/versions.lock", "1.0 fnv1a64:0000000000000001\n"),
+        ],
+        "base",
+    );
     repo.git(&["checkout", "-q", "-b", "topic"]);
     repo.commit(&[("docs/a.md", "A \u{2014} b.\n")], "change");
     let files = xtask_in(Some(repo.path()), &["check", "no-em-dash", "docs/a.md"]);
