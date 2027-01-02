@@ -867,7 +867,7 @@ startsLastGoodPastAscii extra = withScratch $ \(env, bin) -> do
     assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
 
 {- | The results @buildResult@ words under the C locale, whose
-filesystem encoding is @char8@: a path past ASCII in the @log@, the
+filesystem encoding is ASCII: a path past ASCII in the @log@, the
 @message@ and the @wm@ comes back as written, a byte that is not
 UTF-8 shows as U+FFFD, a literal past ASCII in a @message@ beside a
 path past ASCII comes back as written, and each line for
