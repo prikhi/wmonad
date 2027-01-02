@@ -2114,8 +2114,11 @@ front door cannot read, such as one from another wmonad version. The
 kind `check-gave-no-report` is a check that ended without a report: it
 crashed, was killed, could not start or wrote none. For these two the
 compositor raises its own diagnostic, which says which it was and names
-the kept log. The kind `check-timed-out` is a check that did not finish
-within 10 s, the front door's time limit: the front door kills it.
+the kept log. A check that exits 0 passes only with its report, which is
+empty for a config that loads. A report that lists errors fails the
+check, whatever its exit code. The kind `check-timed-out` is a check
+that did not finish within 10 s, the front door's time limit: the front
+door kills it.
 Otherwise a config value that never ends, or a `main` that waits before
 it calls `wmonad`, would hang the rebuild and the session's start. No
 step budget stops a loop that never yields. The compositor raises a

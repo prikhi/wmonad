@@ -314,8 +314,8 @@ data CheckFailure
       its order.
       -}
       CheckFound (NonEmpty Diagnostic)
-    | {- | The check exited 1, as a config that fails to load does, but a
-      line of its report cannot be read, for this reason.
+    | {- | The check exited 0 or 1, as a check that ends does, but a line
+      of its report cannot be read, for this reason.
       -}
       CheckUnreadable String
     | {- | The check ended without a report: it exited with this code, or
@@ -345,22 +345,28 @@ checkIsSlow limit seconds = seconds > limit / 2
 
 {- | How the new WM's check went, from its exit code and its report's
 text, or why the report could not be read: nothing for a config that
-loads, which exits 0, and the failure otherwise. A check that exits 1
-reports each error, and a line of its report that cannot be read is a
-report that does not read. Any other exit, or a missing report, is a
-check that gave no report.
+loads, which exits 0 with an empty report, and the failure otherwise. A
+check that exits 0 or 1 reports each error, and a line of its report
+that cannot be read is a report that does not read. A report that lists
+errors fails the check, whatever its exit code. A check that exits 0 or
+1 with no report, one that exits 1 and reports no error, and any other
+exit are checks that gave no report.
 -}
 judgeCheck :: ExitCode -> Either String String -> Maybe CheckFailure
 judgeCheck code report = case code of
-    ExitSuccess -> Nothing
-    ExitFailure 1 -> Just $ case readCheckReport <$> report of
-        Right (Right (first : rest)) -> CheckFound (first :| rest)
-        Right (Right []) -> CheckGaveNoReport 1 "it reported no error"
-        Right (Left unreadable) -> CheckUnreadable (unreadableMessage unreadable)
-        Left why -> CheckGaveNoReport 1 ("its report could not be read: " <> why)
+    ExitSuccess -> case readCheckReport <$> report of
+        Right (Right []) -> Nothing
+        _ -> Just (reported 0)
+    ExitFailure 1 -> Just (reported 1)
     ExitFailure n
         | n < 0 -> Just (CheckGaveNoReport n ("it was killed by signal " <> show (negate n)))
         | otherwise -> Just (CheckGaveNoReport n ("it exited with code " <> show n))
+  where
+    reported :: Int -> CheckFailure
+    reported exitCode = case readCheckReport <$> report of
+        Right (Right found) -> maybe (CheckGaveNoReport exitCode "it reported no error") CheckFound (NonEmpty.nonEmpty found)
+        Right (Left unreadable) -> CheckUnreadable (unreadableMessage unreadable)
+        Left why -> CheckGaveNoReport exitCode ("its report could not be read: " <> why)
 
 -- | A build that made no WM: why, and where its build log is.
 type Failed :: Type

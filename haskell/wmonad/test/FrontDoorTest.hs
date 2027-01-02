@@ -33,7 +33,7 @@ import System.Posix.IO (OpenMode (WriteOnly), closeFd, defaultFileFlags, fdWrite
 import System.Posix.Signals (nullSignal, signalProcess)
 import System.Posix.Types (CPid)
 import System.Process.Typed (createPipe, getStdout, readProcessStdout, setStdout, setWorkingDir, waitExitCode, withProcessTerm)
-import Test.Assert (assertAll, assertContains, assertJust, assertLeft, assertLeft_, assertLength, assertMatch, assertNotContains, assertOne, assertPredicate, assertRight, assertRight_, assertThrows, matching, satisfying)
+import Test.Assert (assertAll, assertContains, assertJust, assertLeft, assertLeft_, assertLength, assertMatch, assertMatch_, assertNotContains, assertOne, assertPredicate, assertRight, assertRight_, assertThrows, matching, satisfying)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Text.Read (readMaybe)
@@ -101,6 +101,8 @@ tests =
                 , testCase "a new WM killed during its check keeps the old WM" checkKilled
                 , testCase "a new WM whose check report cannot be read keeps the old WM" checkUnreadable
                 , testCase "a new WM that reports no error but exits 1 keeps the old WM" checkReportsNothing
+                , testCase "a new WM whose check exits 0 but writes no report keeps the old WM" checkPassesWithoutReport
+                , testCase "a new WM whose check exits 0 but lists errors keeps the old WM, with each error" checkPassesListingErrors
                 , testCase "a config that prints before its check still reports each error" checkAfterPrinting
                 , testCase "a new WM whose check never ends is stopped at its time limit, and the old WM stays" checkNeverEnds
                 ]
@@ -124,6 +126,7 @@ tests =
                 , testCase "wmonad build --json reports each step, then the WM that built" buildJsonBuilt
                 , testCase "wmonad build --json reports a failed build with its log, and exits 1" buildJsonFailed
                 , testCase "wmonad build --json reports a failed check with each diagnostic, and exits 1" buildJsonCheckFailed
+                , testCase "wmonad build --json reports a check that exits 0 with no report as one that gave none" buildJsonCheckWithoutReport
                 , buildJsonHundredErrors
                 , testCase "a failed check at the session's start starts the last WM that built" startsLastGoodAfterCheck
                 , testCase "a check at the session's start that finds a hundred errors hands the compositor each" startHandsOverEachCheckError
@@ -624,6 +627,29 @@ checkReportsNothing = withScratch $ \scratch@(env, _) -> do
         (failedWhy missing)
         >>= assertContains "why the check gave no report" "its report could not be read"
 
+{- | A main that exits 0 before it reaches wmonad, or a program that is no
+wmonad WM, loads no config, so its check passes only with a report.
+-}
+checkPassesWithoutReport :: Assertion
+checkPassesWithoutReport = withScratch $ \scratch@(env, _) -> do
+    (failure, _, _) <- buildChecking "if [ \"$1\" = --check ]; then exit 0; fi\nexit 0" scratch
+    assertMatch
+        "the failure"
+        (matching "a check that exited 0 and gave no report" (\case CheckFailed binary (CheckGaveNoReport 0 why) | binary == slotBinary (layoutFresh (layoutOf env)) -> Just why; _ -> Nothing))
+        (failedWhy failure)
+        >>= assertContains "why the check gave no report" "its report could not be read"
+
+-- | A report that lists errors fails the check, whatever its exit code.
+checkPassesListingErrors :: Assertion
+checkPassesListingErrors = withScratch $ \scratch@(env, _) -> do
+    (failure, _, _) <- buildChecking (checkingWm (map reportLine (NonEmpty.toList checkErrors)) 0) scratch
+    failedWhy failure @?= CheckFailed (slotBinary (layoutFresh (layoutOf env))) (CheckFound checkErrors)
+    (unreadable, _, _) <- buildChecking (checkingWm ["zz"] 0) scratch
+    assertMatch_
+        "the failure of a report that does not read"
+        (matching "a report that does not read" (\case CheckFailed _ (CheckUnreadable _) -> Just (); _ -> Nothing))
+        (failedWhy unreadable)
+
 checkNeverEnds :: Assertion
 checkNeverEnds = withScratch $ \(env, bin) -> do
     exe <- getExecutablePath
@@ -784,6 +810,16 @@ buildJsonCheckFailed = withScratch $ \scratch@(env, bin) -> do
     -- The result counts the diagnostics, and the lines before it list each.
     field "diagnostics" result @?= Just (Aeson.toJSON (2 :: Int))
     map (field "diagnostic") (drop (length json - 3) (init json)) @?= [Just (Aeson.String (T.pack (hex (toBytes d)))) | d <- NonEmpty.toList checkErrors]
+    readFile old >>= (@?= "old wm")
+
+buildJsonCheckWithoutReport :: Assertion
+buildJsonCheckWithoutReport = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    old <- earlierWm (standInEnv env)
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" "if [ \"$1\" = --check ]; then exit 0; fi\nexit 0")
+    (code, json) <- runBuildJson scratch
+    code @?= ExitFailure 1
+    field "failure" (last json) @?= textField "check-gave-no-report"
     readFile old >>= (@?= "old wm")
 
 startsLastGoodAfterCheck :: Assertion
