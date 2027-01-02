@@ -289,24 +289,22 @@ enum Token {
 /// unterminated string, a bad escape or a number that does not
 /// fit.
 fn tokenize(text: &str) -> Result<Vec<Token>, String> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut pos = 0;
+    let mut chars = text.chars().peekable();
     let mut tokens = Vec::new();
-    while pos < chars.len() {
-        let ch = chars[pos];
+    while let Some(&ch) = chars.peek() {
         match ch {
             ch if ch.is_whitespace() => {
-                pos += 1;
+                chars.next();
             }
             '"' => {
-                pos += 1;
-                tokens.push(Token::Str(read_string(&chars, &mut pos)?));
+                chars.next();
+                tokens.push(Token::Str(read_string(&mut chars)?));
             }
             ch if ch.is_ascii_digit() => {
                 let mut digits = String::new();
-                while pos < chars.len() && chars[pos].is_ascii_digit() {
-                    digits.push(chars[pos]);
-                    pos += 1;
+                while let Some(digit) = chars.peek().copied().filter(char::is_ascii_digit) {
+                    digits.push(digit);
+                    chars.next();
                 }
                 tokens.push(Token::Number(
                     digits
@@ -316,19 +314,24 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             }
             ch if ch.is_alphabetic() || ch == '_' => {
                 let mut name = String::new();
-                name.push(ch);
-                pos += 1;
-                while pos < chars.len()
-                    && (chars[pos].is_alphanumeric() || chars[pos] == '_' || chars[pos] == '\'')
+                // The first character is consumed on its own, so
+                // the loop below only decides what follows it.
+                if let Some(first) = chars.next() {
+                    name.push(first);
+                }
+                while let Some(part) = chars
+                    .peek()
+                    .copied()
+                    .filter(|part| part.is_alphanumeric() || *part == '_' || *part == '\'')
                 {
-                    name.push(chars[pos]);
-                    pos += 1;
+                    name.push(part);
+                    chars.next();
                 }
                 tokens.push(Token::Ident(name));
             }
             '[' | ']' | '(' | ')' | ',' | ':' | '-' | '.' => {
                 tokens.push(Token::Punct(ch));
-                pos += 1;
+                chars.next();
             }
             _ => return Err(format!("unexpected character `{ch}`")),
         }
@@ -340,22 +343,23 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
 /// `show` writes it: the one-letter escapes, the named control
 /// escapes, a decimal escape taking every digit that follows it
 /// (`\&` is `show`'s separator before a digit that follows such
-/// an escape), and a hex escape. `pos` is left past the closing
-/// quote.
-fn read_string(chars: &[char], pos: &mut usize) -> Result<String, String> {
+/// an escape), and a hex escape.
+fn read_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<String, String> {
+    // Characters read ahead while deciding a named escape, held
+    // back for the next turn of the loop when the name is
+    // shorter than the two letters read.
+    let mut pending: std::collections::VecDeque<char> = std::collections::VecDeque::new();
     let mut out = String::new();
     loop {
-        let Some(&ch) = chars.get(*pos) else {
+        let Some(ch) = pending.pop_front().or_else(|| chars.next()) else {
             return Err("an unterminated string".to_owned());
         };
-        *pos += 1;
         match ch {
             '"' => return Ok(out),
             '\\' => {
-                let Some(&esc) = chars.get(*pos) else {
+                let Some(esc) = pending.pop_front().or_else(|| chars.next()) else {
                     return Err("an unterminated string".to_owned());
                 };
-                *pos += 1;
                 match esc {
                     'n' => out.push('\n'),
                     'r' => out.push('\r'),
@@ -371,11 +375,11 @@ fn read_string(chars: &[char], pos: &mut usize) -> Result<String, String> {
                     '\'' => out.push('\''),
                     'x' => {
                         let mut digits = String::new();
-                        while let Some(&digit) =
-                            chars.get(*pos).filter(|digit| digit.is_ascii_hexdigit())
+                        while let Some(digit) =
+                            chars.peek().copied().filter(char::is_ascii_hexdigit)
                         {
                             digits.push(digit);
-                            *pos += 1;
+                            chars.next();
                         }
                         if digits.is_empty() {
                             return Err("a hex escape names no digits".to_owned());
@@ -389,13 +393,12 @@ fn read_string(chars: &[char], pos: &mut usize) -> Result<String, String> {
                     }
                     digit if digit.is_ascii_digit() => {
                         let mut value = digit.to_digit(10).ok_or("not a digit")?;
-                        while let Some(&next) = chars.get(*pos).filter(|next| next.is_ascii_digit())
-                        {
+                        while let Some(next) = chars.peek().copied().filter(char::is_ascii_digit) {
                             value = value
                                 .checked_mul(10)
                                 .and_then(|value| value.checked_add(next.to_digit(10)?))
                                 .ok_or("a decimal escape does not fit")?;
-                            *pos += 1;
+                            chars.next();
                         }
                         out.push(
                             char::from_u32(value)
@@ -406,21 +409,31 @@ fn read_string(chars: &[char], pos: &mut usize) -> Result<String, String> {
                         // The longest name that matches wins, so
                         // `\SOH` is one character and `\SOX` is
                         // the character for `SO` then `X`. A name
-                        // is two or three letters, so look at at
-                        // most the two letters after the first.
-                        let rest: String = chars[*pos..].iter().take(2).collect();
-                        let mut letters = rest.chars();
-                        let second = letters.next();
-                        let third = letters.next();
-                        let (code, take) = if third.is_some()
-                            && let Some(code) = named_escape(&format!("{esc}{rest}"))
+                        // is two or three letters, so read at most
+                        // the two letters after the first and put
+                        // back any that are not part of the name.
+                        let mut following = Vec::new();
+                        while following.len() < 2 {
+                            let Some(next) = pending.pop_front().or_else(|| chars.next()) else {
+                                break;
+                            };
+                            following.push(next);
+                        }
+                        let code = if following.len() == 2
+                            && let Some(code) =
+                                named_escape(&format!("{esc}{}{}", following[0], following[1]))
                         {
-                            (code, 2)
-                        } else if let Some(second) = second
+                            code
+                        } else if let [second, rest @ ..] = following.as_slice()
                             && second.is_ascii_uppercase()
                             && let Some(code) = named_escape(&format!("{esc}{second}"))
                         {
-                            (code, 1)
+                            // Put back the letter after the name,
+                            // when a second letter was read.
+                            if let [kept] = rest {
+                                pending.push_front(*kept);
+                            }
+                            code
                         } else {
                             return Err(format!("unknown escape `\\{esc}`"));
                         };
@@ -428,7 +441,6 @@ fn read_string(chars: &[char], pos: &mut usize) -> Result<String, String> {
                             char::from_u32(code)
                                 .ok_or_else(|| "a named escape names no character".to_owned())?,
                         );
-                        *pos += take;
                     }
                     _ => return Err(format!("unknown escape `\\{esc}`")),
                 }
@@ -1099,6 +1111,54 @@ mod tests {
                 dir.path().display()
             )),
             "the report: {report}"
+        );
+    }
+
+    #[test]
+    fn every_named_escape_reads_as_its_control_character() {
+        let names = [
+            ("NUL", '\u{0}'),
+            ("SOH", '\u{1}'),
+            ("STX", '\u{2}'),
+            ("ETX", '\u{3}'),
+            ("EOT", '\u{4}'),
+            ("ENQ", '\u{5}'),
+            ("ACK", '\u{6}'),
+            ("SO", '\u{e}'),
+            ("SI", '\u{f}'),
+            ("DLE", '\u{10}'),
+            ("DC1", '\u{11}'),
+            ("DC2", '\u{12}'),
+            ("DC3", '\u{13}'),
+            ("DC4", '\u{14}'),
+            ("NAK", '\u{15}'),
+            ("SYN", '\u{16}'),
+            ("ETB", '\u{17}'),
+            ("CAN", '\u{18}'),
+            ("EM", '\u{19}'),
+            ("SUB", '\u{1a}'),
+            ("ESC", '\u{1b}'),
+            ("FS", '\u{1c}'),
+            ("GS", '\u{1d}'),
+            ("RS", '\u{1e}'),
+            ("US", '\u{1f}'),
+            ("DEL", '\u{7f}'),
+        ];
+        for (name, want) in names {
+            let text = format!(r#""\{name}""#);
+            assert_eq!(
+                assert_ok!("the named escape {name}", tokenize(&text)),
+                vec![Token::Str(want.to_string())],
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_number_at_the_end_of_the_text_reads() {
+        assert_eq!(
+            assert_ok!("a trailing number", tokenize("42")),
+            vec![Token::Number(42)]
         );
     }
 
