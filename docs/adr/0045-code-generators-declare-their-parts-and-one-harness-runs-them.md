@@ -267,4 +267,4 @@ the parts cannot see them.
 - 2027-01-02: inputs are globs listed by a library, and the checks
   that list files the same way move to it with the harness. Input-hash
   caching is rejected on a timed run, the in-memory schema load is shown
-  by a spike, and the owner accepted the record (this pull request).
+  by a spike, and the owner accepted the record (#805).
