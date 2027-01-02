@@ -234,15 +234,10 @@ fn waits_two_sigints_end_a_hung_session_with_130() {
     compositor
         .signal(Signal::INT)
         .unwrap_or_else(|err| panic!("sending the second SIGINT to the hung compositor: {err}"));
-    let status = assert_some(
-        &hint!("the hung compositor's exit, within the deadline, after two SIGINTs")
-            .with(compositor.stderr()),
-        compositor.exited_within(WAIT),
-    );
-    assert_that(
-        &hint!("the hung compositor's exit status after two SIGINTs"),
+    compositor.assert_exit_with(
+        WAIT,
+        "after two SIGINTs",
         &hint!("130, which is 128 plus SIGINT's 2"),
-        &status,
         |status| status.code() == Some(130),
     );
 }
@@ -305,15 +300,10 @@ fn kill_a_hung_compositor(compositor: &mut Binary) {
     compositor
         .signal(Signal::KILL)
         .unwrap_or_else(|err| panic!("sending SIGKILL to the hung compositor: {err}"));
-    let status = assert_some(
-        &hint!("the hung compositor's exit, within the deadline, after SIGKILL")
-            .with(compositor.stderr()),
-        compositor.exited_within(WAIT),
-    );
-    assert_that(
-        &hint!("the hung compositor's exit after SIGKILL"),
+    compositor.assert_exit_with(
+        WAIT,
+        "after SIGKILL",
         &hint!("death by signal 9"),
-        &status,
         |status| status.signal() == Some(9),
     );
 }
