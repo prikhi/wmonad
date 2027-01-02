@@ -59,8 +59,8 @@ pub(crate) enum FrozenVectorsError {
 ///
 /// Fails when git cannot find the merge base or list the vectors.
 pub(crate) fn run(dir: &Path, base: &str) -> Result<Vec<FrozenVectors>, FrozenVectorsError> {
-    let merge_base = merge_base(dir, base)?;
-    let before = vectors_at(dir, &merge_base)?;
+    let base_commit = merge_base(dir, base)?;
+    let before = vectors_at(dir, &base_commit)?;
     let after = vectors_at(dir, "HEAD")?;
     Ok(before
         .into_iter()
@@ -81,10 +81,10 @@ fn vectors_at(dir: &Path, commit: &str) -> Result<BTreeMap<String, String>, Froz
     let listed = git_stdout(dir, &["ls-tree", "-r", "-z", commit, "--", VECTORS])?;
     let mut found = BTreeMap::new();
     for entry in listed.split('\0') {
-        if let Some((header, path)) = entry.split_once('\t') {
-            if let Some(oid) = header.split_whitespace().nth(2) {
-                found.insert(path.to_owned(), oid.to_owned());
-            }
+        if let Some((header, path)) = entry.split_once('\t')
+            && let Some(oid) = header.split_whitespace().nth(2)
+        {
+            found.insert(path.to_owned(), oid.to_owned());
         }
     }
     Ok(found)
@@ -167,6 +167,19 @@ mod tests {
             run(repo.path(), "master").unwrap(),
             [FrozenVectors::Changed {
                 path: "protocol/vectors/1.0/session/Hello.cbor".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn waits_an_edited_vector_with_a_non_ascii_name_is_refused() {
+        assert_eq!(
+            refusals(
+                &[("protocol/vectors/1.0/session/Caf\u{e9}.cbor", "base\n")],
+                &[("protocol/vectors/1.0/session/Caf\u{e9}.cbor", "edited\n")],
+            ),
+            [FrozenVectors::Changed {
+                path: "protocol/vectors/1.0/session/Caf\u{e9}.cbor".to_owned()
             }]
         );
     }
