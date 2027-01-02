@@ -27,7 +27,7 @@ use super::ending::{Facts, Verdict, verdict};
 use super::exchange::Agreed;
 use super::hello::{mismatch_of, ours};
 use super::log_relay::LogRelay;
-use super::rebuild::{BuildEnd, Rebuild};
+use super::rebuild::{BuildEnd, Rebuild, failed_diagnostic, failed_from_line, read_log};
 use super::recorder::{Budgets, Recorder};
 use super::saved::SavedState;
 use super::session::{Carried, SessionEnd, SessionReport, WmSession};
@@ -39,6 +39,7 @@ use super::supervisor::{
 use super::tap::{Tap, TapSlot};
 use crate::chords::BusyPolicy;
 use crate::clock::Clock;
+use crate::diag::BuildAt;
 use crate::held::WindowNames;
 use crate::state::{Comp, Session};
 
@@ -486,13 +487,17 @@ impl Comp {
     /// stderr join the log hub when the compositor has one and a live
     /// filter. One clock times the session starts and the cycles. With
     /// `build`, the front door, a restart first rebuilds the config with
-    /// its `build --json` and starts the WM that built.
+    /// its `build --json` and starts the WM that built. `build_failed`
+    /// is the failed build's result the front door handed over at the
+    /// session's start, if one failed: its diagnostic is raised once,
+    /// here, never on a restart.
     pub(crate) fn supervise_wm(
         &mut self,
         handle: &LoopHandle<'static, Session>,
         command: WmCommand,
         nested: bool,
         build: Option<PathBuf>,
+        build_failed: Option<String>,
     ) {
         let tap: Rc<dyn Tap> = Rc::<TapSlot>::clone(&self.wm.tap);
         let output = WmOutput::of(self.log_hub.as_ref(), self.log_filter.as_ref());
@@ -591,6 +596,9 @@ impl Comp {
             )
         });
         self.wm.restarter = Some(restarter);
+        if let Some(line) = build_failed {
+            raise_start_build(self, handle, &line);
+        }
     }
 
     /// Restart the WM, as the restart chord asks: rebuild the config first
@@ -613,5 +621,87 @@ impl Comp {
         } else {
             info!("restart chord pressed; no WM is supervised");
         }
+    }
+}
+
+/// Raise the diagnostic of the build that failed at the session's start,
+/// from `line`, the failed result the front door handed over. A line that
+/// does not read as a `failed` result raises nothing, and is logged as a
+/// warning that names what it got. A result that names a log is read on a
+/// thread, so the event loop never waits on the file, as the rebuild on
+/// mod+q reads its log.
+fn raise_start_build(comp: &mut Comp, handle: &LoopHandle<'static, Session>, line: &str) {
+    let Some((failure, message, log)) = failed_from_line(line) else {
+        warn!(
+            line = %line,
+            "the build result given at the session's start is not a failed build; the session starts without its diagnostic"
+        );
+        return;
+    };
+    let Some(path) = log else {
+        let home = std::env::var_os("HOME");
+        let restart = comp.chords.restart_chord();
+        comp.diagnostics.raise(failed_diagnostic(
+            failure,
+            &message,
+            None,
+            None,
+            home.as_deref(),
+            restart.as_deref(),
+            BuildAt::Start,
+        ));
+        return;
+    };
+    let home = std::env::var_os("HOME");
+    let restart = comp.chords.restart_chord();
+    let (sender, received) = smithay::reexports::calloop::channel::sync_channel(1);
+    let thread_path = path.clone();
+    let spawned = std::thread::Builder::new()
+        .name("wm-start-build-log".to_owned())
+        .spawn(move || {
+            drop(sender.send(read_log(&thread_path)));
+        });
+    let (loop_home, loop_restart, loop_failure, loop_message, loop_path) = (
+        home.clone(),
+        restart.clone(),
+        failure,
+        message.clone(),
+        path.clone(),
+    );
+    let inserted: Result<(), std::io::Error> = match spawned {
+        Ok(_) => handle
+            .insert_source(received, move |event, (), session| {
+                if let smithay::reexports::calloop::channel::Event::Msg(read) = event {
+                    let diagnostic = failed_diagnostic(
+                        loop_failure,
+                        &loop_message,
+                        Some(&loop_path),
+                        Some(read),
+                        loop_home.as_deref(),
+                        loop_restart.as_deref(),
+                        BuildAt::Start,
+                    );
+                    session.comp.diagnostics.raise(diagnostic);
+                }
+            })
+            .map(|_| ())
+            .map_err(|err| std::io::Error::other(err.error.to_string())),
+        Err(err) => Err(err),
+    };
+    if let Err(err) = inserted {
+        // The log cannot be read off the loop: raise without an excerpt,
+        // and the reason goes in the record's `unread` field.
+        let diagnostic = failed_diagnostic(
+            failure,
+            &message,
+            Some(&path),
+            Some(Err(std::io::Error::other(format!(
+                "the start build's log could not be read off the event loop: {err}"
+            )))),
+            home.as_deref(),
+            restart.as_deref(),
+            BuildAt::Start,
+        );
+        comp.diagnostics.raise(diagnostic);
     }
 }

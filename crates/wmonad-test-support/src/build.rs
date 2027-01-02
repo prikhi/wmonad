@@ -217,6 +217,96 @@ impl FakeBuild {
     }
 }
 
+/// A failed build's result, as the front door hands it to the compositor
+/// at the session's start. It owns the log's folder for the test's life,
+/// as [`FakeBuild`] does.
+#[derive(Debug)]
+pub struct StartBuild {
+    /// The result line, as JSON.
+    line: String,
+    /// The folder of the build log the result names, if it wrote one.
+    log: Option<TempDir>,
+}
+
+impl StartBuild {
+    /// A step that failed with the message `message`, with a build log
+    /// that holds `output`.
+    ///
+    /// # Panics
+    ///
+    /// When its folder or its log cannot be made.
+    #[must_use]
+    #[track_caller]
+    pub fn failed_with_output(message: &str, output: &str) -> Self {
+        let folder = tempfile::tempdir().expect("a folder for the start build's log");
+        let log = folder.path().join("build-error.log");
+        fs::write(&log, output).expect("write the start build's log");
+        let line = json!({
+            "result": "failed",
+            "failure": "step-failed",
+            "message": message,
+            "log": utf8(&log),
+        })
+        .to_string();
+        Self {
+            line,
+            log: Some(folder),
+        }
+    }
+
+    /// A build that failed before it could keep a log: the tool is not
+    /// on `PATH`, so the result names no log.
+    #[must_use]
+    #[track_caller]
+    pub fn failed_without_log() -> Self {
+        let line = json!({
+            "result": "failed",
+            "failure": "tool-missing",
+            "message": "ghc is not on PATH.",
+        })
+        .to_string();
+        Self { line, log: None }
+    }
+
+    /// A step that failed, naming a build log that does not exist.
+    ///
+    /// # Panics
+    ///
+    /// When its folder cannot be made.
+    #[must_use]
+    #[track_caller]
+    pub fn failed_with_missing_log() -> Self {
+        let folder = tempfile::tempdir().expect("a folder for the start build's log");
+        let log = folder.path().join("build-error.log");
+        let line = json!({
+            "result": "failed",
+            "failure": "step-failed",
+            "message": "the build failed",
+            "log": utf8(&log),
+        })
+        .to_string();
+        Self {
+            line,
+            log: Some(folder),
+        }
+    }
+
+    /// The failed result line, as the compositor's `--build-failed`
+    /// takes it.
+    #[must_use]
+    pub fn line(&self) -> &str {
+        &self.line
+    }
+
+    /// The build log the result names, if it wrote one.
+    #[must_use]
+    pub fn log(&self) -> Option<PathBuf> {
+        self.log
+            .as_ref()
+            .map(|folder| folder.path().join("build-error.log"))
+    }
+}
+
 /// How long [`FrontDoor::build`] lets a build run: under nextest's 30 s
 /// limit on a `waits_` test, so the test fails at its own deadline, with
 /// what the build said.

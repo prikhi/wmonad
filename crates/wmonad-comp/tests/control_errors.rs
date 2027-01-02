@@ -24,11 +24,12 @@ const MAX_BACKLOG: usize = 1024 * 1024;
 use smithay::input::keyboard::Keysym;
 use wmonad_comp::chords::{BusyPolicy, Chord, Mods, ReservedAction, ReservedChords};
 use wmonad_comp::wm::supervisor::WmCommand;
-use wmonad_test_support::build::FakeBuild;
+use wmonad_test_support::build::{FakeBuild, StartBuild};
 use wmonad_test_support::clock::FakeClock;
 use wmonad_test_support::control::{Control, Fixture, ROUNDS};
 use wmonad_test_support::fs::held_fifo;
 use wmonad_test_support::keys::{ENTER, Key, LEFT_ALT, LEFT_META, Q, chord};
+use wmonad_test_support::log::{capturing, field as log_field, with_message};
 use wmonad_test_support::socket::short_temp_dir;
 use wmonad_test_support::wm::modes::{ModalWm, Mode};
 use wmonad_test_support::wm::{FakeWm, FakeWmProgram, missing_wm, version};
@@ -666,12 +667,7 @@ fn waits_a_wm_that_closes_and_exits_with_a_status_within_the_grace_is_listed_as_
 #[test]
 fn waits_a_wm_that_never_answers_is_listed_as_stopped_in_plain_words() {
     let clock = FakeClock::at(Timestamp::UNIX_EPOCH);
-    let mut fixture = Fixture::with_clock(clock.clone());
-    fixture
-        .headless
-        .supervise_wm(FakeWmProgram::hello(vec![version(MAJOR, 0)]).command());
-    let mut control = fixture.connect();
-    control.wait_joined(&mut fixture.headless);
+    let (mut fixture, mut control) = joined_hello(clock.clone());
     // Past the hard deadline of the WM's first cycle, which it reads and
     // never answers.
     let entry = until_filled("a diagnostic for the hung WM", &mut None, |got| {
@@ -858,24 +854,35 @@ fn listed_after_build(session: &Session, front_door: std::path::PathBuf) -> Valu
         Some(ReservedAction::RestartWm(BusyPolicy::Queue)),
         "the restart chord restarts the WM"
     );
-    let listed = until_filled("the failed build's diagnostic", &mut None, |got| {
+    wait_for_first_diagnostic(&mut control, &mut fixture, "the failed build's diagnostic")
+}
+
+/// The one diagnostic `wmonad msg errors` lists, waiting for it to
+/// appear, once the compositor has run.
+#[track_caller]
+fn wait_for_first_diagnostic(control: &mut Control, fixture: &mut Fixture, what: &str) -> Value {
+    let listed = until_filled(what, &mut None, |got| {
         let reply = control.ask(&mut fixture.headless, ERRORS);
         *got = reply["diagnostics"]
             .as_array()
             .filter(|listed| !listed.is_empty())
             .cloned();
     });
-    let [entry] = assert_exactly!("the diagnostics listed after the failed build", listed);
+    let [entry] = assert_exactly!("the diagnostics listed", listed);
     entry
 }
 
-#[test]
-fn waits_a_failed_build_on_mod_q_is_listed_with_its_first_ghc_error_and_its_logs_path() {
-    let log = ghc_build_log();
-    let (entry, build) = listed_after_failed_build(
-        "ghc --make wmonad.hs: failed with exit code 1 after 1s200ms.",
-        &log,
-    );
+/// `entry` is a failed build's diagnostic of `message`, with the
+/// excerpt of the GHC log `log` and its path shown as a user reads it,
+/// naming `chord` to build again.
+#[track_caller]
+fn assert_ghc_failed_entry(
+    entry: &Value,
+    message: &str,
+    log: &str,
+    path: &std::path::Path,
+    chord: &str,
+) {
     assert_eq!(entry["code"], "WMONAD-0008");
     assert_eq!(entry["severity"], "error");
     assert_eq!(
@@ -883,17 +890,11 @@ fn waits_a_failed_build_on_mod_q_is_listed_with_its_first_ghc_error_and_its_logs
         (&json!("wmonad.hs"), &json!(5))
     );
     let text = |key: &str| entry[key].as_str().unwrap_or_default().to_owned();
-    assert_contains!(
-        "what the diagnostic says",
-        "ghc --make wmonad.hs: failed with exit code 1 after 1s200ms.",
-        &text("what")
-    );
-    let path = build.log().expect("the fake's build log");
+    assert_contains!("what the diagnostic says", message, &text("what"));
     // The path as the user reads it: a temporary folder under HOME, as
     // on CI, shows with `~` for HOME.
     let shown = shown_path(
-        path.to_str()
-            .expect("the fake's build log has a UTF-8 path"),
+        assert_some!("the build log's UTF-8 path", path.to_str()),
         std::env::var_os("HOME").as_deref(),
     );
     assert_contains!(
@@ -903,7 +904,7 @@ fn waits_a_failed_build_on_mod_q_is_listed_with_its_first_ghc_error_and_its_logs
     );
     assert_contains!(
         "the diagnostic's next step",
-        "then press super+q to build again.",
+        &format!("then press {chord} to build again."),
         &text("next")
     );
     let output = text("output");
@@ -913,7 +914,23 @@ fn waits_a_failed_build_on_mod_q_is_listed_with_its_first_ghc_error_and_its_logs
         &format!("\n{CUT_MARKER}"),
         &output
     );
-    assert_contains!("the log", output.trim_end_matches(CUT_MARKER), &log);
+    assert_contains!("the log", output.trim_end_matches(CUT_MARKER), log);
+}
+
+#[test]
+fn waits_a_failed_build_on_mod_q_is_listed_with_its_first_ghc_error_and_its_logs_path() {
+    let log = ghc_build_log();
+    let (entry, build) = listed_after_failed_build(
+        "ghc --make wmonad.hs: failed with exit code 1 after 1s200ms.",
+        &log,
+    );
+    assert_ghc_failed_entry(
+        &entry,
+        "ghc --make wmonad.hs: failed with exit code 1 after 1s200ms.",
+        &log,
+        build.log().expect("the fake's build log").as_path(),
+        "super+q",
+    );
 }
 
 /// Past two reads of the log (1 MiB each), lines of a build that says nothing
@@ -1084,4 +1101,175 @@ fn waits_a_failed_build_whose_restart_chord_cannot_be_shown_says_to_restart_the_
         next
     );
     assert_not_contains!("the failed build's next step", "press", next);
+}
+
+/// The text field `name` of a log draft, if it has one.
+fn log_text<'a>(draft: &'a wmonad_comp::log::Draft, name: &str) -> Option<&'a str> {
+    match log_field(draft, name) {
+        Some(wmonad_comp::log::Value::Text(text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// The one diagnostic `wmonad msg errors` lists once a session started
+/// with `failed`, waiting for the start build's log to be read off the
+/// event loop.
+#[track_caller]
+fn listed_at_start(failed: StartBuild) -> (Value, StartBuild) {
+    let wm = FakeWmProgram::hello(vec![version(MAJOR, 0)]).command();
+    let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
+    fixture
+        .headless
+        .supervise_wm_with_failed_build(wm, None, Some(failed.line().to_owned()));
+    let mut control = fixture.connect();
+    let entry =
+        wait_for_first_diagnostic(&mut control, &mut fixture, "the start build's diagnostic");
+    (entry, failed)
+}
+
+#[test]
+fn waits_a_failed_build_at_start_is_listed_with_its_first_ghc_error_and_its_logs_path() {
+    let log = ghc_build_log();
+    let build = StartBuild::failed_with_output(
+        "ghc --make wmonad.hs: failed with exit code 1 after 1s200ms.",
+        &log,
+    );
+    let (entry, build) = listed_at_start(build);
+    assert_ghc_failed_entry(
+        &entry,
+        "ghc --make wmonad.hs: failed with exit code 1 after 1s200ms.",
+        &log,
+        build.log().expect("the start build's log").as_path(),
+        "super+q",
+    );
+    let what = entry["what"].as_str().unwrap_or_default();
+    assert_contains!(
+        "what the diagnostic says",
+        "the last WM that built starts",
+        what
+    );
+    assert_not_contains!("what the diagnostic says", "keeps running", what);
+}
+
+/// A fixture whose hello WM has joined, and a control client for it.
+#[track_caller]
+fn joined_hello(clock: FakeClock) -> (Fixture, Control) {
+    let mut fixture = Fixture::with_clock(clock);
+    fixture
+        .headless
+        .supervise_wm(FakeWmProgram::hello(vec![version(MAJOR, 0)]).command());
+    let mut control = fixture.connect();
+    control.wait_joined(&mut fixture.headless);
+    (fixture, control)
+}
+
+#[test]
+fn waits_a_session_started_without_a_failed_build_lists_none() {
+    let (mut fixture, mut control) = joined_hello(FakeClock::at(Timestamp::UNIX_EPOCH));
+    assert_eq!(
+        control.ask(&mut fixture.headless, ERRORS),
+        json!({"reply": "errors", "diagnostics": [], "dropped": 0})
+    );
+}
+
+#[test]
+fn waits_a_failed_build_at_start_with_no_log_is_listed_without_an_excerpt() {
+    let (entry, _build) = listed_at_start(StartBuild::failed_without_log());
+    assert_eq!(entry["code"], "WMONAD-0010");
+    assert_eq!(entry["output"], Value::Null);
+    assert_eq!(entry["file"], Value::Null);
+    assert_contains!(
+        "what the diagnostic says",
+        "the last WM that built starts",
+        entry["what"].as_str().unwrap_or_default()
+    );
+    assert_contains!(
+        "the diagnostic's next step",
+        "Install the tool",
+        entry["next"].as_str().unwrap_or_default()
+    );
+    assert_contains!(
+        "the diagnostic's next step",
+        "then press super+q to build again.",
+        entry["next"].as_str().unwrap_or_default()
+    );
+}
+
+#[test]
+fn waits_a_failed_build_at_start_whose_log_cannot_be_read_is_listed_without_an_excerpt_and_logs_why()
+ {
+    capturing("info", |hub| {
+        let build = StartBuild::failed_with_missing_log();
+        let log = build
+            .log()
+            .expect("the start build's missing log")
+            .to_string_lossy()
+            .into_owned();
+        let (entry, _) = listed_at_start(build);
+        assert_eq!(entry["code"], "WMONAD-0008");
+        assert_eq!(entry["output"], Value::Null);
+        let records = hub.ring();
+        let logged: Vec<wmonad_comp::log::Draft> = with_message(
+            &records,
+            "the config's build failed; the last WM that built starts",
+        )
+        .into_iter()
+        .cloned()
+        .collect();
+        let [failed] = assert_exactly!("the records of the failed build at the start", logged);
+        assert_eq!(failed.level, wmonad_comp::log::Level::Warn);
+        assert_eq!(log_text(&failed, "failure"), Some("step-failed"));
+        assert_eq!(log_text(&failed, "log"), Some(log.as_str()));
+        assert!(
+            log_text(&failed, "unread").is_some(),
+            "the record says why the log has no output"
+        );
+        assert_eq!(log_text(&failed, "output"), None);
+    });
+}
+
+/// A session started with `line` that is not a `failed` result lists no
+/// diagnostic, and logs a warning that names what it got.
+#[track_caller]
+fn start_with_bad_line_logs_a_warning(line: &str) {
+    capturing("info", |hub| {
+        let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
+        fixture.headless.supervise_wm_with_failed_build(
+            FakeWmProgram::hello(vec![version(MAJOR, 0)]).command(),
+            None,
+            Some(line.to_owned()),
+        );
+        let mut control = fixture.connect();
+        control.wait_joined(&mut fixture.headless);
+        assert_eq!(
+            control.ask(&mut fixture.headless, ERRORS)["diagnostics"],
+            json!([])
+        );
+        let records = hub.ring();
+        let logged: Vec<wmonad_comp::log::Draft> = with_message(
+            &records,
+            "the build result given at the session's start is not a failed build; the session starts without its diagnostic",
+        )
+        .into_iter()
+        .cloned()
+        .collect();
+        let [warning] = assert_exactly!("the warning of the start build line", logged);
+        assert_eq!(warning.level, wmonad_comp::log::Level::Warn);
+        assert_eq!(log_text(&warning, "line"), Some(line));
+    });
+}
+
+#[test]
+fn waits_a_malformed_start_build_line_raises_nothing_and_logs_a_warning() {
+    start_with_bad_line_logs_a_warning("not json");
+}
+
+#[test]
+fn waits_a_built_start_build_line_raises_nothing_and_logs_a_warning() {
+    start_with_bad_line_logs_a_warning(r#"{"result":"built","wm":["/wm"]}"#);
+}
+
+#[test]
+fn waits_a_failed_start_build_line_with_an_unknown_kind_raises_nothing_and_logs_a_warning() {
+    start_with_bad_line_logs_a_warning(r#"{"result":"failed","failure":"exploded","message":"x"}"#);
 }
