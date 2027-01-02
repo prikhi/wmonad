@@ -70,7 +70,7 @@ fn waits_the_nested_compositor_offers_dmabufs_in_its_renderer_s_formats() {
         "send SIGTERM to the compositor",
         compositor.signal(Signal::TERM)
     );
-    compositor.assert_clean_exit(budget.up_to(WAIT));
+    compositor.assert_clean_exit(budget.up_to(WAIT), "after SIGTERM");
 
     let records = read_session_log(&session_log_file(&state));
     let warnings: Vec<_> = at_level_with(

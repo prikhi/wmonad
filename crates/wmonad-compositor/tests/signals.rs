@@ -465,7 +465,7 @@ fn signal_ends_the_session(name: &str, signal: Signal) {
 /// `wait` and leaves no socket at `path`.
 #[track_caller]
 fn check_ended(name: &str, compositor: &mut Binary, path: &std::path::Path, wait: Duration) {
-    compositor.assert_clean_exit(wait);
+    compositor.assert_clean_exit(wait, &format!("after {name}"));
     assert_that(
         &hint!("the socket's path after").with(name),
         &hint!("a path that does not exist"),

@@ -323,7 +323,7 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
         )["reply"],
         "quit"
     );
-    compositor.assert_clean_exit(budget.up_to(WAIT));
+    compositor.assert_clean_exit(budget.up_to(WAIT), "after quit");
 
     assert_that(
         &hint!("the frame callbacks the windows got"),

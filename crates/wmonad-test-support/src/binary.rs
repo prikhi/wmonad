@@ -277,15 +277,16 @@ impl Binary {
     }
 
     /// Wait up to `wait` for the compositor to exit, and check that it
-    /// exits successfully.
+    /// exits successfully. `context` adds words such as "after quit" to
+    /// each failure's message.
     ///
     /// # Panics
     ///
     /// At the deadline, or when it exits other than successfully, with
-    /// its stderr.
+    /// `context` and its stderr.
     #[track_caller]
-    pub fn assert_clean_exit(&mut self, wait: Duration) {
-        self.assert_exit_with(wait, "", &hint!("success"), ExitStatus::success);
+    pub fn assert_clean_exit(&mut self, wait: Duration, context: &str) {
+        self.assert_exit_with(wait, context, &hint!("success"), ExitStatus::success);
     }
 
     /// Wait for the compositor to exit.
