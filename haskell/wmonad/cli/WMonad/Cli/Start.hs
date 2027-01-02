@@ -19,6 +19,7 @@ module WMonad.Cli.Start (
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as BS
+import Data.ByteString.Lazy.Char8 qualified as BLC
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import System.Directory (doesFileExist, findExecutablesInDirectories)
@@ -48,11 +49,18 @@ compositorName = "wmonad-compositor"
 
 {- | The compositor's arguments that start it on the backend with the WM,
 its program then the program's arguments, and with this front door, whose
-`build` the compositor runs on mod+q.
+`build` the compositor runs on mod+q. A failed build that starts the
+last WM that built also hands the compositor the failed result, as
+`buildResult` words it, with `--build-failed`, before `--wm`, which
+takes every word after it.
 -}
-compositorArgs :: Backend -> FilePath -> [String] -> [String]
-compositorArgs backend frontDoor wm = case backend of
-    Nested -> "--nested" : "--build" : frontDoor : "--wm" : wm
+compositorArgs :: Backend -> FilePath -> Maybe String -> [String] -> [String]
+compositorArgs backend frontDoor failed wm = case backend of
+    Nested ->
+        ["--nested", "--build", frontDoor]
+            <> maybe [] (\line -> ["--build-failed", line]) failed
+            <> ["--wm"]
+            <> wm
 
 {- | Build the config and become the compositor with the WM. Exit 1 when
 the compositor is not on @PATH@, or no WM can start.
@@ -66,18 +74,21 @@ start backend = do
     compositor <- findCompositor env
     built <- build env say
     self <- getExecutablePath
-    wm <- case built of
-        Right wm -> pure [wm]
+    (wm, failed) <- case built of
+        Right wm -> pure ([wm], Nothing)
         Left Failed{failedWhy = MissingConfig} -> do
             say StartingStockWm
-            pure [self, stockWmRole]
+            pure ([self, stockWmRole], Nothing)
         Left failure -> do
             showLogOf env failure
-            showMessage (describeFailure home layout failure)
+            let message = describeFailure home layout failure
+            showMessage message
             let lastGood = slotBinary (layoutSlot layout)
             hasLastGood <- doesFileExist lastGood
-            if hasLastGood then [lastGood] <$ say StartingLastGood else exitWith (ExitFailure 1)
-    executeFile compositor False (compositorArgs backend self wm) (Just (envVariables env))
+            if hasLastGood
+                then ([lastGood], Just (BLC.unpack (Aeson.encode (buildResult [self, stockWmRole] (Left (failure, message)))))) <$ say StartingLastGood
+                else exitWith (ExitFailure 1)
+    executeFile compositor False (compositorArgs backend self failed wm) (Just (envVariables env))
 
 {- | The compositor on the search path of the environment. Exit 1 with a
 message that says where to find it when it is not there.

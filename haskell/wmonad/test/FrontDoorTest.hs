@@ -722,6 +722,31 @@ startsBuilt = withScratch $ \scratch@(env, bin) -> do
     startedNestedWith compositor [wm]
     readFile wm >>= (@?= "new wm")
 
+{- | The fake compositor ran once, started as the front door starts a
+nested session with the WM @wm@ after a failed build: the failed result,
+as JSON, follows @--build-failed@ and precedes @--wm@. Its message
+holds a measured duration, so the test decodes it and checks its fields.
+-}
+startedFailedWith :: (HasCallStack) => FilePath -> [String] -> FilePath -> Assertion
+startedFailedWith compositor wm logPath = do
+    self <- getExecutablePath
+    [call] <- fakeToolCalls compositor
+    let (headArgs, rest) = splitAt 4 (callArgs call)
+        (lineAndWm, wmArgs) = splitAt 2 rest
+    headArgs @?= ["--nested", "--build", self, "--build-failed"]
+    line <- case lineAndWm of
+        [line, "--wm"] -> pure line
+        other -> fail ("the failed result before --wm: Got " <> show other)
+    wmArgs @?= wm
+    result <- jsonLine line
+    field "result" result @?= textField "failed"
+    field "failure" result @?= textField "step-failed"
+    field "log" result @?= Just (Aeson.String (T.pack logPath))
+    case field "message" result of
+        Just (Aeson.String message) ->
+            assertContains "the failed result's message" "ghc --make" (T.unpack message)
+        other -> fail ("the failed result's message, as a text: Got " <> show other)
+
 {- | Bare @wmonad@ with the variable @given@ set to @value@, and the other
 of the two unset, becomes the compositor with the built WM, as
 @wmonad --nested@ does.
@@ -755,7 +780,7 @@ startsLastGood = withScratch $ \scratch@(env, bin) -> do
     compositor <- fakeCompositor bin
     (code, err) <- runFrontDoor scratch
     code @?= ExitSuccess
-    startedNestedWith compositor [old]
+    startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv env)))
     assertContains "the stderr" "wmonad.hs: parse error" err
     assertContains "the stderr" "wmonad: error: ghc --make" err
     assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
@@ -798,7 +823,7 @@ showsUtf8Log = withScratch $ \scratch@(env, bin) -> do
     compositor <- fakeCompositor bin
     (code, err) <- runFrontDoorWith [("LANG", "C"), ("LC_ALL", "C")] scratch
     code @?= ExitSuccess
-    startedNestedWith compositor [old]
+    startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv env)))
     assertContains "the stderr" "Not in scope: \226\128\152oops" err
 
 exitsWithoutCompositor :: Assertion
