@@ -12,6 +12,8 @@ mod changed_tests;
 mod checks;
 mod codegen;
 mod console;
+mod coverage_diff;
+mod diff;
 mod files;
 mod regexes;
 #[cfg(test)]
@@ -69,6 +71,15 @@ enum Task {
     /// per line, for CI's stress loop: `rust NAME` or `haskell LABEL`.
     ChangedTests {
         /// The branch this one merges into, such as origin/master.
+        base: String,
+    },
+    /// Print the Rust lines whose coverage differs between BASE and
+    /// this branch, inside and outside the diff. BASE's side was
+    /// measured in `base_dir`, such as `just _base-tree` prints.
+    CoverageDiff {
+        /// The checkout measured for BASE.
+        base_dir: PathBuf,
+        /// The exact commit measured for BASE.
         base: String,
     },
     /// Generate the protocol codecs from the schema under protocol/, and
@@ -139,6 +150,15 @@ fn run(task: Task) -> ExitCode {
             },
             Err(err) => fail("changed-tests", STRESS_RULES, err),
         },
+        Task::CoverageDiff { base_dir, base } => {
+            match coverage_diff::run(Path::new("."), &base_dir, &base) {
+                Ok(text) => match console::answer(&text) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(err) => fail("coverage-diff", COVERAGE_RULES, err),
+                },
+                Err(err) => fail("coverage-diff", COVERAGE_RULES, err),
+            }
+        }
         Task::Gen { root } => match codegen::run(
             &root,
             std::env::var_os(codegen::keysyms::HEADER_VAR)
@@ -168,6 +188,11 @@ const LINT_RULES: Rules = Rules {
 const STRESS_RULES: Rules = Rules {
     file: "docs/agents/testing.md",
     section: Some("Stress runs"),
+};
+/// The rules of `coverage-diff`.
+const COVERAGE_RULES: Rules = Rules {
+    file: "docs/agents/benchmarks.md",
+    section: None,
 };
 /// The rules of `gen`.
 const GEN_RULES: Rules = Rules {

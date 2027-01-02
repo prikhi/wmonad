@@ -4,7 +4,6 @@
 //! The dev shell builds the git hooks from `nix/checks.json`, so a registry
 //! change that is not written out would leave the hooks behind it.
 
-use std::io;
 use std::path::{Path, PathBuf};
 
 use check_engine::{Entry, Place, Refusal, hooks};
@@ -34,11 +33,7 @@ impl From<Stale> for Refusal {
 ///
 /// Fails when the file is there but cannot be read.
 pub(crate) fn run(root: &Path, entries: &[Entry]) -> Result<Vec<Stale>, ReadError> {
-    let written = match files::read(&root.join(HOOKS_FILE)) {
-        Ok(text) => Some(text),
-        Err(err) if err.source.kind() == io::ErrorKind::NotFound => None,
-        Err(err) => return Err(err),
-    };
+    let written = files::read_if_any(&root.join(HOOKS_FILE))?;
     Ok(
         if written.as_deref() == Some(hooks::render(entries).as_str()) {
             Vec::new()

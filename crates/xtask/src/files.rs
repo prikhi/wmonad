@@ -21,7 +21,7 @@ pub(crate) struct ChangedError {
 
 pub(crate) use check_engine::files::ReadError;
 
-pub(crate) use check_engine::files::{GitError, git_stdout};
+pub(crate) use check_engine::files::{GitError, git, git_stdout};
 
 /// The files that differ in `dir` from where its branch left `base`:
 /// committed, staged, unstaged and untracked, as paths from the repository
@@ -39,21 +39,75 @@ pub(crate) fn changed_since(dir: &Path, base: &str) -> Result<Vec<String>, Chang
         })
     };
     let left = run(&["merge-base", base, "HEAD"])?;
-    let mut changed = run(&["diff", "--name-only", "-z", "--no-renames", left.trim()])?;
-    changed.push_str(&run(&[
-        "ls-files",
-        "-z",
-        "--others",
-        "--exclude-standard",
-        "--full-name",
-        "--",
-        ":/",
-    ])?);
-    Ok(changed
+    let mut changed: Vec<String> =
+        run(&["diff", "--name-only", "-z", "--no-renames", left.trim()])?
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect();
+    changed.extend(untracked(dir).map_err(|e| ChangedError {
+        base: base.to_owned(),
+        reason: e.reason,
+    })?);
+    Ok(changed)
+}
+
+/// The files git does not know in `dir`, as paths from the repository
+/// root. The `-- :/` pathspec lists from the root, so the caller may
+/// run in any folder of the checkout.
+///
+/// # Errors
+///
+/// Fails when git cannot list the untracked files.
+pub(crate) fn untracked(dir: &Path) -> Result<Vec<String>, GitError> {
+    let listed = git_stdout(
+        dir,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--full-name",
+            "--",
+            ":/",
+        ],
+    )?;
+    Ok(listed
         .split('\0')
         .filter(|path| !path.is_empty())
         .map(str::to_owned)
         .collect())
+}
+
+/// Whether `base` is an ancestor of `HEAD` in `dir`. Git's
+/// `merge-base --is-ancestor` exits 0 when it is and 1 when it
+/// is not. Any other exit is a failure.
+///
+/// # Errors
+///
+/// Fails when git cannot start. It also fails on an exit other
+/// than 0 or 1.
+pub(crate) fn is_ancestor(dir: &Path, base: &str) -> Result<bool, GitError> {
+    let args = ["merge-base", "--is-ancestor", base, "HEAD"];
+    let out = git(dir).args(args).output().map_err(|err| GitError {
+        args: args.join(" "),
+        reason: err.to_string(),
+    })?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => {
+            let reason = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            Err(GitError {
+                args: args.join(" "),
+                reason: if reason.is_empty() {
+                    out.status.to_string()
+                } else {
+                    reason
+                },
+            })
+        }
+    }
 }
 
 /// Run `program` through the runner and give back its stdout when it
@@ -111,6 +165,13 @@ pub(crate) fn parse_toml<T: serde::de::DeserializeOwned>(
         path: path.to_path_buf(),
         source,
     })
+}
+
+/// Whether `path` ends in the extension `extension`, as git spells it.
+pub(crate) fn has_extension(path: &str, extension: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|found| found == extension)
 }
 
 /// A file's text.
@@ -200,6 +261,19 @@ pub(crate) fn entries_if_any(dir: &Path) -> Result<Vec<fs::DirEntry>, ReadError>
     match entries(dir) {
         Err(err) if err.source.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         found => found,
+    }
+}
+
+/// A file's text, or none when the file is not there.
+///
+/// # Errors
+///
+/// Fails when the file is there but cannot be read.
+pub(crate) fn read_if_any(path: &Path) -> Result<Option<String>, ReadError> {
+    match read(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(err) if err.source.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
     }
 }
 
@@ -308,9 +382,79 @@ fn split_lines<'a>(text: &'a str, breaks: &[char]) -> Vec<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use test_assert::{assert_err, assert_len, assert_that, hint};
+    use test_assert::{assert_err, assert_len, assert_ok, assert_that, hint};
 
     use super::*;
+
+    #[test]
+    fn read_if_any_gives_a_file_or_none_when_it_is_not_there() {
+        let dir = crate::support::tree(&[("here/a.md", "text\n")]);
+        assert_eq!(
+            assert_ok!(
+                "the text of a file that is there",
+                read_if_any(&dir.path().join("here/a.md"))
+            ),
+            Some("text\n".to_owned())
+        );
+        assert_eq!(
+            assert_ok!(
+                "the text of a file that is not there",
+                read_if_any(&dir.path().join("gone.md"))
+            ),
+            None
+        );
+        assert_err!(
+            "the text of a folder in the file's place",
+            read_if_any(&dir.path().join("here"))
+        );
+    }
+
+    #[test]
+    fn has_extension_matches_the_extension_git_spells() {
+        assert!(has_extension("crates/x.rs", "rs"));
+        assert!(!has_extension("crates/x.rs", "hs"));
+        assert!(!has_extension("crates/x", "rs"));
+        assert!(!has_extension("crates/.rs", "rs"));
+    }
+
+    #[test]
+    fn waits_untracked_lists_from_the_repository_root() {
+        let repo = crate::support::Repo::init();
+        repo.commit(&[("tracked.txt", "")], "base");
+        crate::support::write_file(&repo.path().join("sub/b.rs"), "");
+        crate::support::write_file(&repo.path().join("sub/c.txt"), "");
+        assert_eq!(
+            assert_ok!(
+                "the untracked files from a subfolder",
+                untracked(&repo.path().join("sub"))
+            ),
+            ["sub/b.rs", "sub/c.txt"]
+        );
+    }
+
+    #[test]
+    fn waits_is_ancestor_distinguishes_a_moved_base_from_the_branch_point() {
+        let repo = crate::support::Repo::init();
+        repo.commit(&[("x.txt", "one\n")], "branch point");
+        let branch_point = repo.head();
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        repo.commit(&[("x.txt", "two\n")], "change");
+        repo.git(&["checkout", "-q", "master"]);
+        repo.commit(&[("x.txt", "three\n")], "moved");
+        repo.git(&["checkout", "-q", "topic"]);
+        assert!(!assert_ok!(
+            "whether master is an ancestor",
+            is_ancestor(repo.path(), "master")
+        ));
+        assert!(assert_ok!(
+            "whether the branch point is an ancestor",
+            is_ancestor(repo.path(), &branch_point)
+        ));
+        assert_err!(
+            "whether a base that is not there is an ancestor",
+            is_ancestor(repo.path(), "nope")
+        );
+    }
 
     #[test]
     fn under_finds_files_at_any_depth_by_extension() {

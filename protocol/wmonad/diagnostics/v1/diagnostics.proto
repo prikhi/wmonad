@@ -21,11 +21,20 @@ import "wmonad/options.proto";
 enum Code {
   option (wmonad.enum_since) = 5;
 
-  // A step of the WM threw, so the WM dropped it whole, with its effects
-  // and its records, and went on from the model before it. The step guard
-  // raises it. When config code threw, its layout or choice is the
-  // subject, with the place the config made it as the location. Otherwise
-  // the step is the subject.
+  // A step of the WM threw. The step guard raises it. When config code
+  // threw, its layout or choice is the subject, with the place the config
+  // made it as the location. When that code has stock code, the stock tall
+  // layout for a layout or the default config's choice of its kind, a
+  // layout's subject also gives its place and tag, and a choice's gives
+  // none. The throw then counts toward the fault budget of that layout on
+  // that tag, or of that choice, and the WM ran the step again with the
+  // stock code in the place of the code that threw. When that attempt threw
+  // in the config code of another layout or choice, the throw counts for
+  // that code too, and the WM ran the step again with that code replaced as
+  // well, once for each code that throws. Otherwise the WM dropped the step
+  // whole, with its effects and its records, and went on from the model
+  // before it. A throw that blames no config code, such as one in the stock
+  // code, names the step as its subject.
   CODE_STEP_THREW = 0 [(wmonad.value_since) = 5];
   // The WM exited by itself while it was joined: no restart asked it to,
   // and no stop of the compositor's ended it. The compositor raises it, and
@@ -48,20 +57,30 @@ enum Code {
   // WM's end as a failure.
   CODE_WM_ENDED = 4 [(wmonad.value_since) = 5];
   // A step of the WM ran past the config's step budget, so the WM stopped
-  // it and dropped it whole, with its effects and its records, and went on
-  // from the model before it. The step guard raises it. When the budget
-  // stopped the step in the config code of a layout or choice, that is its
-  // subject and the place the config made it its location, and the drop
-  // counts toward the code's fault budget. Otherwise the step is its
+  // it. The step guard raises it. When the budget stopped the step in the
+  // config code of a layout or choice, that code is its subject, as for a
+  // throw of that code, above, and the place the config made it its
+  // location. The run past the budget counts for that code alone, apart
+  // from throws, when the code has stock code. Otherwise nothing counts,
+  // and the step is its subject when no config code ran. After the step's
+  // first run past the budget, the WM ran the step once more with the
+  // stock config: the stock tall layout in the place of each layout, and
+  // the default config's choice of each kind in the place of each choice.
+  // When that attempt ran past the budget too, the WM dropped the step
+  // whole, with its effects and its records, and went on from the model
+  // before it. That drop has a diagnostic of its own, with the step as its
   // subject.
   CODE_STEP_OVER_BUDGET = 5 [(wmonad.value_since) = 6];
-  // The config code of one layout or choice threw or ran past the step
-  // budget in as many steps as the config's fault budget allows within its
-  // window. Until the window ends, the WM drops each step that code throws
-  // in or runs past the budget in without a diagnostic, and runs every
-  // other step. The step guard raises it once for each window,
-  // with the layout or choice as its subject and the place the config made
-  // it as its location.
+  // The config code of one layout at its place on a tag, or of the choice
+  // of one kind, threw, or ran past the step budget, in as many steps as
+  // the config's fault budget allows within its window: throws and runs
+  // past the budget count apart. The WM quarantines that code: it no longer
+  // runs it, and runs the stock code in its place. A quarantine for
+  // throws lasts until the WM restarts, and one for runs past the budget
+  // also ends with the window. The step guard raises it once for each
+  // quarantine, with the place the config made the code as its location.
+  // Its subject names the kind of failure, the layout or choice, and where
+  // it runs: a layout's place and tag.
   CODE_FAULT_BUDGET_SPENT = 6 [(wmonad.value_since) = 6];
   // A log record's message or field threw when the WM forced it, so the
   // record went out with a stand-in text in its place, and the step it

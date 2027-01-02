@@ -13,6 +13,7 @@ module WMonad.Core.Model.Layouts (
     addTagMasters,
     layoutPlaceOn,
     layoutOn,
+    placedLayoutOn,
     tilingOn,
 ) where
 
@@ -123,7 +124,16 @@ place past the end of the list, as a shorter list in a new config would
 leave, gives the first layout.
 -}
 layoutOn :: NonEmpty Layout -> TagId -> Model -> Layout
-layoutOn layouts tag model = fromMaybe (NonEmpty.head layouts) (listToMaybe (drop (fromIntegral (layoutPlaceOn tag model)) (toList layouts)))
+layoutOn layouts tag = snd . placedLayoutOn layouts tag
+
+{- | A tag's layout from the config's list, as 'layoutOn' gives it, with
+its place there, from 0: the first layout's place for a place past the
+end of the list.
+-}
+placedLayoutOn :: NonEmpty Layout -> TagId -> Model -> (Natural, Layout)
+placedLayoutOn layouts tag model = fromMaybe (0, NonEmpty.head layouts) (listToMaybe (drop (fromIntegral place) (zip [0 ..] (toList layouts))))
+  where
+    place = layoutPlaceOn tag model
 
 {- | A tag's tiling: the master ratio and the master count that a command
 set on it, and the config's 'Tiling' for each that no command set.

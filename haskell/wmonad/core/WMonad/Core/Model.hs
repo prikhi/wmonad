@@ -112,6 +112,7 @@ import WMonad.Core.Model.Layouts (
     firstTagLayout,
     layoutOn,
     layoutPlaceOn,
+    placedLayoutOn,
     resizeTagMaster,
     stepTagLayout,
     tilingOn,

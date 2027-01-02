@@ -6,6 +6,7 @@
 //! The helpers fail loudly with `expect`, which clippy allows in the unit
 //! tests and `tests/cli.rs` allows for its whole crate.
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -66,6 +67,13 @@ impl Repo {
         out
     }
 
+    /// The hash of HEAD, as `rev-parse HEAD` prints it, trimmed.
+    #[track_caller]
+    pub(crate) fn head(&self) -> String {
+        let out = self.git(&["rev-parse", "HEAD"]);
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
     /// Write `files`, stage everything and commit it as `message`.
     #[track_caller]
     pub(crate) fn commit(&self, files: &[(&str, &str)], message: &str) {
@@ -85,4 +93,58 @@ impl Repo {
             message,
         ]);
     }
+}
+
+/// One lcov record for `path` under `root`, with each line as a
+/// `line,hits` pair.
+pub(crate) fn lcov_record(root: &str, path: &str, lines: &[(usize, u64)]) -> String {
+    let mut text = format!("SF:{root}/{path}\n");
+    for (line, hits) in lines {
+        writeln!(text, "DA:{line},{hits}").unwrap_or_default();
+    }
+    text.push_str("end_of_record\n");
+    text
+}
+
+/// Write `coverage/rust.lcov` in `dir`, one record per entry, with
+/// `SF:` paths under `dir` itself.
+#[track_caller]
+pub(crate) fn write_lcov(dir: &Path, records: &[(&str, &[(usize, u64)])]) {
+    let mut text = String::new();
+    for (path, lines) in records {
+        text.push_str(&lcov_record(&dir.display().to_string(), path, lines));
+    }
+    write_file(&dir.join("coverage/rust.lcov"), &text);
+}
+
+/// A git checkout with one empty commit, for the base side of a run.
+#[track_caller]
+pub(crate) fn empty_base_dir() -> Repo {
+    let base_dir = Repo::init();
+    base_dir.commit(&[], "base");
+    base_dir
+}
+
+/// A base checkout with one empty commit and an empty per-line
+/// report.
+#[track_caller]
+pub(crate) fn measured_base() -> Repo {
+    let base_dir = empty_base_dir();
+    write_file(&base_dir.path().join("coverage/rust.lcov"), "");
+    base_dir
+}
+
+/// Measure `repo` against a fresh base checkout: write `base_records`
+/// as the base checkout's per-line report and `branch_records` as
+/// `repo`'s, and return the base checkout.
+#[track_caller]
+pub(crate) fn measured_out(
+    repo: &Repo,
+    base_records: &[(&str, &[(usize, u64)])],
+    branch_records: &[(&str, &[(usize, u64)])],
+) -> Repo {
+    let base_dir = measured_base();
+    write_lcov(base_dir.path(), base_records);
+    write_lcov(repo.path(), branch_records);
+    base_dir
 }

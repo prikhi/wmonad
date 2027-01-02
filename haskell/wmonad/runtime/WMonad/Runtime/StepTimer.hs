@@ -13,9 +13,10 @@ step's throw.
 
 The IO interpreter throws it once the budget has passed on the real
 clock, and is the one place the WM waits on real time. The test doubles
-wait for no clock: one gives every step a fixed time, and the other runs
-every step as the same step and never throws, so a test stops a step by
-throwing it that step's 'StepTimeout' itself.
+wait for no clock: one gives every step a fixed time, one runs every
+step as the same step and never throws, so a test stops a step by
+throwing it that step's 'StepTimeout' itself, and one gives each step in
+turn the outcome that a script says.
 -}
 module WMonad.Runtime.StepTimer (
     StepTimer,
@@ -25,6 +26,7 @@ module WMonad.Runtime.StepTimer (
     budgetMicros,
     runStepsTaking,
     runStepsAs,
+    runStepsScripted,
 ) where
 
 import Control.Exception (SomeException)
@@ -129,3 +131,16 @@ runStepsTaking took = interpret_ $ \case
     WithinBudget budget step
         | took > stepBudgetMillis budget -> pure (PastBudget Nothing)
         | otherwise -> Ended <$> liftIO step
+
+{- | Run the steps with the outcomes of the script, one for each step, in
+order. 'Ended' runs the step and gives its result. 'PastBudget' stops the
+step before it runs, with that blame, as if the timer stopped it in that
+config code. When the script has no more outcomes, every step runs.
+-}
+runStepsScripted :: (IOE :> es) => [Budgeted ()] -> Eff (StepTimer ': es) a -> Eff es a
+runStepsScripted script = reinterpret_ (evalState script) $ \case
+    WithinBudget _ step -> do
+        outcome <- state (\case [] -> (Ended (), []); next : rest -> (next, rest))
+        case outcome of
+            Ended () -> Ended <$> liftIO step
+            PastBudget by -> pure (PastBudget by)

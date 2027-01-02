@@ -8,6 +8,7 @@ import ControlTest qualified
 import CoreTest qualified
 import CycleTimes qualified
 import FakeCompositorTest qualified
+import FaultsTest qualified
 import FloatTest qualified
 import FocusTest qualified
 import FrameTest qualified
@@ -65,6 +66,7 @@ main = do
                     , LogTest.tests
                     , LogQueueTest.tests
                     , ManageTest.tests
+                    , FaultsTest.tests
                     , SavedStateTest.tests
                     , LogInternalTest.tests
                     , PublicLayoutTest.tests
