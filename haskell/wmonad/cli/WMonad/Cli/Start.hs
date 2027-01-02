@@ -22,7 +22,7 @@ import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BL
-import Data.Char (intToDigit, ord)
+import Data.Char (ord)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GHC.IO.Exception (IOErrorType (InvalidArgument))
@@ -48,6 +48,7 @@ import WMonad.Cli.Build (
 import WMonad.Cli.Build.Run (Environment (envHome, envVariables), build, layoutOf, readEnvironment, searchPath)
 import WMonad.Cli.Console (showMessage, showOutput, showReply)
 import WMonad.Cli.SocketPath (filesystemByteChars)
+import WMonad.Runtime.Console (paddedHex)
 
 -- | The compositor's program, found on @PATH@.
 compositorName :: String
@@ -198,16 +199,13 @@ asciiLine = escapeNonAscii . T.unpack . TE.decodeUtf8 . BL.toStrict . Aeson.enco
     escapeNonAscii = concatMap escape
     escape c
         | ord c < 0x80 = [c]
-        | ord c <= 0xFFFF = "\\u" <> hex4 (ord c)
+        | ord c <= 0xFFFF = "\\u" <> paddedHex (ord c)
         | otherwise =
-            "\\u" <> hex4 high <> "\\u" <> hex4 low
+            "\\u" <> paddedHex high <> "\\u" <> paddedHex low
       where
         value = ord c - 0x10000
         high = 0xD800 + value `div` 0x400
         low = 0xDC00 + value `mod` 0x400
-    hex4 n = replicate (4 - length digits) '0' <> digits
-      where
-        digits = map (intToDigit . (`mod` 16)) (reverse (take 4 (iterate (`div` 16) n)))
 
 {- | A string that holds paths read from the filesystem, as UTF-8 text.
 A path read under a filesystem encoding that is not UTF-8 holds

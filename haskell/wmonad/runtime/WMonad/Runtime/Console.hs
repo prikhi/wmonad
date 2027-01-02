@@ -12,14 +12,16 @@ both must not throw for a character in it.
 -}
 module WMonad.Runtime.Console (
     lineBuffered,
+    paddedHex,
     sayWhyItExits,
     writeEscapedLines,
 ) where
 
 import Control.Exception (IOException, try)
-import Data.Char (intToDigit, isControl)
+import Data.Char (isControl)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Numeric (showHex)
 import System.IO (BufferMode (LineBuffering), hPutChar, hPutStr, hSetBuffering, stderr, stdout)
 
 {- | Make stdout send each line as it ends. GHC buffers stdout into a pipe
@@ -80,15 +82,10 @@ writeEscapedWith keep onControl = mapM_ writeChar
 least four digits.
 -}
 escapeControl :: Char -> IO ()
-escapeControl c = hPutStr stderr (escape c)
+escapeControl c = hPutStr stderr ("\\u{" <> paddedHex (fromEnum c) <> "}")
+
+-- | The hex of a number, zero-padded to at least four digits.
+paddedHex :: (Integral a) => a -> String
+paddedHex n = replicate (max 0 (4 - length digits)) '0' <> digits
   where
-    escape :: Char -> String
-    escape ch = "\\u{" <> padded (hex (fromEnum ch)) <> "}"
-      where
-        padded digits = if length digits < 4 then replicate (4 - length digits) '0' <> digits else digits
-        hex :: Int -> String
-        hex 0 = "0"
-        hex n = reverse (digits n)
-          where
-            digits 0 = ""
-            digits m = intToDigit (m `mod` 16) : digits (m `div` 16)
+    digits = showHex n ""
