@@ -50,7 +50,7 @@ import WMonad.Cli.Build (
     framedOutput,
     slotBinary,
  )
-import WMonad.Cli.Build.Run (Environment (envHome, envVariables), build, layoutOf, readEnvironment, searchPath)
+import WMonad.Cli.Build.Run (Environment (envHome, envVariables), build, ioReason, layoutOf, readEnvironment, searchPath)
 import WMonad.Cli.Console (showMessage, showOutput, showReply)
 import WMonad.Cli.SocketPath (filesystemByteChars)
 import WMonad.Protocol.Wire (toBytes)
@@ -217,7 +217,7 @@ startReport layout Failed{failedWhy} = case failedWhy of
         case written of
             Right () -> Just <$> utf8Text path
             Left err -> do
-                showMessage (Message Warning ("could not write the check's report " <> path <> " for the compositor, because " <> show err <> ", so wmonad msg errors lists the check's errors as one. Run wmonad build in a terminal to see each."))
+                showMessage (Message Warning ("could not write the check's report " <> path <> " for the compositor, because " <> ioReason err <> ", so wmonad msg errors lists the check's errors as one. Run wmonad build in a terminal to see each."))
                 pure Nothing
     _ -> pure Nothing
 

@@ -33,7 +33,7 @@ import System.Posix.IO (OpenMode (WriteOnly), closeFd, defaultFileFlags, fdWrite
 import System.Posix.Signals (nullSignal, signalProcess)
 import System.Posix.Types (CPid)
 import System.Process.Typed (createPipe, getStdout, readProcessStdout, setStdout, setWorkingDir, waitExitCode, withProcessTerm)
-import Test.Assert (assertAll, assertContains, assertJust, assertLeft, assertLeft_, assertLength, assertMatch, assertMatch_, assertNotContains, assertOne, assertPredicate, assertRight, assertRight_, assertThrows, matching, satisfying)
+import Test.Assert (assertAll, assertContains, assertJust, assertLeft, assertLeft_, assertLength, assertMatch, assertMatch_, assertNotContains, assertNothing, assertOne, assertPredicate, assertRight, assertRight_, assertThrows, matching, satisfying)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Text.Read (readMaybe)
@@ -127,9 +127,11 @@ tests =
                 , testCase "wmonad build --json reports a failed build with its log, and exits 1" buildJsonFailed
                 , testCase "wmonad build --json reports a failed check with each diagnostic, and exits 1" buildJsonCheckFailed
                 , testCase "wmonad build --json reports a check that exits 0 with no report as one that gave none" buildJsonCheckWithoutReport
+                , testCase "wmonad build --json keeps a report line too long for the compositor out of its result" buildJsonLongUnreadableLine
                 , buildJsonHundredErrors
                 , testCase "a failed check at the session's start starts the last WM that built" startsLastGoodAfterCheck
                 , testCase "a check at the session's start that finds a hundred errors hands the compositor each" startHandsOverEachCheckError
+                , testCase "a check report that the session's start cannot write gets a warning that says why in words" startReportNotWritten
                 , testCase "wmonad build --json with no config says so, names the stock WM, and exits 1" buildJsonNoConfig
                 , testCase "wmonad build --json writes each step as it happens" buildJsonStreams
                 , testCase "WMONAD_CONFIG_DIR names the config folder in place of XDG's" configDirNamesFolder
@@ -607,12 +609,24 @@ checkKilled = withScratch $ \scratch@(env, _) -> do
 
 checkUnreadable :: Assertion
 checkUnreadable = withScratch $ \scratch -> do
-    (failure, _, _) <- buildChecking (checkingWm ["zz"] 1) scratch
-    assertMatch
-        "the failure"
-        (matching "a report that does not read" (\case CheckFailed _ (CheckUnreadable why) -> Just why; _ -> Nothing))
-        (failedWhy failure)
-        >>= assertContains "why the report does not read" "is not hexadecimal"
+    -- Each message names the line by its number and says why in words,
+    -- never the line itself or how the code shows the error.
+    let cases =
+            [ (["zz"], "line 1 of the report holds a character that is not a hexadecimal digit", "zz")
+            , ([reportLine (NonEmpty.head checkErrors), "abc"], "line 2 of the report has an odd count of hexadecimal digits", "abc")
+            , ([reportLine (NonEmpty.head checkErrors), "00"], "line 2 of the report holds no diagnostic that this wmonad reads, since its bytes are not the CBOR of a diagnostic", "NotCbor")
+            , (["a0"], "line 1 of the report holds no diagnostic that this wmonad reads, since its diagnostic breaks the schema's rules", "Refused")
+            , ([reportLine (NonEmpty.head checkErrors) <> "00"], "since more bytes follow its diagnostic", "Trailing")
+            ]
+    for_ cases $ \(report, said, unsaid) -> do
+        (failure, _, _) <- buildChecking (checkingWm report 1) scratch
+        why <-
+            assertMatch
+                "the failure"
+                (matching "a report that does not read" (\case CheckFailed _ (CheckUnreadable why) -> Just why; _ -> Nothing))
+                (failedWhy failure)
+        assertContains "why the report does not read" said why
+        assertNotContains "why the report does not read" unsaid why
 
 checkReportsNothing :: Assertion
 checkReportsNothing = withScratch $ \scratch@(env, _) -> do
@@ -822,6 +836,23 @@ buildJsonCheckWithoutReport = withScratch $ \scratch@(env, bin) -> do
     field "failure" (last json) @?= textField "check-gave-no-report"
     readFile old >>= (@?= "old wm")
 
+{- | A report line far past the compositor's cap on a line, 16 KiB
+(`MESSAGE_MAX` in `crates/wmonad-comp/src/log/record.rs`), that does not
+read: the result says so, and no line of the output grows with it, so the
+result still reaches the compositor whole.
+-}
+buildJsonLongUnreadableLine :: Assertion
+buildJsonLongUnreadableLine = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    _ <- earlierWm (standInEnv env)
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" (checkingWm [replicate (64 * 1024) 'z'] 1))
+    (code, out, _) <- runRole "front-door-build-json" (buildVariablesWith [] scratch)
+    code @?= ExitFailure 1
+    let outLines = filter (not . null) (lines out)
+    assertAll "the length of each line of the output" (satisfying "at most 16 KiB" (<= 16 * 1024)) (map (BS.length . TE.encodeUtf8 . T.pack) outLines)
+    result <- jsonLine (last outLines)
+    field "failure" result @?= textField "check-unreadable"
+
 startsLastGoodAfterCheck :: Assertion
 startsLastGoodAfterCheck = withScratch $ \scratch@(env, bin) -> do
     standInConfigFile env
@@ -856,6 +887,30 @@ startHandsOverEachCheckError = withScratch $ \scratch@(env, bin) -> do
     golden <- assertJust "the golden lines" . parseJsonLines =<< readFile hundredErrorsGolden
     reported <- lines <$> readFile report
     reported @?= [T.unpack line | Just (Aeson.String line) <- map (field "diagnostic") golden]
+
+{- | At the session's start, a report that cannot be written leaves the
+result without one, and the warning says why in words, never as the code
+shows the exception.
+-}
+startReportNotWritten :: Assertion
+startReportNotWritten = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    old <- earlierWm (standInEnv env)
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" (checkingWm (map reportLine (NonEmpty.toList checkErrors)) 1))
+    -- The report of an earlier start, which cannot be written over.
+    let report = layoutFailedReport (layoutOf (standInEnv env))
+    createDirectoryIfMissing True (takeDirectory report)
+    writeFile report ""
+    getPermissions report >>= setPermissions report . setOwnerWritable False
+    compositor <- fakeCompositor bin
+    (code, err) <- runFrontDoor scratch
+    code @?= ExitSuccess
+    result <- startedAfterFailure compositor [old]
+    assertNothing "the report the result names" (field "report" result)
+    for_ ["could not write the check's report", "because permission denied, so wmonad msg errors"] $ \fragment ->
+        assertContains "the stderr" fragment err
+    for_ ["withFile", "openFile", "(Permission denied)"] $ \shown ->
+        assertNotContains "the stderr" shown err
 
 -- | Each stand-in role of these tests, and what it runs.
 standIns :: [(String, IO ())]

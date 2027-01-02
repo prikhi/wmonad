@@ -12,6 +12,7 @@ module WMonad.Cli.Build.Run (
     inspect,
     build,
     buildWithin,
+    ioReason,
 ) where
 
 import Control.Exception (IOException, onException, try)

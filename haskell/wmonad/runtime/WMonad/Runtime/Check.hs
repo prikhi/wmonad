@@ -27,8 +27,8 @@ import Data.List (dropWhileEnd)
 import Data.List.NonEmpty (NonEmpty)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import WMonad.Protocol.Generated.Diagnostics (Diagnostic)
-import WMonad.Protocol.Wire (DecodeError, fromBytes, toBytes)
-import WMonad.Runtime.Hex (BadHex, hex, parseHex)
+import WMonad.Protocol.Wire (DecodeError (MapKeyTwice, NotCbor, Refused, Trailing), fromBytes, toBytes)
+import WMonad.Runtime.Hex (BadHex (NotHexPair, OddDigits), hex, parseHex)
 
 -- | The argument that makes a built WM check its config and exit.
 checkFlag :: String
@@ -63,25 +63,46 @@ writeReport path = try . writeFile path . unlines . map reportLine
 -- | Why the check's report cannot be read.
 type Unreadable :: Type
 data Unreadable
-    = -- | A line of the report, this one, is not hexadecimal.
-      NotHex String BadHex
-    | -- | A line of the report, this one, holds no diagnostic this schema reads.
-      NotADiagnostic String DecodeError
+    = -- | The line of the report with this number, from 1, is not hexadecimal.
+      NotHex Int BadHex
+    | {- | The line of the report with this number, from 1, holds no
+      diagnostic that this schema reads.
+      -}
+      NotADiagnostic Int DecodeError
     deriving stock (Eq, Show)
 
--- | Why the report cannot be read, in a person's words.
+{- | Why the report cannot be read, in a person's words: the number of
+the line, and why it does not read. It never holds the line itself, so
+its length does not grow with the line's.
+-}
 unreadableMessage :: Unreadable -> String
 unreadableMessage = \case
-    NotHex line _ -> "the line " <> show line <> " is not hexadecimal"
-    NotADiagnostic _ err -> "a line holds no diagnostic that this wmonad reads: " <> show err
+    NotHex number bad -> lineWords number <> " " <> badHexWords bad
+    NotADiagnostic number err ->
+        lineWords number
+            <> " holds no diagnostic that this wmonad reads, since "
+            <> decodeWords err
+  where
+    lineWords :: Int -> String
+    lineWords number = "line " <> show number <> " of the report"
+    badHexWords :: BadHex -> String
+    badHexWords = \case
+        NotHexPair{} -> "holds a character that is not a hexadecimal digit"
+        OddDigits{} -> "has an odd count of hexadecimal digits"
+    decodeWords :: DecodeError -> String
+    decodeWords = \case
+        NotCbor{} -> "its bytes are not the CBOR of a diagnostic"
+        Refused{} -> "its diagnostic breaks the schema's rules"
+        MapKeyTwice -> "its diagnostic holds a key twice"
+        Trailing{} -> "more bytes follow its diagnostic"
 
 {- | Each diagnostic that the report's text holds, a line each, in its
 order, or why a line of it cannot be read.
 -}
 readCheckReport :: String -> Either Unreadable [Diagnostic]
-readCheckReport = traverse readLine . lines
+readCheckReport = traverse readLine . zip [1 ..] . lines
   where
-    readLine :: String -> Either Unreadable Diagnostic
-    readLine line = do
-        bytes <- either (Left . NotHex line) Right (parseHex (dropWhileEnd isSpace line))
-        either (Left . NotADiagnostic line) Right (fromBytes bytes)
+    readLine :: (Int, String) -> Either Unreadable Diagnostic
+    readLine (number, line) = do
+        bytes <- either (Left . NotHex number) Right (parseHex (dropWhileEnd isSpace line))
+        either (Left . NotADiagnostic number) Right (fromBytes bytes)
