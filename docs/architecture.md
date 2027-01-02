@@ -845,11 +845,14 @@ events. So its first `ManageStart` is a full snapshot, sent through the
 same code.
 
 The WM saves one state with the compositor: its model's tags, orders,
-focus, views and per-tag layouts, as opaque bytes the compositor never
-reads. It sends the state with a `ManageFinish` when the state changes.
+focus, views, per-tag layouts and floats, as opaque bytes the compositor
+never reads. It sends the state with a `ManageFinish` when the state changes.
 The compositor keeps the newest one and hands it to the next WM in its
-first `ManageStart`, after the snapshot's events. So state survives mod+q
-and crashes with no state file. There are no per-window states: the WM
+first `ManageStart`, after the snapshot's events. So state survives
+mod+q and crashes with no state file. A window whose output is gone
+lands again as a new window does. A float among them floats on the
+output it lands on, placed as a float moved to another output is
+(section 5.2). There are no per-window states: the WM
 drops a closed window from its own state.
 
 The state is at most the schema's state cap, a per-major option beside
@@ -1229,10 +1232,12 @@ is read with no pass over every window. The index is the only second
 copy of a stored fact, and one module alone builds it.
 
 A window that opens while no output shows a tag is not placed but waits
-(ADR 0033). It stores only the order it opened in, and it lands as a new
+(ADR 0033). It stores the order it opened in, and it lands as a new
 window does once an output connects. So no window is lost, and once the
 unplug policy (#91) handles outputs going away, a KVM switch that takes
-every output away loses none either.
+every output away loses none either. A window that a restart finds no
+output for waits too. One that floated also stores where it floats, so
+it floats again on the output it lands on (section 4.4).
 
 ```haskell
 -- The stored shape, private to the core.
@@ -1243,10 +1248,15 @@ data Window = Window
     }
 data Placement
     = Placed !Home
-    | Waiting !Integer -- no output yet; the lowest opened first
+    | Waiting !Integer !(Maybe FloatPlace) -- no output yet; the lowest opened first
 data Home = Home
     { homeOutput :: !OutputId -- the home output of all its tags
     , homeSpots :: !Spots -- a Spot per TagName, never empty
+    , homeFloat :: !(Maybe FloatPlace) -- Nothing while its layout places it
+    }
+data FloatPlace = FloatPlace
+    { floatRect :: !FloatRect -- its middle as a part of its output, its size
+    , floatRaisedAt :: !Integer -- the highest of all floats lies on top
     }
 data Spot = Spot
     { spotRank :: !Integer -- lower comes first on the tag
@@ -1298,9 +1308,10 @@ picks among the shown windows in the order the output shows them, below.
 A tag action, a shown tag leaving the view, removes a group and reflows
 the layout, so position decides: `configRefocus`, a named choice
 (ADR 0015), picks. Its pick is given where
-the focused window was and every window the output still shows, where
-each is now. The default, `refocusUnder`, takes the window now under the
-middle of where the focused one was, so the focus stays where the user
+the focused window was, every window the output still shows, where
+each is now, and which of them lie over others. The default,
+`refocusUnder`, takes the window now under the middle of where the
+focused one was, the one on top there, so the focus stays where the user
 looks. `refocusNearest` takes the window whose middle is nearest that
 point. When the pointed tag leaves and no window is shown, the output
 points at its first shown tag.
@@ -1325,8 +1336,8 @@ as xmonad's defaults do (#47 comment 8085519107). The candidates are the
 windows every output shows, the outputs in `configOutputOrder` and each
 one's windows in the order it shows them. These rules are fixed:
 
-- A stacked output offers only its top window, because the others
-  cannot be seen.
+- A stacked output offers only its top tiled window and its floats,
+  because the others cannot be seen.
 - The focus never goes on from one edge of the screens to the other,
   as in `Navigation2D`.
 - With no focused window, the focus steps to the output in the heading,
@@ -1391,11 +1402,60 @@ tags, for scratchpads and sticky windows (#112).
   master are per tag. Swapping a shared window into master on one tag
   leaves its other tags alone.
 - Floating, fullscreen, maximized and minimized are states of the window,
-  because a Wayland window has one size and state. The per-tag float
-  layer is a derived view. Floats sit outside the orders, so focus never
-  lands on them by accident. These states are planned: floating and
-  fullscreen with #48 (M1), maximize with #104 (M4b) and minimize with
-  #126 (M7).
+  because a Wayland window has one size and state. Floating is built
+  (#48). Fullscreen is planned with #48 (M1), maximize with #104 (M4b)
+  and minimize with #126 (M7).
+- A floating window, a float for short, stores its place once: where its
+  middle is, as a part of its home output's width and height, and its
+  size. It also
+  stores when it was last raised, as a sequence number. It keeps its tags
+  and its place in each tag's order, so a window list can show it there,
+  and it sinks back to that place (#48 comment 8291003647). Sinking a
+  float leaves the focus where it is, which is fixed: the window stays
+  shown, so the focus rule has no reason to move it. Its layout
+  leaves it out. So each output's float layer is a derived view: the
+  floats it shows.
+- The focus actions come in two sets, as the owner ruled on #48. One
+  goes through every window an output shows, tiled and floating, each
+  float at its place in the order. The stock bindings are to use it
+  (#51). The other set goes through one layer alone: the tiled windows,
+  or the floats. A step through one layer goes from the focused window's
+  place in the shown order, also from a window of the other layer. It
+  lands where a step through every shown window would land after it skips
+  the other layer's windows. This is fixed, because a cycling step goes
+  through the windows as the output shows them (#47 comment 8240214175).
+  Directional focus reaches a float by the rectangle it shows in.
+- A move or a swap trades places across a tag's whole order, floats
+  included, because a window list shows that order. The owner ruled so
+  on #48: "doesn't a move or swap change the position in window list,
+  which users can see?" (comment 8294229668). So a tiled window can
+  trade places with a float beside it.
+- Floating a window gives it the focus and puts it above every other
+  float, as the owner ruled on #48: "yes, new floats appearing behind
+  existing floats can be problematic UX, esp stuff like dialogs for a
+  floating window". Floating a hidden window raises it without the
+  focus, which is fixed: the focus is only on shown windows. Once its tag
+  shows, it lies above the floats raised before it, but under the
+  focused float, which stays on top by default (section 5.3).
+- The rectangle that a tiled window takes when it floats is a named
+  choice (ADR 0015), as #48 states. Its default is the size the window's
+  program last asked for, and its other choice keeps the window's tiled
+  place and size. Only the tiled rectangle is built until #596 keeps the
+  requested size.
+- Where a float shows is worked out from its stored place and its
+  output's rectangle. So a move to another output, or an output that
+  changes its size, never leaves it off the screen. On each axis along
+  which it fits, its middle goes to the same part of the output, and then
+  it moves the least distance that shows all of it. So a float in the
+  middle of one output is in the middle of any other, as the owner ruled
+  on #48: "proportional prob makes most sense, so centered is still
+  centered no matter the target output size?", then "yeah if easy"
+  (comment 8294229668). Along an axis where it is longer than its output, it
+  keeps its size, because a program with a minimum or a fixed size can
+  break when it shrinks. There `configFloatOversize` says where it goes.
+  The default, `OversizeFromMiddle`, puts its near edge at the output's
+  middle, so it does not cover the whole tiled layer.
+  `OversizeFromEdge` puts it at the output's near edge.
 - A tag belongs to an output (ADR 0025). Its identity is its home output
   (one monitor) plus its name. So `www` on the left output and `www` on
   the right output are two tags.
@@ -1504,7 +1564,8 @@ so its caller can report why.
   one before, as xmonad does. `focusRecent` picks the window that had the
   focus most recently, as awesome does. When an
   output's focused window closes, the same choice passes that focus. It
-  picks as if one tag held every window the output shows, in their order.
+  picks as if one tag held every window the output shows, in their order
+  and by when each last had the focus on any of its shown tags.
   The window it picks takes the focus, and the output points at its tag.
   This is the window action's pick of the one rule for a focused window
   that is no longer shown (section 5.2, above): a close, a close on one
@@ -1613,7 +1674,54 @@ that stacks, the output's focused window is on top: `update` returns a
 raise command for it after it places the output's windows. This is
 fixed. With any other window on top, the focus would be on a window that
 cannot be seen. An output that shows a window always has a focused
-window, so a stacked output always has one on top.
+window, so a stacked output always has one on top. While a float has
+the focus, the tiled window on top is the one that had the focus last
+on any tag the output shows. So the focus numbers of one output's tags
+compare. A window that takes a tag's focus because the focused one left
+the tag takes the number of the one that left, since the user did not
+focus it.
+
+A layout places only the tiled windows. The floats always lie above
+them, as the owner ruled on #48: "yes floats always display above the
+tiling layer". They stack by when each was last raised, as #48 states,
+the one raised last on top.
+
+A float that takes an output's focus goes above every other float by
+default, for the stacking rule above: with another float on top, the
+focus would be on a window that cannot be seen. That holds for a focus
+step, directional focus, the pointer and any other action, and for a
+float that arrives with the focus from another output. It holds too
+when the focus moves to another output whose focused window stays the
+same. An example is the pointer going from one output's float to a
+float that reaches onto that output from its own. A float that takes
+the focus of an output the focus is not on goes up too, under the
+focused float. A change that moves no focus can still let another float
+lie above the focused one: another output's float raised, or a float
+that a view toggle shows. The focused float then goes back on top. A
+change that neither moves the focus nor lets another float cover it
+raises nothing, so the saved state stays as it was. A restart through
+the state the last WM saved keeps the floats as they lay before mod+q,
+except that a focused float another float covers goes back on top. The
+restart can change which window has the focus, as when a window closed
+while no WM ran, and a float it lands on another output keeps its old
+raise. The WM applies
+the raise after each event and each change an action makes. Whether it
+does is `configFocusRaise`, a config value (ADR 0015). The default is
+`RaiseOnFocus`. `KeepStacking` leaves the floats as they lie, because
+the owner "can see some workflows not wanting this, like floating gimp
+canvas w/ floating toolbars on top" (#48). A config cannot set it yet
+(#52).
+
+The compositor keeps one stack for all outputs, and a raise puts a
+window above the windows of every output. So after every output's
+geometries, `update` returns the raises of all outputs in one order,
+from the pure function `stackRaises`. Each output's tiled window on top
+in a layout that stacks comes first. Then come the floats of every
+output, the one raised longest ago first. A float that reaches onto
+another output so lies above that output's tiled windows too. Every
+answer holds the raises, because commands are absolute. So a window that
+the compositor maps on top as it opens goes back under the floats in the
+same answer.
 
 What the shipped layouts and their functions do is fixed, because it is
 the meaning of their names. Another shape is another layout, and a
@@ -1663,11 +1771,21 @@ places the windows:
 - `noBorders` on a layout in the config's list: none of its windows has
   a border, whatever the choice.
 
-A window is alone when its layout placed no other window. In a layout
-that stacks, every window counts as alone, because only the top one
-shows. This meaning is fixed: a choice that wants another sees the
-number of outputs and the fullscreen state beside it, and `noBorders`
-turns borders off for a layout.
+A window is alone when it is the only window its output shows, tiled or
+floating. In a layout that stacks, the top tiled window counts as the
+only tiled one, because only it shows. This meaning is fixed: a choice
+that wants another sees the number of outputs and the fullscreen state
+beside it, and `noBorders` turns borders off for a layout.
+
+A float's border follows the config's choice too, as the owner ruled
+on #48: "yes they are subject to the config same border rules". A float
+counts for "alone" too. So a tiled window under a float keeps its
+border, as the
+owner ruled on #48: "wouldn't a border here help so you could tell if
+the floating or sole tiled window was focused?", then "sure" (comment
+8294229668). `noBorders` on a layout turns off the borders of the
+windows that layout places, not a float's, because it is a modifier of
+the layout (ADR 0030).
 
 `update` returns a border command, on or off, after each placed
 window's geometry. The compositor draws no border until issue #58,

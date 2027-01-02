@@ -30,6 +30,7 @@ module WMonad.Core.Model.Outputs (
     FocusShownError (..),
     focusShown,
     windowBesideOn,
+    windowBesideAmong,
 
     -- * Reading them
     outputIds,
@@ -47,6 +48,7 @@ module WMonad.Core.Model.Outputs (
     byLastViewed,
     viewedIn,
     visibleIn,
+    windowsThrough,
 
     -- * The order of the outputs
     OutputPlace (..),
@@ -82,7 +84,7 @@ import WMonad.Core.Model.Choice (
     Connection (connectionFocus, connectionStart),
     NewOutput (NewOutput, newOutputId, newOutputTags),
     Refocus,
-    Refocusing (Refocusing, refocusingFrom, refocusingShown),
+    Refocusing (Refocusing, refocusingFrom, refocusingOnTop, refocusingShown),
     outputStartPick,
     refocusPick,
  )
@@ -163,13 +165,15 @@ data ViewToggleError
     deriving stock (Eq, Show)
 
 {- | Where an output places each window it shows in a model, in the order
-it shows them: the layouts' answer, which the model cannot work out
-itself.
+it shows them, and which of them lie over others: the layouts' answer
+and the stacking, which the model cannot work out itself.
 -}
 type Placing :: Type
-newtype Placing = Placing
+data Placing = Placing
     { placingOn :: OutputId -> Model -> [(WindowId, Rect)]
     -- ^ Each window the output shows, with its rectangle.
+    , placingOnTop :: OutputId -> Model -> [(WindowId, Rect)]
+    -- ^ The windows the output shows that lie over others, the topmost first, each with its rectangle.
     }
 
 {- | What a view toggle needs to move an output's focus when the tag the
@@ -226,7 +230,7 @@ viewToggle hiding tag model = case Map.lookup output (modelOutputs model) of
             | w `elem` visibleIn order output after -> keep w after
             | Just from <- lookup w (placed model)
             , Just shown <- NonEmpty.nonEmpty (placed after) ->
-                fromMaybe after (focusShownOn order output (refocusPick (hidingRefocus hiding) Refocusing{refocusingFrom = from, refocusingShown = shown}) after)
+                fromMaybe after (focusShownOn order output (refocusPick (hidingRefocus hiding) Refocusing{refocusingFrom = from, refocusingShown = shown, refocusingOnTop = placingOnTop (hidingPlacing hiding) output after}) after)
         _ -> after
 
 {- | An output's focused window: the focus of the tag it points at, or,
@@ -314,10 +318,19 @@ window, or if the stepping picks no window. A step never lands on the
 focused window.
 -}
 windowBesideOn :: ViewOrder -> Stepping -> Direction -> OutputId -> Model -> Maybe WindowId
-windowBesideOn order stepping direction output model = do
+windowBesideOn = windowBesideAmong (const True)
+
+{- | 'windowBesideOn' among the shown windows that the test keeps. The step
+goes from the focused window's place in the order the output shows its
+windows, whether or not the test keeps the focused window, and skips the
+windows that the test does not keep. So it lands where a step through
+every shown window would land after those windows are skipped.
+-}
+windowBesideAmong :: (WindowId -> Bool) -> ViewOrder -> Stepping -> Direction -> OutputId -> Model -> Maybe WindowId
+windowBesideAmong keep order stepping direction output model = do
     focused <- outputFocus order output model
     let (before, after) = drop 1 <$> break (== focused) (visibleIn order output model)
-    steppingPick stepping (stepsFrom direction (const True) before after)
+    steppingPick stepping (stepsFrom direction (const True) (filter keep before) (filter keep after))
 
 -- | The connected outputs, in the order of the ids.
 outputIds :: Model -> [OutputId]
@@ -473,7 +486,14 @@ viewedIn order output model = call (ChoiceSubject ViewOrderChoice (viewOrderName
 
 -- | The windows an output shows, its viewed tags taken in a 'ViewOrder'.
 visibleIn :: ViewOrder -> OutputId -> Model -> [WindowId]
-visibleIn order output model = nub (concatMap (`tagWindows` model) (viewedIn order output model))
+visibleIn = windowsThrough tagWindows
+
+{- | The windows of an output's viewed tags, taken in a 'ViewOrder', that a
+read of one tag's windows gives. A window on two viewed tags appears
+once, at its place on the first.
+-}
+windowsThrough :: (TagId -> Model -> [WindowId]) -> ViewOrder -> OutputId -> Model -> [WindowId]
+windowsThrough readTag order output model = nub (concatMap (`readTag` model) (viewedIn order output model))
 
 {- | The output with the focus: the connected output that got it last.
 There is none only while no output is connected.

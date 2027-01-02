@@ -13,6 +13,8 @@ import Data.Either (fromRight)
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Ratio ((%))
+import Data.Text (Text)
 import GHC.Stack (HasCallStack)
 import Hedgehog (Property, cover, forAll, property, (===))
 import Numeric.Natural (Natural)
@@ -22,11 +24,13 @@ import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 import WMonad.Core
 import WMonad.Core.Layout
-import WMonad.Core.Log (Filter (Filter), Level (Warn), LogRecord (recordLevel, recordTarget), Threshold (Through), runLogW, targetText)
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (recordFields, recordLevel, recordMessage, recordTarget), LogW, Threshold (Through), Value (TextValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Model
 import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
+import WMonad.Core.Model.Stored (FloatPlace (FloatPlace, floatRaisedAt, floatRect))
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId)
+import WMonad.Core.Stacking (FloatRect (FloatRect, floatCenter, floatHeight, floatWidth))
 import WMonad.Protocol.Generated.Session qualified as S
 import WMonad.Protocol.Generated.Windows qualified as W
 import WMonad.Test
@@ -44,6 +48,10 @@ tests =
         , testProperty "with 50 windows opening during the restart, every window from before keeps its tags and order" crowdedRoundTrip
         , testCase "a state of another version, or of no version, is refused" refused
         , testCase "version 1 points each output at its first shown tag, and version 2 where it pointed" pointedVersions
+        , testCase "version 3 keeps where a window floats, and version 2 gives every window the tiled layer" floatVersions
+        , testCase "a float's size is read where it fits an Int and its middle where it lies on its output, and each is refused where it does not" floatSizeBounds
+        , testCase "a float whose output is gone floats on the output it lands on, its middle at the same part of it" floatLandsElsewhere
+        , testCase "a float restored while no output is connected waits as a float, and floats on the output it lands on" floatWaitsToLand
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
         , testCase "a tag's layout moves by its name to its place in the new list" layoutsByName
         , testCase "the output the state focused keeps the focus over one that connected during the restart" focusKept
@@ -74,7 +82,7 @@ snapshotOf model = foldl opening outputsOnly (windowIds model)
 
 -- | The model restored from its own saved state onto @snapshot@.
 restoredOnto :: Model -> Model -> Model
-restoredOnto snapshot model = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names model))) snapshot
+restoredOnto snapshot model = unlogged $ restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names model))) snapshot
 
 -- | Whether a window is placed on an output that is connected.
 home :: Model -> WindowId -> Bool
@@ -98,6 +106,7 @@ roundTrip = property $ do
         let back = restoredOnto (snapshotOf model) model
         observe back === observe model
         kept back === kept model
+        floatsOf back === floatsOf model
 
 othersLand :: Property
 othersLand = property $ do
@@ -128,7 +137,12 @@ crowdedRoundTrip = property $ do
             before = filter (`elem` windowIds model)
         length (windowIds back) === length (windowIds model) + 50
         for_ (windowIds model) $ \w -> tagsOf w back === tagsOf w model
+        for_ (windowIds model) $ \w -> floatPlaceOf w back === floatPlaceOf w model
         for_ tagsShown $ \t -> fmap before (windowsOn t back) === windowsOn t model
+
+-- | Where each window floats, if it floats.
+floatsOf :: Model -> [(WindowId, Maybe FloatPlace)]
+floatsOf model = [(w, floatPlaceOf w model) | w <- windowIds model]
 
 -- | Windows 3, 1 and 2 opened in that order on @term@, each the master as it opened.
 openedOutOfOrder :: Model
@@ -149,10 +163,10 @@ underLoad = do
 
 refused :: Assertion
 refused = do
-    -- In CBOR, an array of one value, 3: a state whose version is 3.
-    assertLeft "a state of version 3" (readSaved (ByteString.pack [0x81, 0x03])) >>= (@?= UnknownVersion 3)
+    -- In CBOR, an array of one value, 4: a state whose version is 4.
+    assertLeft "a state of version 4" (readSaved (ByteString.pack [0x81, 0x04])) >>= (@?= UnknownVersion 4)
     -- One with more values after its version, as a real later state has, is of that version too.
-    assertLeft "a longer state of version 3" (readSaved (ByteString.pack [0x83, 0x03, 0x00, 0x00])) >>= (@?= UnknownVersion 3)
+    assertLeft "a longer state of version 4" (readSaved (ByteString.pack [0x83, 0x04, 0x00, 0x00])) >>= (@?= UnknownVersion 4)
     assertLeft "bytes that are no state" (readSaved "not a state") >>= assertMatch_ "an unreadable state" unreadable
     let whole = saveModel names base
     assertLeft "a state cut short" (readSaved (ByteString.take (ByteString.length whole - 1) whole)) >>= assertMatch_ "an unreadable state" unreadable
@@ -176,7 +190,7 @@ versionTwo pointedHex = unhex ("8702" <> beforeOutputs <> "8184646c6566740082826
 pointedVersions :: Assertion
 pointedVersions = do
     let snapshot = snapshotOf base
-        restoring bytes = restoreSaved defaultArrival landFirstViewed byShownOrder names <$> readSaved bytes <*> pure snapshot
+        restoring bytes = unlogged <$> (restoreSaved defaultArrival landFirstViewed byShownOrder names <$> readSaved bytes <*> pure snapshot)
     one <- assertRight "the state of version 1" (restoring (unhex ("8701" <> beforeOutputs <> versionOneOutputs <> afterOutputs)))
     viewedOn left one @?= [wwwTag, termTag]
     pointedOn left one @?= Just wwwTag
@@ -185,6 +199,38 @@ pointedVersions = do
     viewedOn left two @?= [wwwTag, termTag]
     pointedOn left two @?= Just termTag
     assertLeft "a state of version 2 that points at a tag the output does not show" (readSaved (versionTwo "6567686f7374")) >>= assertMatch_ "an unreadable state" unreadable
+
+{- | The state that the WM of version 3 saves for the state of 'versionTwo'
+that points at @term@, with window 1 floating with its middle a twelfth
+of the way across its output and a ninth of the way down, 300 wide and
+200 high, raised at 0, in CBOR. A placed window holds a
+fourth value in version 3: none or one float.
+-}
+versionThreeFloating :: ByteString.ByteString
+versionThreeFloating = versionThreeWidth "19012c"
+
+-- | The state of 'versionThreeFloating' with the float's width written as this CBOR value.
+versionThreeWidth :: String -> ByteString.ByteString
+versionThreeWidth = versionThreeFloat "82010c"
+
+{- | The state of 'versionThreeFloating' with the part of the way across
+its output that the float's middle lies at, and its width, written as
+these CBOR values.
+-}
+versionThreeFloat :: String -> String -> ByteString.ByteString
+versionThreeFloat acrossHex widthHex = unhex ("8703" <> "8182018401646c6566748183647465726d0000" <> "8185" <> acrossHex <> "820109" <> widthHex <> "18c800" <> "8282646c656674647465726d82646c65667463777777" <> "8184646c656674008282647465726d01826377777700" <> "647465726d" <> afterOutputs)
+
+floatVersions :: Assertion
+floatVersions = do
+    let snapshot = snapshotOf base
+        restoring bytes = unlogged <$> (restoreSaved defaultArrival landFirstViewed byShownOrder names <$> readSaved bytes <*> pure snapshot)
+    two <- assertRight "the state of version 2 that points at term" (restoring (versionTwo "647465726d"))
+    layerOf (window 1) two @?= Just TiledLayer
+    three <- assertRight "the state of version 3 with window 1 floating" (restoring versionThreeFloating)
+    floatPlaceOf (window 1) three @?= Just FloatPlace{floatRect = FloatRect{floatCenter = Fractions{fractionAcross = 1 % 12, fractionDown = 1 % 9}, floatWidth = 300, floatHeight = 200}, floatRaisedAt = 0}
+    windowsOn termTag three @?= Just [window 1]
+    -- The encoding of version 3 is pinned: the restored model saves the same bytes.
+    saveModel names three @?= versionThreeFloating
 
 -- | A state that cannot be read.
 unreadable :: Matching SavedError ()
@@ -207,7 +253,7 @@ layoutsByName = do
     let layouts = tall :| [mirror tall, full]
         oldNames = map layoutNames (NonEmpty.toList layouts)
         onFull = valid (stepTagLayout stepWrapping Backward layouts termTag base)
-        moved newList = layoutPlaceOn termTag (restoreSaved defaultArrival landFirstViewed byShownOrder (map layoutNames newList) (valid (readSaved (saveModel oldNames onFull))) (snapshotOf onFull))
+        moved newList = layoutPlaceOn termTag (unlogged $ restoreSaved defaultArrival landFirstViewed byShownOrder (map layoutNames newList) (valid (readSaved (saveModel oldNames onFull))) (snapshotOf onFull))
     layoutPlaceOn termTag onFull @?= 2
     -- The same list keeps the place.
     moved [tall, mirror tall, full] @?= 2
@@ -220,7 +266,7 @@ layoutsByName = do
     let twice = tall :| [full, full]
         onSecondFull = valid (stepTagLayout stepWrapping Backward twice termTag base)
     layoutPlaceOn termTag onSecondFull @?= 2
-    layoutPlaceOn termTag (restoreSaved defaultArrival landFirstViewed byShownOrder (map layoutNames (NonEmpty.toList twice)) (valid (readSaved (saveModel (map layoutNames (NonEmpty.toList twice)) onSecondFull))) (snapshotOf onSecondFull)) @?= 2
+    layoutPlaceOn termTag (unlogged $ restoreSaved defaultArrival landFirstViewed byShownOrder (map layoutNames (NonEmpty.toList twice)) (valid (readSaved (saveModel (map layoutNames (NonEmpty.toList twice)) onSecondFull))) (snapshotOf onSecondFull)) @?= 2
 
 focusKept :: Assertion
 focusKept = do
@@ -275,3 +321,73 @@ handedOnUnderLoad = do
   where
     placed answer = [W.setGeometryWindow geometry | S.CommandSetGeometry geometry <- answer]
     three = filter (`elem` [1, 2, 3]) . placed
+
+floatSizeBounds :: Assertion
+floatSizeBounds = do
+    -- In CBOR, 1b and eight bytes is a number of 64 bits: the largest Int, and one above it.
+    widest <- assertRight "the state with the largest width an Int holds" (readSaved (versionThreeWidth "1b7fffffffffffffff"))
+    fmap (floatWidth . floatRect) (floatPlaceOf (window 1) (unlogged $ restoreSaved defaultArrival landFirstViewed byShownOrder names widest (snapshotOf base))) @?= Just maxBound
+    assertLeft "the state with a width one above the largest Int" (readSaved (versionThreeWidth "1b8000000000000000")) >>= assertMatch_ "an unreadable state" unreadable
+    -- In CBOR, 820101 is the part 1 / 1, 820302 is 3 / 2 and 822002 is -1 / 2: a part of an output is from 0 to 1.
+    assertRight_ "the state whose float's middle lies at the output's far edge" (readSaved (versionThreeFloat "820101" "19012c"))
+    assertLeft "the state whose float's middle lies past the output's far edge" (readSaved (versionThreeFloat "820302" "19012c")) >>= assertMatch_ "an unreadable state" unreadable
+    assertLeft "the state whose float's middle lies before the output's near edge" (readSaved (versionThreeFloat "822002" "19012c")) >>= assertMatch_ "an unreadable state" unreadable
+
+{- | Where window 2 floats in 'floatingOnRight': its middle three quarters
+across its output and a third down, and 300 by 200.
+-}
+rightFloat :: FloatRect
+rightFloat = FloatRect{floatCenter = Fractions{fractionAcross = 3 % 4, fractionDown = 1 % 3}, floatWidth = 300, floatHeight = 200}
+
+-- | The fixed model with a right output beside it, and window 2 on that output's @term@, floating at 'rightFloat'.
+floatingOnRight :: Model
+floatingOnRight = valid (unlogged (floatWindow byShownOrder rightFloat (window 2) withRight))
+  where
+    withRight = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) (connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 800 600) base))
+
+floatLandsElsewhere :: Assertion
+floatLandsElsewhere = do
+    let
+        -- The right output is gone after the restart: the snapshot holds the left output and both windows.
+        snapshot = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floatingOnRight)) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [window 1, window 2]
+        restoringOnto = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names floatingOnRight)))
+        debugFacts :: LogW Model -> [(Level, Text, [Field])]
+        debugFacts = map recordFacts . snd . runLogW (Filter (Through Debug) [])
+    tagsOf (window 2) (unlogged (restoringOnto snapshot)) @?= Just (termTag :| [])
+    -- It floats there, its middle at the same part of the left output, with one debug record.
+    fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto snapshot))) @?= Just rightFloat
+    debugFacts (restoringOnto snapshot) @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])]
+    map recordMessage (snd (runLogW (Filter (Through Debug) []) (restoringOnto snapshot))) @?= ["a floating window whose output is gone lands on another output and keeps its middle at the same part of it"]
+    -- Positive control: a float whose output is still connected comes back where it was, with no record.
+    fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto (snapshotOf floatingOnRight)))) @?= Just rightFloat
+    debugFacts (restoringOnto (snapshotOf floatingOnRight)) @?= []
+
+{- | Window 2 floats on the right output, and no output is connected after
+two restarts in a row, so both windows wait. Window 2 floats on the
+output that connects then, its middle at the same part of it, with one
+debug record, as a float moved there does.
+-}
+floatWaitsToLand :: Assertion
+floatWaitsToLand = do
+    let noOutput = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floatingOnRight)) emptyModel [window 1, window 2]
+        restart from = unlogged (restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names from))) noOutput)
+        -- The second restart saves the state of the model whose windows wait.
+        waiting = restart (restart floatingOnRight)
+        connecting = update defaultConfig{configLayouts = testLayouts, configTags = term :| [www]} (Event (Time 1) (OutputConnected left screen)) waiting
+        landed = fst (unlogged connecting)
+        aboutTwo = [facts | facts@(_, _, fields) <- map recordFacts (snd (runLogW (Filter (Through Debug) []) connecting)), Field "window" (WindowValue (window 2)) `elem` fields]
+    waitingWindows waiting @?= [window 1, window 2]
+    tagsOf (window 2) landed @?= Just (termTag :| [])
+    fmap floatRect (floatPlaceOf (window 2) landed) @?= Just rightFloat
+    aboutTwo @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])]
+    -- It may land on the output it floated on, so its record says it waited, not that its output is gone.
+    [recordMessage r | r <- snd (runLogW (Filter (Through Debug) []) connecting), Field "window" (WindowValue (window 2)) `elem` recordFields r] @?= ["a floating window that waited for an output lands on one and keeps its middle at the same part of it"]
+    -- Positive control: window 1, which never floated, lands tiled.
+    layerOf (window 1) landed @?= Just TiledLayer
+    -- A restart whose snapshot holds an output lands the waiting float there, with the same record.
+    let snapshot = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floatingOnRight)) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [window 1, window 2]
+        ontoOutput = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names waiting))) snapshot
+    fmap floatRect (floatPlaceOf (window 2) (unlogged ontoOutput)) @?= Just rightFloat
+    [recordMessage r | r <- snd (runLogW (Filter (Through Debug) []) ontoOutput), Field "window" (WindowValue (window 2)) `elem` recordFields r] @?= ["a floating window that waited for an output lands on one and keeps its middle at the same part of it"]
+    -- A move to a tag of a connected output places it too, and it floats there.
+    fmap (fmap floatRect . floatPlaceOf (window 2)) (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder termTag (window 2) (connectOutput defaultConnection (term :| [www]) left screen waiting))) @?= Right (Just rightFloat)

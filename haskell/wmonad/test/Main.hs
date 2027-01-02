@@ -9,6 +9,7 @@ import CoreTest qualified
 import CycleTimes qualified
 import FakeCompositorTest qualified
 import FaultsTest qualified
+import FloatTest qualified
 import FocusTest qualified
 import FrameTest qualified
 import FrontDoorTest qualified
@@ -60,6 +61,7 @@ main = do
                     , LayoutTest.tests
                     , LayoutCommandsTest.tests
                     , FocusTest.tests
+                    , FloatTest.tests
                     , PointerTest.tests
                     , LogTest.tests
                     , LogQueueTest.tests

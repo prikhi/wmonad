@@ -29,7 +29,7 @@ import WMonad.Core.Budget (FaultBudgetError (FaultBudgetNoFailures, FaultBudgetN
 import WMonad.Core.ChoiceName (mkChoiceName)
 import WMonad.Core.ConfigCode (Blame (Blame, blameLocation, blameSlot, blameSubject), Blamed (blamedBy), ChoiceKind (BordersChoice, FocusStyleChoice, RatioEdgeChoice), Slot (ChoiceSlot, LayoutSlot), StepTimeout (StepTimeout), Subject (ChoiceSubject, LayoutSubject), timedOut)
 import WMonad.Core.Layout (Framing (Framing, framingAlone, framingFullscreen, framingOutputs), Layout, Rect (Rect), Shape (Tiles), arrange, borders, bordersName, bordersPick, layout, mkLayoutName, named, smartBorders)
-import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (LogRecord, recordFields, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
+import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug, Warn), LogRecord (LogRecord, recordLevel, recordMessage, recordTarget), Threshold (Off, Through), Value (TextValue, UIntValue, WindowValue), runLogW, targetText)
 import WMonad.Core.Log qualified as CoreLog
 import WMonad.Core.Model (emptyModel)
 import WMonad.Core.Model.Tag (TagId (TagId, tagName, tagOutput))
@@ -54,7 +54,7 @@ import WMonad.Runtime.Manage (Gated (gatedKept, gatedLogged), ServeEnd (BadFrame
 import WMonad.Runtime.Run (chunkBudget, replySlots)
 import WMonad.Runtime.Socket (Chunks, newChunks, newReplies, offerChunk, repliesQueue, runQueuedSocket, runScriptedSocket, runScriptedSocketWithRoom)
 import WMonad.Runtime.StepTimer (Budgeted (Ended, PastBudget), budgetMicros, runStepsAs, runStepsScripted, runStepsTaking, withinBudget)
-import WMonad.Test (blamedOf, firstTagOf, madeAt, outputNamed, plainProps, runUnlogged, tagNamed, tiling, valid, window)
+import WMonad.Test (blamedOf, firstTagOf, madeAt, outputNamed, plainProps, recordFacts, runUnlogged, tagNamed, tiling, valid, window)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeCompositor (WmFrame (WmBatch, WmFinish), wmFrame)
 import WMonad.Test.Model (withBordersPick)
@@ -176,16 +176,16 @@ newtype Dated = Dated
 instance Since Dated where
     since = datedSince
 
--- | A log record as its level, target, message and fields.
-whole :: LogRecord -> (Level, Text.Text, Text.Text, [Field])
-whole record = (recordLevel record, targetText (recordTarget record), recordMessage record, recordFields record)
+-- | A log record as its level, target and fields, and its message.
+whole :: LogRecord -> ((Level, Text.Text, [Field]), Text.Text)
+whole record = (recordFacts record, recordMessage record)
 
 gateValuesLogsOnce :: Assertion
 gateValuesLogsOnce = do
     let (gated, made) = runLogW warnFilter (gateValues 0 False [word, number, word])
     gatedKept gated @?= [number]
     gatedLogged gated @?= True
-    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
+    map whole made @?= [((Warn, "wm.runtime", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)]), "the compositor's protocol version lacks a value the WM made; it is not sent")]
 
 gateValuesLogsNoSecond :: Assertion
 gateValuesLogsNoSecond = do
@@ -220,7 +220,7 @@ gateValuesSingleWithheld = do
     let (gated, made) = runLogW warnFilter (gateValues 0 False [word])
     gatedKept gated @?= []
     gatedLogged gated @?= True
-    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
+    map whole made @?= [((Warn, "wm.runtime", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)]), "the compositor's protocol version lacks a value the WM made; it is not sent")]
 
 gateValuesKeepsLogged :: Assertion
 gateValuesKeepsLogged = do
@@ -236,7 +236,7 @@ gateValuesHighestSince = do
     let (gated, made) = runLogW warnFilter (gateValues 1 False [Dated 2, Dated 0, Dated 5, Dated 3])
     gatedKept gated @?= [Dated 0]
     gatedLogged gated @?= True
-    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 5), Field "agreed" (UIntValue 1)])]
+    map whole made @?= [((Warn, "wm.runtime", [Field "since" (UIntValue 5), Field "agreed" (UIntValue 1)]), "the compositor's protocol version lacks a value the WM made; it is not sent")]
 
 gateValuesKeepsInputOrder :: Assertion
 gateValuesKeepsInputOrder = do
@@ -245,7 +245,7 @@ gateValuesKeepsInputOrder = do
     let (gated, made) = runLogW warnFilter (gateValues 0 False [ChoiceNumber 3, word, ChoiceNumber 1, word, ChoiceNumber 2])
     gatedKept gated @?= [ChoiceNumber 3, ChoiceNumber 1, ChoiceNumber 2]
     gatedLogged gated @?= True
-    map whole made @?= [(Warn, "wm.runtime", "the compositor's protocol version lacks a value the WM made; it is not sent", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)])]
+    map whole made @?= [((Warn, "wm.runtime", [Field "since" (UIntValue 1), Field "agreed" (UIntValue 0)]), "the compositor's protocol version lacks a value the WM made; it is not sent")]
 
 cycleOf :: Word -> Word -> [S.Event] -> ByteString
 cycleOf seq_ now events = encodeFrame (S.ManageStart (fromIntegral seq_) (fromIntegral now) events Nothing Nothing)

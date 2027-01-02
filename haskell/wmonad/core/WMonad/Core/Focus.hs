@@ -1,9 +1,11 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 {- | Focus actions. Directional focus gives the focus to the window that is
-nearest in a direction, from where the layouts put the windows on every
-output. A focus step gives it to the next window an output shows, in the
-order it shows them.
+nearest in a direction, from where the windows show on every output. A
+focus step gives it to the next window an output shows, in the order it
+shows them. Each action comes in two sets: one goes through every shown
+window, tiled and floating, and the other through the windows of one
+layer alone.
 
 Which window counts as nearest is a named choice (ADR 0015), a
 'Nearness', which the binding passes to 'focusToward'. The library's
@@ -30,7 +32,9 @@ module WMonad.Core.Focus (
 
     -- * The actions
     focusToward,
+    focusTowardIn,
     focusBeside,
+    focusBesideIn,
 ) where
 
 import Data.Foldable (for_, minimumBy)
@@ -42,7 +46,7 @@ import Data.Ord (comparing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Stack (HasCallStack, callStack)
-import WMonad.Core (Config (configOutputOrder, configViewOrder), Shown (shownFrames, shownRaised), shownOn)
+import WMonad.Core (Config (configOutputOrder, configViewOrder), Shown (shownFrames, shownLayers), shownOn)
 import WMonad.Core.Act (Act, getConfig, getModel, putModel)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn)
 import WMonad.Core.ConfigCode (ChoiceKind (NearnessChoice), ConfigCode, Subject (ChoiceSubject), call, configCode, forcedEach)
@@ -50,18 +54,22 @@ import WMonad.Core.Layout (Frame (frameRect), Point (Point, pointX, pointY), Rec
 import WMonad.Core.Log (Field (Field), Level (Warn), Value (TextValue), logWith, target)
 import WMonad.Core.Model (
     Direction,
+    Layer,
     Model,
     Stepping,
     focusOutput,
     focusShown,
     focusedOutput,
+    layerOf,
     outputFocus,
     outputsInOrder,
     rectOf,
+    windowBesideIn,
     windowBesideOn,
  )
 import WMonad.Core.Model.Tag (OutputId, outputIdText)
 import WMonad.Core.Model.Window (WindowId)
+import WMonad.Core.Stacking (Layers (layersFloats, layersTop))
 
 -- | A direction on the screens.
 type Heading :: Type
@@ -259,14 +267,27 @@ nearest score others = snd . minimumBy (comparing fst) <$> NonEmpty.nonEmpty [(s
 
 {- | Give the focus to the window that the 'Nearness' picks in the heading,
 among the windows that every output shows, from the focused output's
-focused window. In a layout that stacks, an output shows only its top
-window. The window takes the focus as 'focusShown' gives it, so its
-output points at a shown tag that holds it and takes the output focus. With no window focused, the focus steps to the output
+focused window. A floating window counts by the rectangle it shows in.
+In a layout that stacks, an output shows only its top tiled window and
+its floating windows. The window takes the focus as 'focusShown' gives
+it, so its output points at a shown tag that holds it and takes the
+output focus. With no window focused, the focus steps to the output
 that the 'Nearness' picks among the outputs instead. When it picks
 nothing, nothing changes.
 -}
 focusToward :: Nearness -> Heading -> Act ()
-focusToward choice heading = do
+focusToward = towardIn Nothing
+
+{- | 'focusToward' among the windows of one layer alone: the tiled windows
+or the floating ones. It starts from the focused window, which may be in
+the other layer.
+-}
+focusTowardIn :: Layer -> Nearness -> Heading -> Act ()
+focusTowardIn = towardIn . Just
+
+-- | 'focusToward' among the windows of the layer, or of both layers.
+towardIn :: Maybe Layer -> Nearness -> Heading -> Act ()
+towardIn layer choice heading = do
     config <- getConfig
     model <- getModel
     for_ (focusedOutput model) $ \output -> do
@@ -275,18 +296,19 @@ focusToward choice heading = do
             focused = do
                 w <- outputFocus (configViewOrder config) output model
                 find ((== (output, w)) . fst) windows
+            inLayer ((_, w), _) = maybe True (\wanted -> layerOf w model == Just wanted) layer
         case focused of
             Just (current, rect) ->
                 let (before, after) = drop 1 <$> break ((== current) . fst) windows
-                 in for_ (nearestToward choice heading rect before after) (giveFocus "focusToward" config model . snd)
+                 in for_ (nearestToward choice heading rect (filter inLayer before) (filter inLayer after)) (giveFocus "focusToward" config model . snd)
             Nothing -> for_ (rectOf output model) $ \rect -> do
                 let outputs = [(other, otherRect) | (other, otherRect, _) <- shown]
                     (before, after) = drop 1 <$> break ((== output) . fst) outputs
                 for_ (nearestToward choice heading rect before after) $ \other ->
                     onOutputs other (focusOutput other model)
   where
-    visible shown = case shownRaised shown of
-        Just top -> filter ((== top) . fst) (shownFrames shown)
+    visible shown = case layersTop (shownLayers shown) of
+        Just top -> filter (\(w, _) -> w == top || w `elem` map fst (layersFloats (shownLayers shown))) (shownFrames shown)
         Nothing -> shownFrames shown
 
 {- | Give the focus to a window that an output shows, and the output focus
@@ -300,15 +322,28 @@ giveFocus action config model w = either (refusedWindow . Text.pack . show) putM
 {- | Give the focus to the window one step from the focused output's
 focused window, in the order the output shows its windows, as the
 'Stepping' picks: the cycling of xmonad's @focusDown@ and @focusUp@. The
-output points at a shown tag that holds the window. An output with no
-focused window steps to its first or last shown window, as
-'windowBesideOn' says. When the stepping picks nothing, nothing changes.
+step goes through every window the output shows, tiled and floating,
+each floating window at its place in the order. The output points at a
+shown tag that holds the window. When the output has no focused window,
+or the stepping picks nothing, nothing changes.
 -}
 focusBeside :: Stepping -> Direction -> Act ()
 focusBeside stepping direction = do
     config <- getConfig
     model <- getModel
     for_ (focusedOutput model >>= \output -> windowBesideOn (configViewOrder config) stepping direction output model) (giveFocus "focusBeside" config model)
+
+{- | 'focusBeside' through the windows of one layer alone: the tiled
+windows or the floating ones, in the order the output shows them. The
+step goes from the focused window's place in that order, also from a
+window of the other layer. So it lands where 'focusBeside' would land
+after it skips the other layer's windows.
+-}
+focusBesideIn :: Layer -> Stepping -> Direction -> Act ()
+focusBesideIn layer stepping direction = do
+    config <- getConfig
+    model <- getModel
+    for_ (focusedOutput model >>= \output -> windowBesideIn layer (configViewOrder config) stepping direction output model) (giveFocus "focusBesideIn" config model)
 
 -- | Keep the model that an output focus gave, or log why it refused.
 onOutputs :: (Show e) => OutputId -> Either e Model -> Act ()

@@ -32,8 +32,10 @@ module WMonad.Core.Model.Base (
     modelOutputs,
     windowsOn,
     tagWindows,
+    tiledOn,
     focusOn,
     nextFocus,
+    unfocusedAt,
     viewedOn,
     pointedOn,
     aboveAll,
@@ -41,6 +43,7 @@ module WMonad.Core.Model.Base (
 
 import Data.Foldable (toList)
 import Data.List (sortOn)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Set qualified as Set
@@ -55,7 +58,7 @@ import WMonad.Core.Model.Stored (
     Output (outputViews),
     Placement (Placed),
     Window (Window, windowPlacement),
-    WindowGroup (ByFocus, ByRank),
+    WindowGroup (ByFocus, ByRank, ByTile),
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput))
 import WMonad.Core.Model.Window (WindowId)
@@ -118,6 +121,12 @@ windowsOn tag model
 tagWindows :: TagId -> Model -> [WindowId]
 tagWindows tag = map snd . IndexedMap.group (ByRank tag) . modelWindows
 
+{- | The windows on a tag that its layout places, master first: its order
+without the floating windows. None for a tag that does not exist.
+-}
+tiledOn :: TagId -> Model -> [WindowId]
+tiledOn tag = map snd . IndexedMap.group (ByTile tag) . modelWindows
+
 -- | The tags an output shows, the one with the lowest rank first.
 viewedOn :: OutputId -> Model -> [TagId]
 viewedOn output = maybe [] (map (TagId output . fst) . sortOn snd . toList . PointedMap.toList . outputViews) . Map.lookup output . modelOutputs
@@ -132,9 +141,30 @@ pointedOn output = fmap (TagId output . fst . PointedMap.pointed . outputViews) 
 aboveAll :: (Foldable f) => f Integer -> Integer
 aboveAll = foldl' (\highest n -> max highest (n + 1)) 0
 
--- | A sequence number above every window's on the tag: the window that takes it has the tag's focus.
+{- | A sequence number above every window's on each tag of the tag's
+output: the window that takes it has the tag's focus. So the numbers of
+one output's tags tell which window had the focus last on any of them.
+-}
 nextFocus :: TagId -> Model -> Integer
-nextFocus tag = maybe 0 ((+ 1) . fst) . IndexedMap.groupMax (ByFocus tag) . modelWindows
+nextFocus tag model = aboveAll (map snd (focusRanges (tagOutput tag) model))
+
+{- | A sequence number below every window's on each tag of the tag's
+output: a window that takes it had the focus before all of them.
+-}
+unfocusedAt :: TagId -> Model -> Integer
+unfocusedAt tag model = maybe 0 (subtract 1 . minimum) (NonEmpty.nonEmpty (map fst (focusRanges (tagOutput tag) model)))
+
+-- | The lowest and the highest focus number of each tag of the output that has a window.
+focusRanges :: OutputId -> Model -> [(Integer, Integer)]
+focusRanges output model =
+    [ (low, high)
+    | ByFocus tag <- Set.toList (IndexedMap.groups windows)
+    , tagOutput tag == output
+    , Just (low, _) <- [IndexedMap.groupMin (ByFocus tag) windows]
+    , Just (high, _) <- [IndexedMap.groupMax (ByFocus tag) windows]
+    ]
+  where
+    windows = modelWindows model
 
 -- | Change a window's spot on a tag. A window that is not on the tag stays as it is.
 onSpot :: WindowId -> TagId -> (Spot -> Spot) -> Model -> Model

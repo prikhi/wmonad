@@ -1,7 +1,8 @@
 {- | The window manager's model: windows, tags and outputs.
 
 A window has one or more tags, and each tag has its own window order
-(ADR 0010). A tag belongs to an output (ADR 0025). Only a window stores
+(ADR 0010). A floating window keeps its place in each of its tags'
+orders, and its layout leaves it out. A tag belongs to an output (ADR 0025). Only a window stores
 which tags it is on, and a tag's order and focus are read from its windows
 (ADR 0027), and an output's focus and views are stored once too
 (ADR 0028). The functions this module exports are the only way to build
@@ -28,6 +29,9 @@ module WMonad.Core.Model (
 
     -- * Windows on their tags
     module WMonad.Core.Model.Windows,
+
+    -- * Floating windows
+    module WMonad.Core.Model.Floats,
     windowsOn,
     focusOn,
 
@@ -57,7 +61,7 @@ import WMonad.Core.Model.Choice (
     OutputStart,
     Place,
     Refocus,
-    Refocusing (Refocusing, refocusingFrom, refocusingShown),
+    Refocusing (Refocusing, refocusingFrom, refocusingOnTop, refocusingShown),
     aboveFocus,
     atEnd,
     atMaster,
@@ -87,6 +91,21 @@ import WMonad.Core.Model.Choice (
     refocusPick,
     refocusUnder,
     startOnFirst,
+ )
+import WMonad.Core.Model.Floats (
+    FloatError (FloatFloats, FloatUnknownWindow, FloatWaiting),
+    Layer (FloatLayer, TiledLayer),
+    SinkError (SinkNotFloating, SinkUnknownWindow),
+    floatPlaceOf,
+    floatWindow,
+    floatsIn,
+    layerOf,
+    raiseFocused,
+    raiseWindow,
+    sinkWindow,
+    tiledIn,
+    uncoverFocused,
+    windowBesideIn,
  )
 import WMonad.Core.Model.Layouts (
     TagLayoutError (LayoutNoTag),
@@ -122,7 +141,7 @@ import WMonad.Core.Model.Outputs (
     Hiding (Hiding, hidingOrder, hidingPlacing, hidingRefocus),
     OutputOrder,
     OutputPlace (OutputPlace, placeOutput, placeRect),
-    Placing (Placing, placingOn),
+    Placing (Placing, placingOn, placingOnTop),
     ViewError (ViewNotConnected),
     ViewOrder,
     ViewToggleError (ViewToggleLastView, ViewToggleNotConnected),
@@ -153,6 +172,7 @@ import WMonad.Core.Model.Outputs (
     viewedIn,
     visibleIn,
     visibleOn,
+    windowBesideAmong,
     windowBesideOn,
  )
 import WMonad.Core.Model.Step (

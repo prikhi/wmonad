@@ -249,7 +249,7 @@ borderFlags :: Borders -> Int -> [Int] -> Layout -> Int -> [Bool]
 borderFlags choice outputs fullscreen layout n =
     map (frameBorder . snd) (arrangeFramed bordering layout half screen [1 .. n])
   where
-    bordering = Bordering{borderingChoice = choice, borderingOutputs = outputs, borderingFullscreen = (`elem` fullscreen)}
+    bordering = Bordering{borderingChoice = choice, borderingOutputs = outputs, borderingFullscreen = (`elem` fullscreen), borderingFloats = 0}
 
 bordersAlways :: IO ()
 bordersAlways = do
@@ -325,7 +325,7 @@ bordersKeepPlaces = property $ do
     outputs <- forAll (Gen.int (Range.linear 1 3))
     n <- forAll (Gen.int (Range.linear 0 12))
     fullscreen <- forAll (Gen.subsequence [1 .. n])
-    let bordering = Bordering{borderingChoice = choice, borderingOutputs = outputs, borderingFullscreen = (`elem` fullscreen)}
+    let bordering = Bordering{borderingChoice = choice, borderingOutputs = outputs, borderingFullscreen = (`elem` fullscreen), borderingFloats = 0}
         framed = arrangeFramed bordering layout params output [1 .. n]
         plain = arrangeFramed bordering{borderingChoice = alwaysBorders} (ifWider 0 layout layout) params output [1 .. n]
     let amongOthers = n > 1 && activeShape output layout == Tiles && all (frameBorder . snd) plain

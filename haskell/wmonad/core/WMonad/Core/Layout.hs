@@ -18,6 +18,7 @@ module WMonad.Core.Layout (
     rectMiddle,
     spanHolds,
     rectHolds,
+    Fractions (..),
 
     -- * Tiling parameters
     MasterRatio,
@@ -136,6 +137,18 @@ spanHolds lo size at = lo <= at && at <= lo + size
 -- | Whether a rectangle holds a point, its edges included.
 rectHolds :: Point -> Rect -> Bool
 rectHolds Point{pointX, pointY} Rect{rectX, rectY, rectWidth, rectHeight} = spanHolds rectX rectWidth pointX && spanHolds rectY rectHeight pointY
+
+{- | A part of a rectangle's width and a part of its height, each from 0
+to 1.
+-}
+type Fractions :: Type
+data Fractions = Fractions
+    { fractionAcross :: !Rational
+    -- ^ The part of the width.
+    , fractionDown :: !Rational
+    -- ^ The part of the height.
+    }
+    deriving stock (Eq, Show)
 
 -- | The share of the screen the master windows take, above 0 and below 1.
 type MasterRatio :: Type
@@ -420,17 +433,17 @@ leafRectsFor leaf tiling screen n = call (LayoutSubject (leafName leaf)) (leafRe
 window gets one rectangle.
 -}
 arrange :: Layout -> Tiling -> Rect -> [w] -> [(w, Rect)]
-arrange placing tiling screen = map (fmap frameRect) . arrangeFramed Bordering{borderingChoice = alwaysBorders, borderingOutputs = 1, borderingFullscreen = const False} placing tiling screen
+arrange placing tiling screen = map (fmap frameRect) . arrangeFramed Bordering{borderingChoice = alwaysBorders, borderingOutputs = 1, borderingFullscreen = const False, borderingFloats = 0} placing tiling screen
 
-{- | What a 'Borders' choice sees about one window as its layout places
-it.
+{- | What a 'Borders' choice sees about one window: a tiled window as its
+layout places it, or a floating window.
 -}
 type Framing :: Type
 data Framing = Framing
     { framingAlone :: !Bool
-    {- ^ Whether the window is alone on its output: its layout placed no
-    other window, or its layout stacks the windows, so only the top one
-    shows.
+    {- ^ Whether the window is alone on its output: the only window the
+    output shows, tiled or floating. A tiled window whose layout stacks
+    counts as the only tiled window, because only the top one shows.
     -}
     , framingOutputs :: !Int
     -- ^ How many outputs are connected.
@@ -439,9 +452,10 @@ data Framing = Framing
     }
     deriving stock (Eq, Show, Generic)
 
-{- | Which windows get a border: a named choice (ADR 0015). The compositor
-draws the border. A layout under 'noBorders' gives no window a border,
-whatever the choice.
+{- | Which windows get a border, the tiled and the floating ones: a named
+choice (ADR 0015). The compositor draws the border. A layout under
+'noBorders' gives none of its own windows a border, whatever the choice.
+A floating window is not its layout's, so the choice decides its border.
 -}
 type Borders :: Type
 data Borders = Borders
@@ -511,19 +525,21 @@ data Bordering w = Bordering
     -- ^ How many outputs are connected.
     , borderingFullscreen :: !(w -> Bool)
     -- ^ Whether a window is fullscreen.
+    , borderingFloats :: !Int
+    -- ^ How many floating windows the output shows above its layout's.
     }
 
 {- | Place the windows in a rectangle, as 'arrange' does, and decide each
-window's border. A window is alone when the layout placed no other window,
-or when the layout stacks its windows, because then only the one on top
-shows.
+window's border. A window is alone when the output shows no floating
+window and the layout placed no other window, or stacks its windows,
+because then only the one on top shows.
 -}
 arrangeFramed :: Bordering w -> Layout -> Tiling -> Rect -> [w] -> [(w, Frame)]
 arrangeFramed bordering placing tiling screen windows =
     [(window, Frame{frameRect = rect, frameBorder = bordered window}) | (window, rect) <- zip windows (leafRectsFor leaf tiling screen (length windows))]
   where
     leaf = active screen placing
-    alone = length windows == 1 || leafShape leaf == Stacks
+    alone = borderingFloats bordering == 0 && (length windows == 1 || leafShape leaf == Stacks)
     bordered window =
         leafBordered leaf
             && bordersPick (borderingChoice bordering) Framing{framingAlone = alone, framingOutputs = borderingOutputs bordering, framingFullscreen = borderingFullscreen bordering window}

@@ -288,6 +288,8 @@ data Refocusing w = Refocusing
     -- ^ Where the focused window was before its tag left the view.
     , refocusingShown :: NonEmpty (w, Rect)
     -- ^ The windows the output still shows, in the order it shows them, each with its rectangle now.
+    , refocusingOnTop :: [(w, Rect)]
+    -- ^ Those of them that lie over others, the topmost first: the floats by their raises, then a stacked layout's top window.
     }
 
 {- | Which window takes an output's focus when the tag it points at leaves
@@ -319,9 +321,10 @@ refocusPick :: Refocus -> Refocusing w -> w
 refocusPick choice refocusing = call (ChoiceSubject RefocusChoice (refocusName choice)) (refocusCode choice) (\(RefocusPick pick) -> pick refocusing)
 
 {- | The window whose rectangle now holds the middle of where the focused
-window was, edges included, so the focus stays where the user looks.
-Else the window whose middle is nearest to that point. Of two, the first
-in the order the output shows them.
+window was, edges included, so the focus stays where the user looks: of
+two there, the one that lies on top, else the first in the order the
+output shows them. Else the window whose middle is nearest to that
+point, the first of two as near.
 -}
 refocusUnder :: Refocus
 refocusUnder = refocus (builtIn "under") pick
@@ -329,7 +332,7 @@ refocusUnder = refocus (builtIn "under") pick
     pick :: Refocusing w -> w
     pick refocusing =
         let at = rectMiddle (refocusingFrom refocusing)
-         in case NonEmpty.filter (rectHolds at . snd) (refocusingShown refocusing) of
+         in case filter (rectHolds at . snd) (refocusingOnTop refocusing) <> NonEmpty.filter (rectHolds at . snd) (refocusingShown refocusing) of
                 (w, _) : _ -> w
                 [] -> nearestMiddle at (refocusingShown refocusing)
 

@@ -28,11 +28,15 @@ module WMonad.Test (
     runUnlogged,
     updateUnlogged,
 
+    -- * Log records
+    recordFacts,
+
     -- * Rectangles
     inside,
 
     -- * Generators
     genRect,
+    genFloatRect,
     genRatio,
     genTiling,
     genLayout,
@@ -57,10 +61,11 @@ import WMonad.Core (Config, Effect, Event, run, update)
 import WMonad.Core.Act (Act, Acted (actedModel), runAct)
 import WMonad.Core.ConfigCode (Blamed, blame)
 import WMonad.Core.Layout
-import WMonad.Core.Log (Filter (Filter), LogW, Threshold (Off), runLogW)
+import WMonad.Core.Log (Field, Filter (Filter), Level, LogRecord (recordFields, recordLevel, recordTarget), LogW, Threshold (Off), runLogW, targetText)
 import WMonad.Core.Model (Model)
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window
+import WMonad.Core.Stacking (FloatRect, floatRectIn)
 import WMonad.Test.Bytes (badHexMessage, parseHex)
 
 {- | The value a smart constructor or an operation gave, which the test
@@ -139,6 +144,12 @@ genRect =
         <*> Gen.int (Range.linear 0 8000)
         <*> Gen.int (Range.linear 0 8000)
 
+{- | Where a window floats: a window's rectangle on an output's, each from
+'genRect', so the middle is often off the output and held at its edge.
+-}
+genFloatRect :: Gen FloatRect
+genFloatRect = floatRectIn <$> genRect <*> genRect
+
 -- | A valid master ratio.
 genRatio :: Gen MasterRatio
 genRatio = Gen.mapMaybe masterRatio (toRational <$> Gen.double (Range.linearFrac 0 1))
@@ -193,3 +204,9 @@ runUnlogged config model = unlogged . run config model
 -- | The core's 'update', with every record held back.
 updateUnlogged :: Config -> Event -> Model -> (Model, [Effect])
 updateUnlogged config event = unlogged . update config event
+
+{- | A log record as the facts a test of it compares: its level, its
+target's text and its fields.
+-}
+recordFacts :: LogRecord -> (Level, Text, [Field])
+recordFacts record = (recordLevel record, targetText (recordTarget record), recordFields record)

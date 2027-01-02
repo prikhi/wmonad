@@ -5,7 +5,7 @@ window snapshot does not, which the compositor keeps across mod+q and
 hands to the next WM (@docs\/architecture.md@, section 4.4).
 
 The state holds each window's tags, its place in each tag's order and its
-focus there, the tags that exist, each output's focus, the tags it shows
+focus there, where it floats if it floats, the tags that exist, each output's focus, the tags it shows
 and the one of them it points at, what the layout commands set on each
 tag, when each tag was last viewed, and the names of the config's layouts. It does not hold what the
 snapshot brings again: each window's props and each output's rectangle.
@@ -13,9 +13,11 @@ snapshot brings again: each window's props and each output's rectangle.
 The state is CBOR, and its first value is its version, so a later WM can
 tell a state it cannot read. Encoding the same model gives the same
 bytes, so a WM can send its state only when it changed. This WM saves
-version 2 and reads versions 1 and 2. Version 1 has no pointed tag, so
+version 3 and reads versions 1 to 3. Version 1 has no pointed tag, so
 each output points at the first of the tags it shows, the one with the
-lowest rank.
+lowest rank. Versions 1 and 2 hold no floating window, so every window
+of theirs is tiled: version 3 adds where each floating window floats
+and when it was last raised, a waiting window's included.
 -}
 module WMonad.Core.Model.Saved (
     -- * The state
@@ -31,11 +33,11 @@ module WMonad.Core.Model.Saved (
     restoreSaved,
 ) where
 
-import Codec.CBOR.Decoding (Decoder, decodeInteger, decodeListLen, decodeListLenOf, decodeString, decodeWord, decodeWord64)
+import Codec.CBOR.Decoding (Decoder, decodeInt, decodeInteger, decodeListLen, decodeListLenOf, decodeString, decodeWord, decodeWord64)
 import Codec.CBOR.Encoding (Encoding, encodeInteger, encodeListLen, encodeString, encodeWord, encodeWord64)
 import Codec.CBOR.Read (deserialiseFromBytes)
 import Codec.CBOR.Write (toStrictByteString)
-import Control.Monad (replicateM, when)
+import Control.Monad (foldM, replicateM, when)
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Either (fromRight)
@@ -55,13 +57,15 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import WMonad.Core.IndexedMap qualified as IndexedMap
-import WMonad.Core.Layout (LayoutName, MasterRatio, countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
+import WMonad.Core.Layout (Fractions (Fractions, fractionAcross, fractionDown), LayoutName, MasterRatio, countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
+import WMonad.Core.Log (LogW)
 import WMonad.Core.Model.Base (Model (modelLayouts, modelTags, modelViewedAt), deleteWindow, modelOutputs, modelWindows, putOutput, putWindow, windowsOn)
 import WMonad.Core.Model.Choice (Arrival, Landing)
 import WMonad.Core.Model.Outputs (ViewOrder)
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Stored (
-    Home (Home, homeOutput, homeSpots),
+    FloatPlace (FloatPlace, floatRaisedAt, floatRect),
+    Home (Home, homeFloat, homeOutput, homeSpots),
     Output (outputFocusedAt, outputViews),
     OwnRatio (OwnRatio, ownHeld, ownRatio),
     Placement (Placed, Waiting),
@@ -71,11 +75,12 @@ import WMonad.Core.Model.Stored (
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, mkOutputId, mkTagName, outputIdText, tagNameText)
 import WMonad.Core.Model.Window (WindowId, windowIdFromWire, windowIdToWire)
-import WMonad.Core.Model.Windows (openWindow, propsOf, windowIds)
+import WMonad.Core.Model.Windows (LandedAfter (OutputGone, Waited), floatLanded, openWindow, propsOf, windowIds)
 import WMonad.Core.NonEmptyMap (NonEmptyMap)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Core.PointedMap (PointedMap)
 import WMonad.Core.PointedMap qualified as PointedMap
+import WMonad.Core.Stacking (FloatRect (FloatRect, floatCenter, floatHeight, floatWidth))
 
 -- | A state a WM saved, read back.
 type Saved :: Type
@@ -116,7 +121,7 @@ data SavedError
 
 -- | The version of the state this WM saves.
 savedVersion :: Word
-savedVersion = 2
+savedVersion = 3
 
 {- | The model's state, for the config whose layouts have these names in
 their list's order.
@@ -135,8 +140,10 @@ saveModel names model =
   where
     window (w, known) = encodeListLen 2 <> encodeWord64 (windowIdToWire w) <> placement (windowPlacement known)
     placement = \case
-        Waiting n -> encodeListLen 2 <> encodeWord 0 <> encodeInteger n
-        Placed home -> encodeListLen 3 <> encodeWord 1 <> encodeString (outputIdText (homeOutput home)) <> list spot (toList (NonEmptyMap.toList (homeSpots home)))
+        Waiting n floated -> encodeListLen 3 <> encodeWord 0 <> encodeInteger n <> optional floatPlace floated
+        Placed home -> encodeListLen 4 <> encodeWord 1 <> encodeString (outputIdText (homeOutput home)) <> list spot (toList (NonEmptyMap.toList (homeSpots home))) <> optional floatPlace (homeFloat home)
+    floatPlace FloatPlace{floatRect = FloatRect{floatCenter = Fractions{fractionAcross, fractionDown}, floatWidth, floatHeight}, floatRaisedAt} =
+        encodeListLen 5 <> rational fractionAcross <> rational fractionDown <> foldMap (encodeInteger . toInteger) [floatWidth, floatHeight] <> encodeInteger floatRaisedAt
     spot (name, Spot{spotRank, spotFocusedAt}) = encodeListLen 3 <> encodeString (tagNameText name) <> encodeInteger spotRank <> encodeInteger spotFocusedAt
     tag t = encodeListLen 2 <> encodeString (outputIdText (tagOutput t)) <> encodeString (tagNameText (tagName t))
     output (o, known) =
@@ -149,7 +156,8 @@ saveModel names model =
     layout (t, TagLayout{tagLayoutPlace, tagLayoutRatio, tagLayoutMasters}) =
         encodeListLen 4 <> tag t <> encodeInteger (toInteger tagLayoutPlace) <> optional ownRatio' tagLayoutRatio <> optional (encodeInteger . toInteger . countValue) tagLayoutMasters
     ownRatio' OwnRatio{ownRatio, ownHeld} = encodeListLen 2 <> ratio ownRatio <> optional ratio ownHeld
-    ratio r = let value = ratioValue r in encodeListLen 2 <> encodeInteger (numerator value) <> encodeInteger (denominator value)
+    ratio = rational . ratioValue
+    rational value = encodeListLen 2 <> encodeInteger (numerator value) <> encodeInteger (denominator value)
     viewed (t, n) = encodeListLen 2 <> tag t <> encodeInteger n
 
 -- | A list of values, as a CBOR array.
@@ -175,11 +183,11 @@ decodeSaved :: forall s. Decoder s (Either SavedError Saved)
 decodeSaved = do
     size <- decodeListLen
     version <- decodeWord
-    if version `notElem` [1, savedVersion]
+    if version `notElem` [1 .. savedVersion]
         then pure (Left (UnknownVersion version))
         else do
-            when (size /= 7) (fail "a state of version 1 or 2 holds 7 values")
-            windows <- many' window
+            when (size /= 7) (fail "a state of versions 1 to 3 holds 7 values")
+            windows <- many' (window version)
             tags <- many' tag
             outputs <- many' (output version)
             layouts <- many' layout
@@ -195,22 +203,42 @@ decodeSaved = do
                     , savedLayoutNames = names
                     }
   where
-    window :: Decoder s (WindowId, Placement)
-    window = do
+    window :: Word -> Decoder s (WindowId, Placement)
+    window version = do
         decodeListLenOf 2
         w <- windowIdFromWire <$> decodeWord64
-        (w,) <$> placement
-    placement :: Decoder s Placement
-    placement = do
+        (w,) <$> placement version
+    {- Versions 1 and 2 hold no floating window: a waiting window there has
+    2 values and a placed one 3, and in version 3 each has one more. -}
+    placement :: Word -> Decoder s Placement
+    placement version = do
         size <- decodeListLen
         kind <- decodeWord
         case (size, kind) of
-            (2, 0) -> Waiting <$> decodeInteger
-            (3, 1) -> do
-                home <- outputId
-                spots <- many' spot >>= nonEmpty "a window's spots"
-                pure (Placed Home{homeOutput = home, homeSpots = fromPairs spots})
+            (2, 0) | version < 3 -> (`Waiting` Nothing) <$> decodeInteger
+            (3, 0) | version >= 3 -> Waiting <$> decodeInteger <*> option floatPlace
+            (3, 1) | version < 3 -> placed (pure Nothing)
+            (4, 1) | version >= 3 -> placed (option floatPlace)
             _ -> fail "a placement is waiting or placed"
+    placed :: Decoder s (Maybe FloatPlace) -> Decoder s Placement
+    placed floating = do
+        home <- outputId
+        spots <- many' spot >>= nonEmpty "a window's spots"
+        floated <- floating
+        pure (Placed Home{homeOutput = home, homeSpots = fromPairs spots, homeFloat = floated})
+    floatPlace :: Decoder s FloatPlace
+    floatPlace = do
+        decodeListLenOf 5
+        across <- part
+        down <- part
+        width <- decodeInt
+        height <- decodeInt
+        when (width < 0 || height < 0) (fail "a floating window's size is 0 or more")
+        raisedAt <- decodeInteger
+        pure FloatPlace{floatRect = FloatRect{floatCenter = Fractions{fractionAcross = across, fractionDown = down}, floatWidth = width, floatHeight = height}, floatRaisedAt = raisedAt}
+    -- A part of an output's width or height, from 0 to 1.
+    part :: Decoder s Rational
+    part = rational >>= \r -> if r < 0 || r > 1 then fail "a part of an output is from 0 to 1" else pure r
     spot :: Decoder s (TagName, Spot)
     spot = do
         decodeListLenOf 3
@@ -252,12 +280,14 @@ decodeSaved = do
         held <- option ratio
         pure OwnRatio{ownRatio = r, ownHeld = held}
     ratio :: Decoder s MasterRatio
-    ratio = do
+    ratio = rational >>= maybe (fail "a master ratio is between 0 and 1") pure . masterRatio
+    rational :: Decoder s Rational
+    rational = do
         decodeListLenOf 2
         n <- decodeInteger
         d <- decodeInteger
         when (d <= 0) (fail "a ratio's denominator is above 0")
-        maybe (fail "a master ratio is between 0 and 1") pure (masterRatio (fromInteger n / fromInteger d))
+        pure (fromInteger n / fromInteger d)
     viewedAt :: Decoder s (TagId, Integer)
     viewedAt = do
         decodeListLenOf 2
@@ -308,9 +338,15 @@ commands set on it, its layout moved by name to its place in this
 config's list (ADR 0042): it keeps its place where the name there is the
 same, takes the first place of that name otherwise, and the first layout
 when the list no longer has the name.
+
+A window that floated on an output that is no longer connected floats on
+the output it lands on, as 'WMonad.Core.Model.Windows.floatLanded'
+places it, with its record. With no output connected, it waits with
+where it floats, and 'WMonad.Core.Model.Windows.placeWaiting' makes it
+float where it lands later.
 -}
-restoreSaved :: Arrival -> Landing -> ViewOrder -> [NonEmpty LayoutName] -> Saved -> Model -> Model
-restoreSaved arrival landing order names saved model = withLayouts relanded
+restoreSaved :: Arrival -> Landing -> ViewOrder -> [NonEmpty LayoutName] -> Saved -> Model -> LogW Model
+restoreSaved arrival landing order names saved model = withLayouts <$> foldM reland placed others
   where
     connected o = Map.member o (modelOutputs model)
     {- The outputs, the tags and when each tag was last viewed. An output or
@@ -340,7 +376,7 @@ restoreSaved arrival landing order names saved model = withLayouts relanded
     restored = Map.filterWithKey (\w placement -> isJust (propsOf w model) && placedOnConnected placement) (savedWindows saved)
     placedOnConnected = \case
         Placed home -> connected (homeOutput home)
-        Waiting _ -> False
+        Waiting _ _ -> False
     -- The others, which land again after the restored ones.
     others = [(w, props) | w <- windowIds model, Map.notMember w restored, Just props <- [propsOf w model]]
     placed =
@@ -348,7 +384,21 @@ restoreSaved arrival landing order names saved model = withLayouts relanded
             (\built (w, placement) -> maybe built (\props -> putWindow w Window{windowProps = props, windowPlacement = placement} built) (propsOf w model))
             (foldl (flip deleteWindow) withOutputs (map fst others))
             (Map.toList restored)
-    relanded = foldl (\built (w, props) -> fromRight built (openWindow arrival landing order w props built)) placed others
+    reland built (w, props) = floatAgain w (fromRight built (openWindow arrival landing order w props built))
+    {- A window that floated, on an output that is gone or while it waited,
+    floats again where it landed, or waits on with its float. -}
+    floatAgain w built = case (Map.lookup w (savedWindows saved), IndexedMap.lookup w (modelWindows built)) of
+        (Just savedAs, Just known)
+            | Just place <- savedFloat savedAs -> case windowPlacement known of
+                Waiting n _ -> pure (putWindow w known{windowPlacement = Waiting n (Just place)} built)
+                Placed _ -> floatLanded (landedAfter savedAs) w place built
+        _ -> pure built
+    landedAfter = \case
+        Placed _ -> OutputGone
+        Waiting _ _ -> Waited
+    savedFloat = \case
+        Placed Home{homeFloat} -> homeFloat
+        Waiting _ floated -> floated
     withLayouts built =
         built
             { modelLayouts =

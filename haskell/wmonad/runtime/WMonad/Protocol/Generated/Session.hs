@@ -424,7 +424,7 @@ data Command
       CommandSetGeometry !Windows.SetGeometry
     | -- | Draw a window\'s border, or draw none.
       CommandSetBorder !Windows.SetBorder
-    | -- | Put a window above the other windows of its output.
+    | -- | Put a window above every other window, of every output.
       CommandRaise !Windows.Raise
     | -- | Give the keyboard to a window, or to no window.
       CommandFocus !Input.Focus
