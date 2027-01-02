@@ -11,7 +11,9 @@ use std::process::{Command, Output};
 
 use std::path::Path;
 
-use support::{Repo, branch, hide, measured_base, measured_out, tree, without_git_env, write_file};
+use support::{
+    Repo, branch, hide, measured_base, measured_out, tree, without_git_env, write_file, write_lcov,
+};
 use test_assert::{
     assert_contains, assert_ends_with, assert_exit, assert_not_contains, assert_starts_with,
 };
@@ -678,13 +680,26 @@ fn waits_coverage_diff_ignores_a_changed_non_rust_file_with_a_space() {
         ],
         "change",
     );
-    let base_dir = measured_out(
-        &repo,
-        &[("crates/x.rs", &[(1, 1), (2, 1)])],
-        &[("crates/x.rs", &[(1, 1), (2, 0)])],
-    );
+    let base_dir = measured_rust(&repo, "crates/x.rs", &[(1, 1), (2, 1)], &[(1, 1), (2, 0)]);
     let out = coverage_diff_in(repo.path(), base_dir.path(), &base);
     assert_lines_report(&out, &base_short);
+}
+
+/// The base checkout for `path` measured with `base_lines` on the
+/// base and `branch_lines` on `repo`, in `rust.lcov`.
+#[track_caller]
+fn measured_rust(
+    repo: &Repo,
+    path: &str,
+    base_lines: &[(usize, u64)],
+    branch_lines: &[(usize, u64)],
+) -> Repo {
+    measured_out(
+        repo,
+        "rust.lcov",
+        &[(path, base_lines)],
+        &[(path, branch_lines)],
+    )
 }
 
 /// The short hash of HEAD, as `rev-parse --short HEAD` prints it,
@@ -718,15 +733,20 @@ fn measured_run(
     base_lines: &[(usize, u64)],
     branch_lines: &[(usize, u64)],
 ) -> Output {
-    let base_dir = measured_out(repo, &[(path, base_lines)], &[(path, branch_lines)]);
+    let base_dir = measured_out(
+        repo,
+        "rust.lcov",
+        &[(path, base_lines)],
+        &[(path, branch_lines)],
+    );
     coverage_diff_in(repo.path(), base_dir.path(), base)
 }
 
 /// The report a change to line 2 of `crates/x.rs` gives, for the
-/// base `base_short`.
+/// base `base_short`, with no Haskell report on either side.
 fn lines_report(base_short: &str) -> String {
     format!(
-        "== Rust lines whose coverage differs between {base_short} and this branch\nA line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\nIn this pull request's diff, not covered (1):\n  crates/x.rs: 2\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\n"
+        "== Rust lines whose coverage differs between {base_short} and this branch\nA line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\nIn this pull request's diff, not covered (1):\n  crates/x.rs: 2\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\nThe per-line comparison cannot run: the base side has no coverage/haskell.lcov.\n"
     )
 }
 
@@ -754,12 +774,12 @@ fn coverage_diff_in(dir: &Path, base_dir: &Path, base: &str) -> Output {
 fn waits_coverage_diff_says_so_when_the_branch_has_no_lcov() {
     let repo = Repo::init();
     repo.commit(&[("crates/x.rs", "one\n")], "base");
-    let base_dir = measured_base();
+    let base_dir = measured_base("rust.lcov");
     let out = coverage_diff_in(repo.path(), base_dir.path(), "master");
     assert_exit!("the run with no branch report", 0, &out);
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "The per-line comparison cannot run: this branch has no coverage/rust.lcov.\n"
+        "The per-line comparison cannot run: this branch has no coverage/rust.lcov.\nThe per-line comparison cannot run: the base side has no coverage/haskell.lcov.\n"
     );
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
 }
@@ -768,7 +788,7 @@ fn waits_coverage_diff_says_so_when_the_branch_has_no_lcov() {
 fn waits_coverage_diff_fails_when_stdout_cannot_be_written() {
     let repo = Repo::init();
     repo.commit(&[("crates/x.rs", "one\n")], "base");
-    let base_dir = measured_base();
+    let base_dir = measured_base("rust.lcov");
     // Point stdout at /dev/full, so writing the answer fails.
     let out = without_git_env(&mut Command::new("/bin/sh"))
         .arg("-c")
@@ -793,7 +813,7 @@ fn waits_coverage_diff_fails_when_stdout_cannot_be_written() {
 fn waits_coverage_diff_fails_when_a_report_cannot_be_read() {
     let repo = Repo::init();
     repo.commit(&[("crates/x.rs", "one\n")], "base");
-    let base_dir = measured_base();
+    let base_dir = measured_base("rust.lcov");
     std::fs::create_dir_all(repo.path().join("coverage/rust.lcov"))
         .expect("make the report a folder");
     let out = coverage_diff_in(repo.path(), base_dir.path(), "master");
@@ -807,24 +827,18 @@ fn waits_coverage_diff_fails_when_a_report_cannot_be_read() {
 }
 
 #[test]
-fn waits_coverage_diff_fails_when_a_report_is_malformed() {
+fn waits_coverage_diff_says_so_when_a_report_is_malformed() {
     let repo = Repo::init();
     repo.commit(&[("crates/x.rs", "one\n")], "base");
-    let base_dir = measured_base();
+    let base_dir = measured_base("rust.lcov");
     write_file(&repo.path().join("coverage/rust.lcov"), "DA:1,1\n");
     let out = coverage_diff_in(repo.path(), base_dir.path(), "master");
-    assert_exit!("the run with a malformed branch report", 2, &out);
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
-    assert_starts_with!(
-        "what the run printed as errors",
-        "coverage-diff: could not run: ",
-        &String::from_utf8_lossy(&out.stderr)
+    assert_exit!("the run with a malformed branch report", 0, &out);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "The per-line comparison cannot run: this branch's coverage/rust.lcov does not parse: line 1: DA: outside a file record.\nThe per-line comparison cannot run: the base side has no coverage/haskell.lcov.\n"
     );
-    assert_contains!(
-        "what the run printed as errors",
-        "line 1: DA: outside a file record",
-        &String::from_utf8_lossy(&out.stderr)
-    );
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
 }
 
 #[test]
@@ -837,9 +851,75 @@ fn waits_coverage_diff_says_so_when_the_base_has_no_lcov() {
     assert_exit!("the run with no base report", 0, &out);
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "The per-line comparison cannot run: the base side has no coverage/rust.lcov.\n"
+        "The per-line comparison cannot run: the base side has no coverage/rust.lcov.\nThe per-line comparison cannot run: the base side has no coverage/haskell.lcov.\n"
     );
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+}
+
+#[test]
+fn waits_coverage_diff_lists_both_languages() {
+    let repo = Repo::init();
+    repo.commit(
+        &[
+            ("crates/x.rs", "one\ntwo\n"),
+            ("haskell/wmonad/Spike.hs", "one\ntwo\n"),
+        ],
+        "base",
+    );
+    let base = repo.head();
+    let base_short = head_short(&repo);
+    repo.commit(
+        &[
+            ("crates/x.rs", "one\nchanged\n"),
+            ("haskell/wmonad/Spike.hs", "one\nchanged\n"),
+        ],
+        "change",
+    );
+    let base_dir = measured_rust(&repo, "crates/x.rs", &[(1, 1), (2, 1)], &[(1, 1), (2, 0)]);
+    write_lcov(
+        base_dir.path(),
+        "haskell.lcov",
+        &[("haskell/wmonad/Spike.hs", &[(1, 1), (2, 1)])],
+    );
+    write_lcov(
+        repo.path(),
+        "haskell.lcov",
+        &[("haskell/wmonad/Spike.hs", &[(1, 1), (2, 0)])],
+    );
+    let out = coverage_diff_in(repo.path(), base_dir.path(), &base);
+    assert_exit!("the run with both languages", 0, &out);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!(
+            "== Rust lines whose coverage differs between {base_short} and this branch\nA line counts when any code on it ran, as llvm-cov counts it, so a total above can move with no line listed.\nIn this pull request's diff, not covered (1):\n  crates/x.rs: 2\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\n== Haskell lines whose coverage differs between {base_short} and this branch\nA line counts when any hpc box that starts on it ran, so an expressions total above can move with no line listed.\nIn this pull request's diff, not covered (1):\n  haskell/wmonad/Spike.hs: 2\nOutside this pull request's diff, covered on the base only (0):\n  (none)\nOutside this pull request's diff, covered on the branch only (0):\n  (none)\n"
+        )
+    );
+}
+
+#[test]
+fn waits_coverage_diff_prints_haskell_when_the_rust_report_is_missing() {
+    let repo = Repo::init();
+    repo.commit(&[("haskell/wmonad/Spike.hs", "one\ntwo\n")], "base");
+    let base = repo.head();
+    repo.commit(&[("haskell/wmonad/Spike.hs", "one\nchanged\n")], "change");
+    let base_dir = measured_out(
+        &repo,
+        "haskell.lcov",
+        &[("haskell/wmonad/Spike.hs", &[(1, 1), (2, 1)])],
+        &[("haskell/wmonad/Spike.hs", &[(1, 1), (2, 0)])],
+    );
+    let out = coverage_diff_in(repo.path(), base_dir.path(), &base);
+    assert_exit!("the run with no Rust report", 0, &out);
+    assert_contains!(
+        "the run with no Rust report",
+        "The per-line comparison cannot run: the base side has no coverage/rust.lcov.\n",
+        &String::from_utf8_lossy(&out.stdout)
+    );
+    assert_contains!(
+        "the run with no Rust report",
+        "In this pull request's diff, not covered (1):\n  haskell/wmonad/Spike.hs: 2\n",
+        &String::from_utf8_lossy(&out.stdout)
+    );
 }
 
 #[test]
@@ -1110,6 +1190,16 @@ fn waits_branch_only_without_a_base_is_refused() {
             &["check", "--base", "master", "--branch-only"],
         )
     );
+}
+
+#[test]
+fn waits_coverage_diff_help_names_both_languages() {
+    let help = xtask(&["coverage-diff", "--help"]);
+    assert_exit!("the coverage-diff help", 0, &help);
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert_contains!("the help", "Rust", &text);
+    assert_contains!("the help", "Haskell", &text);
+    assert_not_contains!("the help", "Print the Rust lines", &text);
 }
 
 #[test]
