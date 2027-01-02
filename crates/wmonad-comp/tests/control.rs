@@ -536,13 +536,12 @@ fn waits_a_client_that_writes_without_pause_cannot_hold_the_loop() {
     assert_eq!(reply["reply"], "version");
 }
 
-/// Blank lines past the 64 reads of 4096 bytes a dispatch may
-/// take, with one request after them, are answered only after the
-/// timer resumes its read. The dispatch that first reads answers
-/// nothing and puts the rest off. Nothing arrives after that, and
-/// the client reads nothing, so the edge-triggered source does not
-/// fire again: only the timer reads the rest, and only then does
-/// the request after the blanks get its reply.
+/// Blank lines past a dispatch's 64 reads, with one request after
+/// them, are answered only after the timer resumes its read. The
+/// first dispatch that reads answers nothing and puts the rest off.
+/// Nothing arrives after that, and the client reads nothing. So
+/// the edge-triggered source does not fire again. Only the timer
+/// reads the rest, and then the request gets its reply.
 #[test]
 fn waits_a_request_after_the_read_budget_is_answered_only_after_the_timer_reads_the_rest() {
     // 64 reads of 4096 bytes of blank lines, which get no reply,
@@ -609,9 +608,8 @@ fn waits_a_request_after_the_read_budget_is_answered_only_after_the_timer_reads_
     assert_eq!(reply["reply"], "version");
 }
 
-/// Read what arrived on a non-blocking client socket into `pending`,
-/// then move every whole reply line from it into `replies`, leaving
-/// a partial line in `pending`.
+/// Read what arrived into `pending`. Move each whole reply line
+/// from it into `replies`. Leave a partial line in `pending`.
 #[track_caller]
 fn take_arrived(stream: &mut UnixStream, pending: &mut Vec<u8>, replies: &mut Vec<Value>) {
     let mut buf = [0; 4096];
