@@ -161,9 +161,7 @@ pub(crate) fn run(
             .or_default();
         for (box_line, &ticks) in mix.boxes.iter().zip(&module.ticks) {
             let total = lines.entry(*box_line).or_insert(0);
-            if ticks > *total {
-                *total = ticks;
-            }
+            *total = (*total).max(ticks);
         }
     }
     let mut report = String::new();
@@ -267,210 +265,249 @@ fn is_generated(path: &str) -> bool {
         })
 }
 
-/// A reader over a tix or mix file's text, in GHC's `show` shape.
-struct Parser<'a> {
-    /// The file's text.
-    text: &'a str,
-    /// The next unread byte.
-    pos: usize,
+/// One piece of a tix or mix file's text, in GHC's `show` shape.
+#[derive(Debug, PartialEq, Eq)]
+enum Token {
+    /// A constructor or keyword, such as `TixModule`.
+    Ident(String),
+    /// A run of digits.
+    Number(u64),
+    /// A string literal, with its escapes read.
+    Str(String),
+    /// One of `[`, `]`, `(`, `)`, `,`, `:`, `-` or `.`.
+    Punct(char),
 }
 
-impl<'a> Parser<'a> {
-    /// A reader at the start of `text`.
-    const fn new(text: &'a str) -> Self {
-        Self { text, pos: 0 }
-    }
-
-    /// Skip whitespace.
-    fn skip_ws(&mut self) {
-        while self
-            .text
-            .as_bytes()
-            .get(self.pos)
-            .is_some_and(u8::is_ascii_whitespace)
-        {
-            self.pos += 1;
+/// The pieces of `text`, in order.
+///
+/// # Errors
+///
+/// Fails on a character the format does not use, an
+/// unterminated string, a bad escape or a number that does not
+/// fit.
+fn tokenize(text: &str) -> Result<Vec<Token>, String> {
+    let mut chars = text.chars().peekable();
+    let mut tokens = Vec::new();
+    while let Some(&ch) = chars.peek() {
+        match ch {
+            ch if ch.is_whitespace() => {
+                chars.next();
+            }
+            '"' => tokens.push(Token::Str(read_string(&mut chars)?)),
+            ch if ch.is_ascii_digit() => {
+                let mut digits = String::new();
+                while let Some(digit) = chars.peek().copied().filter(char::is_ascii_digit) {
+                    digits.push(digit);
+                    chars.next();
+                }
+                tokens.push(Token::Number(
+                    digits
+                        .parse()
+                        .map_err(|_err| "a number does not fit".to_owned())?,
+                ));
+            }
+            ch if ch.is_alphabetic() || ch == '_' => {
+                let mut name = String::new();
+                while let Some(part) = chars
+                    .peek()
+                    .copied()
+                    .filter(|part| part.is_alphanumeric() || *part == '_' || *part == '\'')
+                {
+                    name.push(part);
+                    chars.next();
+                }
+                tokens.push(Token::Ident(name));
+            }
+            '[' | ']' | '(' | ')' | ',' | ':' | '-' | '.' => {
+                tokens.push(Token::Punct(ch));
+                chars.next();
+            }
+            _ => return Err(format!("unexpected character `{ch}`")),
         }
     }
+    Ok(tokens)
+}
 
-    /// The text from the next unread byte, or empty past its end.
-    fn rest(&self) -> &str {
-        self.text.get(self.pos..).unwrap_or("")
+/// A string literal from `chars`, past its opening quote.
+fn read_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<String, String> {
+    chars.next();
+    let mut out = String::new();
+    loop {
+        let Some(ch) = chars.next() else {
+            return Err("an unterminated string".to_owned());
+        };
+        match ch {
+            '"' => return Ok(out),
+            '\\' => {
+                let Some(esc) = chars.next() else {
+                    return Err("an unterminated string".to_owned());
+                };
+                match esc {
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    '\\' => out.push('\\'),
+                    '"' => out.push('"'),
+                    '\'' => out.push('\''),
+                    'x' => {
+                        let mut digits = String::new();
+                        while let Some(digit) =
+                            chars.peek().copied().filter(char::is_ascii_hexdigit)
+                        {
+                            digits.push(digit);
+                            chars.next();
+                        }
+                        if digits.is_empty() {
+                            return Err("a hex escape names no digits".to_owned());
+                        }
+                        let code = u32::from_str_radix(&digits, 16)
+                            .map_err(|_err| "a hex escape does not fit".to_owned())?;
+                        out.push(
+                            char::from_u32(code)
+                                .ok_or_else(|| "a hex escape names no character".to_owned())?,
+                        );
+                    }
+                    digit if digit.is_ascii_digit() => {
+                        let mut value = digit.to_digit(10).ok_or("not a digit")?;
+                        let mut count = 1;
+                        while count < 3 {
+                            let Some(next) = chars.peek().copied().filter(char::is_ascii_digit)
+                            else {
+                                break;
+                            };
+                            value = value
+                                .checked_mul(10)
+                                .and_then(|value| value.checked_add(next.to_digit(10)?))
+                                .ok_or("a decimal escape does not fit")?;
+                            chars.next();
+                            count += 1;
+                        }
+                        out.push(
+                            char::from_u32(value)
+                                .ok_or_else(|| "a decimal escape names no character".to_owned())?,
+                        );
+                    }
+                    _ => return Err(format!("unknown escape `\\{esc}`")),
+                }
+            }
+            _ => out.push(ch),
+        }
     }
+}
 
-    /// The next unread character, after whitespace.
-    fn peek(&mut self) -> Option<char> {
-        self.skip_ws();
-        self.rest().chars().next()
-    }
+/// A reader over a tix or mix file's tokens.
+struct Parser {
+    /// The tokens not yet read.
+    tokens: std::vec::IntoIter<Token>,
+    /// One token read ahead by `peek`, or none.
+    peeked: Option<Token>,
+}
 
-    /// Take the next character when it is `want`, after whitespace.
-    fn take(&mut self, want: char) -> Option<()> {
-        (self.peek() == Some(want)).then(|| {
-            self.pos += want.len_utf8();
+impl Parser {
+    /// A reader over `text`'s tokens.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `text` does not tokenize.
+    fn new(text: &str) -> Result<Self, String> {
+        Ok(Self {
+            tokens: tokenize(text)?.into_iter(),
+            peeked: None,
         })
     }
 
-    /// Take `want`, after whitespace.
-    fn expect(&mut self, want: char) -> Result<(), String> {
-        self.take(want)
-            .ok_or_else(|| format!("expected `{want}` at byte {}", self.pos))
+    /// The next token, without taking it.
+    fn peek(&mut self) -> Option<&Token> {
+        if self.peeked.is_none() {
+            self.peeked = self.tokens.next();
+        }
+        self.peeked.as_ref()
     }
 
-    /// Take an identifier: a letter or `_`, then letters, digits,
-    /// `_` and `'`.
-    fn ident(&mut self) -> Option<String> {
-        self.skip_ws();
-        let start = self.pos;
-        let first = self.rest().chars().next()?;
-        if !(first.is_alphabetic() || first == '_') {
-            return None;
+    /// Take the next token.
+    fn next(&mut self) -> Option<Token> {
+        self.peeked.take().or_else(|| self.tokens.next())
+    }
+
+    /// Take a punctuation token that spells `want`.
+    fn expect_punct(&mut self, want: char) -> Result<(), String> {
+        match self.next() {
+            Some(Token::Punct(found)) if found == want => Ok(()),
+            Some(found) => Err(format!("expected `{want}` but found {found:?}")),
+            None => Err(format!("expected `{want}` at the end of the file")),
         }
-        self.pos += first.len_utf8();
-        while let Some(ch) = self.rest().chars().next() {
-            if ch.is_alphanumeric() || ch == '_' || ch == '\'' {
-                self.pos += ch.len_utf8();
-            } else {
-                break;
-            }
+    }
+
+    /// Take `want` when it is the next punctuation token.
+    fn take_punct(&mut self, want: char) -> bool {
+        if matches!(self.peek(), Some(Token::Punct(found)) if *found == want) {
+            self.next();
+            true
+        } else {
+            false
         }
-        Some(self.text.get(start..self.pos).unwrap_or("").to_owned())
     }
 
     /// Take an identifier that spells `want`.
     fn expect_ident(&mut self, want: &str) -> Result<(), String> {
-        match self.ident().as_deref() {
-            Some(found) if found == want => Ok(()),
-            Some(found) => Err(format!("expected `{want}` but found `{found}`")),
-            None => Err(format!("expected `{want}` at byte {}", self.pos)),
+        match self.next() {
+            Some(Token::Ident(found)) if found == want => Ok(()),
+            Some(found) => Err(format!("expected `{want}` but found {found:?}")),
+            None => Err(format!("expected `{want}` at the end of the file")),
         }
     }
 
-    /// Take a run of digits as a number.
+    /// Take a string token.
+    fn string(&mut self) -> Option<String> {
+        match self.next() {
+            Some(Token::Str(found)) => Some(found),
+            _ => None,
+        }
+    }
+
+    /// Take a number token.
     fn number(&mut self) -> Option<u64> {
-        self.skip_ws();
-        let start = self.pos;
-        while self
-            .text
-            .as_bytes()
-            .get(self.pos)
-            .is_some_and(u8::is_ascii_digit)
-        {
-            self.pos += 1;
+        match self.next() {
+            Some(Token::Number(found)) => Some(found),
+            _ => None,
         }
-        if self.pos == start {
-            return None;
-        }
-        self.text.get(start..self.pos).unwrap_or("").parse().ok()
     }
 
     /// Take a number that is at least one.
     fn positive(&mut self) -> Result<usize, String> {
-        let number = self
-            .number()
-            .ok_or_else(|| format!("expected a number at byte {}", self.pos))?;
+        let Some(number) = self.number() else {
+            return Err("expected a number".to_owned());
+        };
         if number == 0 {
-            return Err(format!(
-                "expected a line or column above zero at byte {}",
-                self.pos
-            ));
+            return Err("expected a line or column above zero".to_owned());
         }
         number
             .try_into()
             .map_err(|_err| "a line or column does not fit".to_owned())
     }
 
-    /// Take a string literal, with its escapes read.
-    fn string(&mut self) -> Option<String> {
-        self.skip_ws();
-        self.take('"')?;
-        let mut out = String::new();
-        loop {
-            let ch = self.rest().chars().next()?;
-            match ch {
-                '"' => {
-                    self.pos += 1;
-                    return Some(out);
-                }
-                '\\' => {
-                    self.pos += 1;
-                    let esc = self.rest().chars().next()?;
-                    self.pos += esc.len_utf8();
-                    match esc {
-                        'n' => out.push('\n'),
-                        'r' => out.push('\r'),
-                        't' => out.push('\t'),
-                        '\\' => out.push('\\'),
-                        '"' => out.push('"'),
-                        '\'' => out.push('\''),
-                        'x' => {
-                            let start = self.pos;
-                            while self
-                                .rest()
-                                .chars()
-                                .next()
-                                .is_some_and(|next| next.is_ascii_hexdigit())
-                            {
-                                self.pos += 1;
-                            }
-                            if start == self.pos {
-                                return None;
-                            }
-                            let code = u32::from_str_radix(
-                                self.text.get(start..self.pos).unwrap_or(""),
-                                16,
-                            )
-                            .ok()?;
-                            out.push(char::from_u32(code)?);
-                        }
-                        digit if digit.is_ascii_digit() => {
-                            let mut value = digit.to_digit(10)?;
-                            let mut count = 1;
-                            while count < 3 {
-                                let Some(next) =
-                                    self.rest().chars().next().filter(char::is_ascii_digit)
-                                else {
-                                    break;
-                                };
-                                value = value.checked_mul(10)?.checked_add(next.to_digit(10)?)?;
-                                self.pos += 1;
-                                count += 1;
-                            }
-                            out.push(char::from_u32(value)?);
-                        }
-                        _ => return None,
-                    }
-                }
-                _ => {
-                    out.push(ch);
-                    self.pos += ch.len_utf8();
-                }
-            }
-        }
-    }
-
     /// Take `True` or `False`.
     fn bool(&mut self) -> Option<bool> {
-        match self.ident().as_deref() {
-            Some("True") => Some(true),
-            Some("False") => Some(false),
+        match self.next() {
+            Some(Token::Ident(found)) if found == "True" => Some(true),
+            Some(Token::Ident(found)) if found == "False" => Some(false),
             _ => None,
         }
     }
 
     /// Take a list of items, each read by `item`.
     fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
-        self.expect('[').ok()?;
+        self.expect_punct('[').ok()?;
         let mut found = Vec::new();
-        if self.take(']').is_some() {
+        if self.take_punct(']') {
             return Some(found);
         }
         loop {
             found.push(item(self)?);
-            if self.take(',').is_some() {
+            if self.take_punct(',') {
                 continue;
             }
-            self.expect(']').ok()?;
+            self.expect_punct(']').ok()?;
             return Some(found);
         }
     }
@@ -481,17 +518,17 @@ impl<'a> Parser<'a> {
         &mut self,
         mut item: impl FnMut(&mut Self) -> Result<T, String>,
     ) -> Result<Vec<T>, String> {
-        self.expect('[')?;
+        self.expect_punct('[')?;
         let mut found = Vec::new();
-        if self.take(']').is_some() {
+        if self.take_punct(']') {
             return Ok(found);
         }
         loop {
             found.push(item(self)?);
-            if self.take(',').is_some() {
+            if self.take_punct(',') {
                 continue;
             }
-            self.expect(']')?;
+            self.expect_punct(']')?;
             return Ok(found);
         }
     }
@@ -506,7 +543,7 @@ impl<'a> Parser<'a> {
         self.list(Self::number)
     }
 
-    /// Whether only whitespace is left.
+    /// Whether no token is left.
     fn at_end(&mut self) -> bool {
         self.peek().is_none()
     }
@@ -518,35 +555,36 @@ impl<'a> Parser<'a> {
 ///
 /// Fails when the text is not a tix file in GHC's `show` shape.
 fn parse_tix(text: &str) -> Result<Vec<TixModule>, String> {
-    let mut parser = Parser::new(text);
+    let mut parser = Parser::new(text)?;
     parser.expect_ident("Tix")?;
     let modules = parser.result_list(parse_tix_module)?;
     if !parser.at_end() {
-        return Err(format!("unexpected text at byte {}", parser.pos));
+        return Err("unexpected text at the end of the file".to_owned());
     }
     Ok(modules)
 }
 
 /// One `TixModule` entry.
-fn parse_tix_module(parser: &mut Parser<'_>) -> Result<TixModule, String> {
+fn parse_tix_module(parser: &mut Parser) -> Result<TixModule, String> {
     parser.expect_ident("TixModule")?;
-    let name = parser
-        .string()
-        .ok_or_else(|| format!("expected a module name at byte {}", parser.pos))?;
+    let Some(name) = parser.string() else {
+        return Err("expected a module name".to_owned());
+    };
     if name.is_empty() {
         return Err("a tix module names no module".to_owned());
     }
-    let hash = parser
-        .number()
-        .ok_or_else(|| format!("expected a hash at byte {}", parser.pos))?;
-    let count = parser
-        .number()
-        .ok_or_else(|| format!("expected a count at byte {}", parser.pos))?
+    let Some(hash) = parser.number() else {
+        return Err("expected a hash".to_owned());
+    };
+    let Some(count) = parser.number() else {
+        return Err("expected a count".to_owned());
+    };
+    let count = count
         .try_into()
         .map_err(|_err| "a count does not fit".to_owned())?;
-    let ticks = parser
-        .number_list()
-        .ok_or_else(|| format!("expected a tick list at byte {}", parser.pos))?;
+    let Some(ticks) = parser.number_list() else {
+        return Err("expected a tick list".to_owned());
+    };
     Ok(TixModule {
         name,
         hash,
@@ -561,11 +599,11 @@ fn parse_tix_module(parser: &mut Parser<'_>) -> Result<TixModule, String> {
 ///
 /// Fails when the text is not a mix file in GHC's `show` shape.
 fn parse_mix(text: &str) -> Result<Mix, String> {
-    let mut parser = Parser::new(text);
+    let mut parser = Parser::new(text)?;
     parser.expect_ident("Mix")?;
-    let path = parser
-        .string()
-        .ok_or_else(|| format!("expected a source path at byte {}", parser.pos))?;
+    let Some(path) = parser.string() else {
+        return Err("expected a source path".to_owned());
+    };
     if path.is_empty() {
         return Err("a mix file names no source file".to_owned());
     }
@@ -575,37 +613,38 @@ fn parse_mix(text: &str) -> Result<Mix, String> {
     // them.
     for _ in 0..2 {
         if parser.number().is_none() {
-            return Err(format!("expected a date at byte {}", parser.pos));
+            return Err("expected a date".to_owned());
         }
-        parser.expect('-')?;
+        parser.expect_punct('-')?;
     }
     if parser.number().is_none() {
-        return Err(format!("expected a date at byte {}", parser.pos));
+        return Err("expected a date".to_owned());
     }
     for _ in 0..2 {
         if parser.number().is_none() {
-            return Err(format!("expected a time at byte {}", parser.pos));
+            return Err("expected a time".to_owned());
         }
-        parser.expect(':')?;
+        parser.expect_punct(':')?;
     }
     if parser.number().is_none() {
-        return Err(format!("expected a time at byte {}", parser.pos));
+        return Err("expected a time".to_owned());
     }
-    if parser.take('.').is_some() && parser.number().is_none() {
-        return Err(format!("expected a fraction at byte {}", parser.pos));
+    if parser.take_punct('.') && parser.number().is_none() {
+        return Err("expected a fraction".to_owned());
     }
-    if parser.ident().is_none() {
-        return Err(format!("expected a time zone at byte {}", parser.pos));
+    if parser.peek().is_none() || !matches!(parser.peek(), Some(Token::Ident(_))) {
+        return Err("expected a time zone".to_owned());
     }
-    let hash = parser
-        .number()
-        .ok_or_else(|| format!("expected a hash at byte {}", parser.pos))?;
-    let tabstop = parser
-        .number()
-        .ok_or_else(|| format!("expected a tab stop at byte {}", parser.pos))?;
+    parser.next();
+    let Some(hash) = parser.number() else {
+        return Err("expected a hash".to_owned());
+    };
+    let Some(tabstop) = parser.number() else {
+        return Err("expected a tab stop".to_owned());
+    };
     let boxes = parser.result_list(parse_box)?;
     if !parser.at_end() {
-        return Err(format!("unexpected text at byte {}", parser.pos));
+        return Err("unexpected text at the end of the file".to_owned());
     }
     Ok(Mix {
         path,
@@ -616,18 +655,18 @@ fn parse_mix(text: &str) -> Result<Mix, String> {
 }
 
 /// One `(start-end,label)` box, as its start line.
-fn parse_box(parser: &mut Parser<'_>) -> Result<usize, String> {
-    parser.expect('(')?;
+fn parse_box(parser: &mut Parser) -> Result<usize, String> {
+    parser.expect_punct('(')?;
     let start_line = parser.positive()?;
-    parser.expect(':')?;
+    parser.expect_punct(':')?;
     parser.positive()?;
-    parser.expect('-')?;
+    parser.expect_punct('-')?;
     parser.positive()?;
-    parser.expect(':')?;
+    parser.expect_punct(':')?;
     parser.positive()?;
-    parser.expect(',')?;
+    parser.expect_punct(',')?;
     parse_label(parser)?;
-    parser.expect(')')?;
+    parser.expect_punct(')')?;
     Ok(start_line)
 }
 
@@ -635,30 +674,30 @@ fn parse_box(parser: &mut Parser<'_>) -> Result<usize, String> {
 /// form GHC writes must parse: `ExpBox`, `TopLevelBox` and
 /// `LocalBox` with their arguments, and `BinBox` with its kind and
 /// flag.
-fn parse_label(parser: &mut Parser<'_>) -> Result<(), String> {
-    let label = parser
-        .ident()
-        .ok_or_else(|| format!("expected a box label at byte {}", parser.pos))?;
+fn parse_label(parser: &mut Parser) -> Result<(), String> {
+    let Some(Token::Ident(label)) = parser.next() else {
+        return Err("expected a box label".to_owned());
+    };
     match label.as_str() {
         "ExpBox" => {
             if parser.bool().is_none() {
-                return Err(format!("expected a flag at byte {}", parser.pos));
+                return Err("expected a flag".to_owned());
             }
         }
         "TopLevelBox" | "LocalBox" => {
             if parser.string_list().is_none() {
-                return Err(format!("expected a name list at byte {}", parser.pos));
+                return Err("expected a name list".to_owned());
             }
         }
         "BinBox" => {
-            let kind = parser
-                .ident()
-                .ok_or_else(|| format!("expected a box kind at byte {}", parser.pos))?;
+            let Some(Token::Ident(kind)) = parser.next() else {
+                return Err("expected a box kind".to_owned());
+            };
             if !kind.chars().next().is_some_and(char::is_uppercase) {
                 return Err(format!("box kind `{kind}` does not start with a capital"));
             }
             if parser.bool().is_none() {
-                return Err(format!("expected a flag at byte {}", parser.pos));
+                return Err("expected a flag".to_owned());
             }
         }
         _ => return Err(format!("unknown box label `{label}`")),
@@ -872,6 +911,46 @@ mod tests {
         let err = assert_err!("the run with an unknown label", run_from(&mix));
         assert_contains!("the error", "Spike.mix", &err.to_string());
         assert_contains!("the error", "FooBox", &err.to_string());
+    }
+
+    #[test]
+    fn string_escapes_read_as_the_characters_they_name() {
+        let tokens = assert_ok!("the escapes", tokenize(r#""\n\r\t\\\"\x41\065\65""#));
+        assert_eq!(tokens, vec![Token::Str("\n\r\t\\\"AAA".to_owned())]);
+        // A decimal escape takes at most three digits: the
+        // fourth digit here is a character of its own.
+        assert_eq!(
+            assert_ok!("a three digit decimal escape", tokenize(r#""\0065""#)),
+            vec![Token::Str("\u{6}5".to_owned())]
+        );
+        assert_err!("an unknown escape", tokenize(r#""\q""#));
+        assert_err!("an unterminated string", tokenize("\"abc"));
+        assert_err!("a hex escape with no digits", tokenize(r#""\x""#));
+        assert_err!("a character the format does not use", tokenize("@"));
+    }
+
+    #[test]
+    fn trailing_text_after_a_file_is_an_error() {
+        let err = assert_err!(
+            "a tix with trailing text",
+            spike_err("Tix [] junk", SPIKE_MIX)
+        );
+        assert_contains!("the error", "tix.tix", &err.to_string());
+        let mix = format!("{SPIKE_MIX} junk");
+        let mix_err = assert_err!("a mix with trailing text", run_from(&mix));
+        assert_contains!("the error", "Spike.mix", &mix_err.to_string());
+    }
+
+    #[test]
+    fn a_wrong_keyword_is_an_error() {
+        let err = assert_err!(
+            "a tix with the wrong keyword",
+            spike_err("Tixx []", SPIKE_MIX)
+        );
+        assert_contains!("the error", "tix.tix", &err.to_string());
+        let mix = SPIKE_MIX.replacen("Mix", "Mixx", 1);
+        let mix_err = assert_err!("a mix with the wrong keyword", run_from(&mix));
+        assert_contains!("the error", "Spike.mix", &mix_err.to_string());
     }
 
     #[test]
