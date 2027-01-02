@@ -189,6 +189,7 @@ argument under a locale whose encoding is ASCII.
 asciiLine :: Aeson.Value -> String
 asciiLine = escapeNonAscii . T.unpack . TE.decodeUtf8 . BL.toStrict . Aeson.encode
   where
+    escapeNonAscii :: String -> String
     escapeNonAscii = concatMap escape
     escape c
         | ord c < 0x80 = [c]

@@ -18,6 +18,7 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Data.Word (Word8)
 import GHC.IO.Encoding (char8, getFileSystemEncoding, setFileSystemEncoding)
 import GHC.Stack (HasCallStack)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getPermissions, removeFile, setOwnerWritable, setPermissions)
@@ -865,6 +866,7 @@ UTF-8 byte past ASCII as a surrogate escape.
 cLocaleForm :: String -> String
 cLocaleForm = map byte . BS.unpack . TE.encodeUtf8 . T.pack
   where
+    byte :: Word8 -> Char
     byte b
         | b < 128 = chr (fromIntegral b)
         | otherwise = chr (0xDC00 + fromIntegral b)
