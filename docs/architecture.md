@@ -1704,8 +1704,9 @@ counts for "alone" too. So a tiled window under a float keeps its
 border, as the
 owner ruled on #48: "wouldn't a border here help so you could tell if
 the floating or sole tiled window was focused?", then "sure" (comment
-8294229668). `noBorders` on a layout turns off its own windows'
-borders, not a float's.
+8294229668). `noBorders` on a layout turns off the borders of the
+windows that layout places, not a float's, because it is a modifier of
+the layout (ADR 0030).
 
 `update` returns a border command, on or off, after each placed
 window's geometry. The compositor draws no border until issue #58,

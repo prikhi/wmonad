@@ -124,8 +124,8 @@ sense anyways".
   itself, and the fullscreen rule is part of the library's choices
   (#360).
 - 2027-01-01: the policy decides a floating window's border too, as the
-  owner ruled on #48 (comment 8291003647), and the switch covers only its
-  layout's windows.
+  owner ruled on #48 (comment 8291003647). The switch covers only the
+  windows its layout places, because it is a modifier of the layout.
 - 2027-01-01: a window is alone only when it is the only window its
   output shows, floats counted. The `Ambiguity` alternative loses
   because a config can write any of its cases itself. The owner ruled
