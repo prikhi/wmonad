@@ -35,6 +35,14 @@ says what is wrong.
   with their usual settings.
 - Each literal type also has a parser for text that arrives at run time,
   such as `parseKey :: Text -> Either KeyError Key`.
+- A key may also be a plain string, `"M-S-h"`, through an `IsString`
+  instance, as a convenience for quick edits. GHC does not check it.
+  `fromString` runs `parseKey`, and a string that is no key makes a
+  key that throws a typed `KeyNotParsed`, with the parser's error, when
+  it is forced. The WM forces each binding's key when it loads the
+  config, so a bad string is a load error that names the string and the
+  binding's file and line. The rebuild's `--check` run reports it before
+  the new WM replaces the old one.
 
 ## Evidence
 
@@ -78,8 +86,17 @@ and the owner writes many bindings.
 
 **An `IsString` instance alone.** `"M-S-h"` is the least to type. It
 loses as the main form because the string is checked only when the
-config loads, so a typo passes the build. It may stay as a convenience
-for quick edits, with `wmonad check` to catch a bad string.
+config loads, so a typo passes the build. It stays as a convenience for
+quick edits, and the rebuild's `--check` run catches a bad string.
+
+**A public config and a private config.** The public config's
+`IsString` for a plain string that is no key makes an error branch on
+the key type. The conversion from the public config to the private one
+strips those keys and logs each as a warning. The owner weighed it and
+ruled the throw: "yeah throw is fine". It loses, in the owner's words:
+"thats complex and not big benefit if we don't do other public->private
+conversions or checks". Tripwire: a second config value that a config
+writes as a plain string moves both values to this design.
 
 **Checking in `wmonad check` only.** It needs no type-level code. It
 loses because it runs after the build, and the compiler can already
@@ -108,3 +125,6 @@ report the line.
   since #492 split the flake's Nix code into `nix/` (#511).
 - 2027-01-01: a config needs no `RequiredTypeArguments` flag, since a
   `key` call compiles with none (#785).
+- 2027-01-02: a key may be a plain string, and a string that is no key
+  throws `KeyNotParsed` when the load forces it. The alternative the
+  owner weighed and its tripwire are recorded (this pull request).

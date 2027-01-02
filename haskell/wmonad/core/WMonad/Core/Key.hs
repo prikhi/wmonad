@@ -6,10 +6,16 @@
 {- | Keys: a set of modifiers and a keysym, written three ways.
 
 A config writes a key as a plain call that GHC checks while it builds the
-config (ADR 0032), or builds one with the combinators:
+config (ADR 0032), builds one with the combinators, or writes a plain
+string, with @OverloadedStrings@:
 
 > key "M-S-<Return>"
 > mod4 .|. shift # xK_p
+> "M-S-<Return>"
+
+A plain string is read when the WM loads the config, not while GHC builds
+it: a string that is no key makes a key that throws 'KeyNotParsed' when it
+is forced, and the load reports it as the binding's error.
 
 Text that arrives at run time goes through 'parseKey', which reads the
 same syntax as 'key'. The syntax is xmonad's (EZConfig): modifiers, then
@@ -36,6 +42,7 @@ module WMonad.Core.Key (
     keyModifiers,
     keyKeysym,
     (#),
+    keyText,
 
     -- * Modifiers
     Modifiers,
@@ -62,17 +69,24 @@ module WMonad.Core.Key (
     KeyError (..),
     KeyProblem (..),
     keyErrorMessage,
+
+    -- * A plain string
+    KeyNotParsed (..),
 ) where
 
-import Data.Bits (Bits, bit, zeroBits, (.|.))
-import Data.Char (ord)
+import Control.Exception (Exception (displayException), throw)
+import Data.Bits (Bits, bit, testBit, zeroBits, (.|.))
+import Data.Char (chr, ord)
 import Data.Kind (Constraint, Type)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Proxy (Proxy (Proxy))
+import Data.String (IsString (fromString))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Type.Bool (type (&&), type (||))
 import Data.Word (Word8)
+import GHC.Generics (Generic)
 import GHC.TypeLits (
     AppendSymbol,
     CharToNat,
@@ -100,7 +114,51 @@ data Key = Key
     { modifiersOf :: !Modifiers
     , keysymOf :: !Keysym
     }
-    deriving stock (Eq, Ord, Show)
+    deriving stock (Eq, Ord, Show, Generic)
+
+{- | A plain string as a key, read as 'parseKey' reads it, such as
+@"M-S-<Return>"@ with @OverloadedStrings@. GHC does not check the string:
+a string that is no key makes a key that throws 'KeyNotParsed', with what
+is wrong, when it is forced. The WM forces each binding's key when it
+loads the config, and reports the string and the binding's place.
+-}
+instance IsString Key where
+    fromString text = either (throw . KeyNotParsed) id (parseKey (Text.pack text))
+
+{- | What a key from a plain string that is no key throws when it is
+forced: why the string is no key. It shows as 'keyErrorMessage' says.
+-}
+type KeyNotParsed :: Type
+newtype KeyNotParsed = KeyNotParsed KeyError
+    deriving stock (Eq, Show)
+
+-- | Shown as 'keyErrorMessage' says.
+instance Exception KeyNotParsed where
+    displayException (KeyNotParsed err) = Text.unpack (keyErrorMessage err)
+
+{- | The key as a string that 'parseKey' reads back: its modifiers in the
+order @M-@, @M1-@ to @M5-@, @C-@, @S-@, then its character, or its
+keysym's first xkbcommon name in angle brackets, such as @M-S-\<Return\>@.
+-}
+keyText :: Key -> Text
+keyText (Key (Modifiers bits) keysym@(Keysym code)) = foldMap modifier modifierOrder <> keyPartText
+  where
+    modifier (index, prefix)
+        | testBit bits index = prefix
+        | otherwise = ""
+    keyPartText
+        | ownKey (fromIntegral code) = Text.singleton (chr (fromIntegral code))
+        | otherwise = "<" <> fromMaybe (Text.pack (show code)) (Map.lookup keysym nameOf) <> ">"
+    ownKey :: Int -> Bool
+    ownKey n = (n >= 0x21 && n <= 0x7E) || (n >= 0xA0 && n <= 0xFF)
+
+-- | The bit of each modifier, with its prefix, in the order 'keyText' writes them.
+modifierOrder :: [(Int, Text)]
+modifierOrder = [(7, "M-"), (2, "M1-"), (3, "M2-"), (4, "M3-"), (5, "M4-"), (6, "M5-"), (1, "C-"), (0, "S-")]
+
+-- | The first xkbcommon name of each keysym, in the header's order.
+nameOf :: Map.Map Keysym Text
+nameOf = Map.fromListWith (\_ first -> first) [(keysym, name) | (name, keysym) <- keysymNames]
 
 -- | The modifiers of the key.
 keyModifiers :: Key -> Modifiers
@@ -124,7 +182,7 @@ a valid set.
 -}
 type Modifiers :: Type
 newtype Modifiers = Modifiers Word8
-    deriving stock (Show)
+    deriving stock (Show, Generic)
     deriving newtype (Eq, Ord, Bits)
 
 -- | The modifiers of both sets, as '.|.' joins them.

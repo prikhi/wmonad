@@ -1,23 +1,26 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RequiredTypeArguments #-}
 
-{- | Tests of "WMonad.Core.Key": the plain call, the combinators and
-'parseKey' give the same key for the same text, and a string that is no
-key fails to compile with the message that 'parseKey' gives.
+{- | Tests of "WMonad.Core.Key": the plain call, the combinators, a
+plain string and 'parseKey' give the same key for the same text, a string
+that is no key fails to compile at its place with the message that
+'parseKey' gives, and a plain string that is no key throws that error
+when it is forced.
 -}
 module KeysTest (tests) where
 
-import BadKeys (badKeys, oneCharacterNames)
+import BadKeys (badKeys, oneCharacterNames, placedBadKey)
 import Control.Exception (TypeError (TypeError), evaluate, try)
 import Data.Bits (zeroBits, (.|.))
 import Data.Char (chr)
 import Data.Foldable (for_)
 import Data.Kind (Type)
+import Data.String (fromString)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Property, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
-import Test.Assert (assertContains, assertLeft, assertLength, withDetail)
+import Test.Assert (assertContains, assertLeft, assertLength, assertThrows, withDetail)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -34,6 +37,10 @@ tests =
         , testCase "the plain call and parseKey read every keysym name of the list alike" everyName
         , testProperty "parseKey reads any modifiers and keysym as the combinators build them" parsedAsBuilt
         , testCase "a string that is no key fails to compile with the message of parseKey" badStrings
+        , testCase "a string that is no key fails to compile at its place" badStringPlace
+        , testCase "a plain string that is no key throws the error of parseKey when it is forced" badPlainStrings
+        , testCase "keyText writes the modifiers in one order, then the character or the first name" keyTexts
+        , testProperty "parseKey reads back what keyText writes" readsBack
         , testCase "parseKey refuses a keysym name of one character" oneCharacterParsed
         , testCase "the plain call refuses a keysym name of one character" oneCharacterCalled
         ]
@@ -78,6 +85,7 @@ formsAgree =
         $ \Written{writtenText = text, writtenCall = call, writtenBuilt = built} -> withDetail (show text) $ do
             call @?= built
             parseKey text @?= Right call
+            fromString (Text.unpack text) @?= call
 
 everyName :: Assertion
 everyName = do
@@ -87,6 +95,7 @@ everyName = do
         call @?= zeroBits # keysym
         built @?= call
         parseKey text @?= Right call
+        fromString (Text.unpack text) @?= call
 
 -- | The text of each modifier, with its value.
 modifierTexts :: [(Text, Modifiers)]
@@ -100,7 +109,9 @@ parsedAsBuilt = property $ do
     let ownKey = [Text.singleton (chr (fromIntegral code)) | code >= 0x21 && code <= 0x7E || code >= 0xA0 && code <= 0xFF]
     let bracketed = ["<" <> name <> ">" | Text.length name > 1]
     written <- forAll (Gen.element (bracketed <> ownKey))
-    parseKey (foldMap fst chosen <> written) === Right (foldl' (.|.) zeroBits (map snd chosen) # keysym)
+    let built = foldl' (.|.) zeroBits (map snd chosen) # keysym
+    parseKey (foldMap fst chosen <> written) === Right built
+    fromString (Text.unpack (foldMap fst chosen <> written)) === built
 
 badStrings :: Assertion
 badStrings =
@@ -110,6 +121,43 @@ badStrings =
         result <- try (evaluate call)
         TypeError said <- assertLeft "the plain call" result
         assertContains "the compile error of the plain call" (Text.unpack (keyErrorMessage found)) said
+
+{- | The deferred compile error of a string that is no key names the
+file and the line of the call, as GHC's error names the place of a
+string it refuses.
+-}
+badStringPlace :: Assertion
+badStringPlace = do
+    let (call, line) = placedBadKey
+    result <- try (evaluate call)
+    TypeError said <- assertLeft "the plain call" result
+    assertContains "the compile error of the plain call" ("test/BadKeys.hs:" <> show line <> ":") said
+    assertContains "the compile error of the plain call" "not a key: \"M-Q-x\"" said
+
+badPlainStrings :: Assertion
+badPlainStrings =
+    for_ badKeys $ \(text, problem, _) -> withDetail (show text) $ do
+        thrown <- assertThrows @KeyNotParsed "the key of the plain string" (evaluate (fromString (Text.unpack text) :: Key))
+        thrown @?= KeyNotParsed (KeyError text problem)
+
+keyTexts :: Assertion
+keyTexts = do
+    keyText (modKey .|. shift # xK_Return) @?= "M-S-<Return>"
+    keyText (shift .|. ctrl .|. mod5 .|. mod4 .|. mod3 .|. mod2 .|. mod1 .|. modKey # xK_x) @?= "M-M1-M2-M3-M4-M5-C-S-x"
+    keyText (zeroBits # xK_space) @?= "<space>"
+    keyText (zeroBits # xK_M) @?= "M"
+    keyText (modKey # xK_minus) @?= "M--"
+    keyText (modKey # xK_less) @?= "M-<"
+    keyText (zeroBits # xK_nobreakspace) @?= "\xA0"
+    -- A keysym of two names takes its first in the header.
+    keyText (modKey # xK_Prior) @?= "M-<Prior>"
+
+readsBack :: Property
+readsBack = property $ do
+    chosen <- forAll (Gen.subsequence (map snd modifierTexts))
+    (_, keysym) <- forAll (Gen.element keysymNames)
+    let built = foldl' (.|.) zeroBits chosen # keysym
+    parseKey (keyText built) === Right built
 
 {- | EZConfig reads @\<L\>@ as the left arrow key, but xkbcommon's name @L@
 is the capital letter, so a name of one character is refused.
