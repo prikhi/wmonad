@@ -680,6 +680,7 @@ fn waits_coverage_diff_ignores_a_changed_non_rust_file_with_a_space() {
     );
     let base_dir = measured_out(
         &repo,
+        "rust.lcov",
         &[("crates/x.rs", &[(1, 1), (2, 1)])],
         &[("crates/x.rs", &[(1, 1), (2, 0)])],
     );
@@ -718,7 +719,12 @@ fn measured_run(
     base_lines: &[(usize, u64)],
     branch_lines: &[(usize, u64)],
 ) -> Output {
-    let base_dir = measured_out(repo, &[(path, base_lines)], &[(path, branch_lines)]);
+    let base_dir = measured_out(
+        repo,
+        "rust.lcov",
+        &[(path, base_lines)],
+        &[(path, branch_lines)],
+    );
     coverage_diff_in(repo.path(), base_dir.path(), base)
 }
 
@@ -754,7 +760,7 @@ fn coverage_diff_in(dir: &Path, base_dir: &Path, base: &str) -> Output {
 fn waits_coverage_diff_says_so_when_the_branch_has_no_lcov() {
     let repo = Repo::init();
     repo.commit(&[("crates/x.rs", "one\n")], "base");
-    let base_dir = measured_base();
+    let base_dir = measured_base("rust.lcov");
     let out = coverage_diff_in(repo.path(), base_dir.path(), "master");
     assert_exit!("the run with no branch report", 0, &out);
     assert_eq!(
@@ -768,7 +774,7 @@ fn waits_coverage_diff_says_so_when_the_branch_has_no_lcov() {
 fn waits_coverage_diff_fails_when_stdout_cannot_be_written() {
     let repo = Repo::init();
     repo.commit(&[("crates/x.rs", "one\n")], "base");
-    let base_dir = measured_base();
+    let base_dir = measured_base("rust.lcov");
     // Point stdout at /dev/full, so writing the answer fails.
     let out = without_git_env(&mut Command::new("/bin/sh"))
         .arg("-c")
@@ -793,7 +799,7 @@ fn waits_coverage_diff_fails_when_stdout_cannot_be_written() {
 fn waits_coverage_diff_fails_when_a_report_cannot_be_read() {
     let repo = Repo::init();
     repo.commit(&[("crates/x.rs", "one\n")], "base");
-    let base_dir = measured_base();
+    let base_dir = measured_base("rust.lcov");
     std::fs::create_dir_all(repo.path().join("coverage/rust.lcov"))
         .expect("make the report a folder");
     let out = coverage_diff_in(repo.path(), base_dir.path(), "master");
@@ -810,7 +816,7 @@ fn waits_coverage_diff_fails_when_a_report_cannot_be_read() {
 fn waits_coverage_diff_fails_when_a_report_is_malformed() {
     let repo = Repo::init();
     repo.commit(&[("crates/x.rs", "one\n")], "base");
-    let base_dir = measured_base();
+    let base_dir = measured_base("rust.lcov");
     write_file(&repo.path().join("coverage/rust.lcov"), "DA:1,1\n");
     let out = coverage_diff_in(repo.path(), base_dir.path(), "master");
     assert_exit!("the run with a malformed branch report", 2, &out);

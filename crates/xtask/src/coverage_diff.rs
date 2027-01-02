@@ -1129,6 +1129,7 @@ mod tests {
         let (repo, base) = one_commit_repo();
         let base_dir = crate::support::measured_out(
             &repo,
+            "rust.lcov",
             &[("crates/x.rs", &[(1, 1)])],
             &[("crates/x.rs", &[(1, 1)]), ("crates/new.rs", &[(1, 0)])],
         );
