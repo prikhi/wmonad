@@ -943,17 +943,17 @@ mod tests {
         )
     }
 
-    #[test]
-    fn differing_copies_of_one_mix_are_an_error_naming_both_files() {
-        let second = SPIKE_MIX.replace("(8:3-8:3", "(9:3-9:3");
+    /// The error of running the spike tix with `SPIKE_MIX` in
+    /// `mix-a` and `second` in `mix-b`.
+    fn differing_copy(second: &str) -> HpcLcovError {
         let (dir, tix_path, hpcdirs) = tree_with(
             SPIKE_TIX,
             &[
                 ("mix-a", "spike-0.1-inplace/Spike", SPIKE_MIX),
-                ("mix-b", "spike-0.1-inplace/Spike", &second),
+                ("mix-b", "spike-0.1-inplace/Spike", second),
             ],
         );
-        let err = assert_err!(
+        assert_err!(
             "the run with differing copies",
             run(
                 dir.path(),
@@ -961,7 +961,12 @@ mod tests {
                 &hpcdirs,
                 &dir.path().join("coverage/haskell.lcov")
             )
-        );
+        )
+    }
+
+    #[test]
+    fn differing_copies_of_one_mix_are_an_error_naming_both_files() {
+        let err = differing_copy(&SPIKE_MIX.replace("(8:3-8:3", "(9:3-9:3"));
         assert_contains!("the error", "mix-a", &err.to_string());
         assert_contains!("the error", "mix-b", &err.to_string());
         assert_contains!("the error", "spike-0.1-inplace/Spike", &err.to_string());
@@ -978,22 +983,7 @@ mod tests {
             SPIKE_MIX.replace("05:08:31", "05:08:32"),
         ];
         for second in cases {
-            let (dir, tix_path, hpcdirs) = tree_with(
-                SPIKE_TIX,
-                &[
-                    ("mix-a", "spike-0.1-inplace/Spike", SPIKE_MIX),
-                    ("mix-b", "spike-0.1-inplace/Spike", &second),
-                ],
-            );
-            let err = assert_err!(
-                "the run with a copy that differs in one field only",
-                run(
-                    dir.path(),
-                    &tix_path,
-                    &hpcdirs,
-                    &dir.path().join("coverage/haskell.lcov")
-                )
-            );
+            let err = differing_copy(&second);
             assert_contains!("the error", "mix-a", &err.to_string());
             assert_contains!("the error", "mix-b", &err.to_string());
             assert_contains!("the error", "spike-0.1-inplace/Spike", &err.to_string());
