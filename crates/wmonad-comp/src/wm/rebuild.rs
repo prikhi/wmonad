@@ -112,7 +112,8 @@ enum Outcome {
     /// The build failed: its kind, why, and its kept log, when its step
     /// failed, its steps left no WM binary or the new WM's check failed. A
     /// check that found errors in the config gives how many diagnostics
-    /// the lines before it listed.
+    /// the lines before it listed. At the session's start it names the
+    /// check's report instead, which lists them.
     Failed {
         failure: BuildFailure,
         message: String,
@@ -120,6 +121,8 @@ enum Outcome {
         log: Option<String>,
         #[serde(default)]
         diagnostics: Option<usize>,
+        #[serde(default)]
+        report: Option<String>,
     },
 }
 
@@ -188,11 +191,13 @@ pub(crate) fn failed_from_line(line: &str) -> Option<FailedResult> {
             message,
             log,
             diagnostics,
+            report,
         })) => Some(FailedResult {
             failure,
             message,
             log,
             diagnostics,
+            report,
         }),
         _ => None,
     }
@@ -242,6 +247,20 @@ pub(crate) fn read_log(path: &str) -> io::Result<BuildOutput> {
         head: String::from_utf8_lossy(&head).into_owned(),
         tail: Some(String::from_utf8_lossy(whole_lines).into_owned()),
     })
+}
+
+/// Each line of the check's report at `path`, without its newline: one
+/// diagnostic a line, its CBOR in hexadecimal, as the WM's check writes
+/// it. A line past [`LINE_MAX`] keeps its first bytes, as a line of the
+/// build's output does.
+pub(crate) fn read_report(path: &str) -> io::Result<Vec<String>> {
+    let file = File::open(path)?;
+    let mut listed = Vec::new();
+    read_lines(file, |line| {
+        listed.push(line);
+        true
+    });
+    Ok(listed)
 }
 
 /// Read one line of the build's output, or none when it is no JSON line
@@ -693,6 +712,10 @@ pub(crate) struct FailedResult {
     /// How many diagnostics a check that found errors in the config
     /// listed on the lines before the result.
     pub(crate) diagnostics: Option<usize>,
+    /// The check's report, which lists the diagnostics of a check that
+    /// found errors, when the result names one: at the session's start,
+    /// where one argument cannot carry them all.
+    pub(crate) report: Option<String>,
 }
 
 /// The diagnostics and the log record of a build that failed, from its
@@ -720,6 +743,7 @@ pub(crate) fn failed_diagnostics(
         message,
         log,
         diagnostics,
+        ..
     } = failed;
     let (failure, log) = (*failure, log.as_deref());
     let checked = check_diagnostics(failure, *diagnostics, listed);
@@ -819,12 +843,14 @@ fn end_of(
             message,
             log,
             diagnostics,
+            report,
         }) => Some(BuildEnd::Failed(failed_diagnostics(
             &FailedResult {
                 failure,
                 message,
                 log,
                 diagnostics,
+                report,
             },
             &ended.listed,
             ended.output,
@@ -988,7 +1014,8 @@ mod tests {
                 failure: BuildFailure::ToolMissing,
                 message: "broke".to_owned(),
                 log: None,
-                diagnostics: None
+                diagnostics: None,
+                report: None
             }))
         );
         assert_eq!(
@@ -999,7 +1026,8 @@ mod tests {
                 failure: BuildFailure::StepFailed,
                 message: "broke".to_owned(),
                 log: Some("/l".to_owned()),
-                diagnostics: None
+                diagnostics: None,
+                report: None
             }))
         );
     }
@@ -1014,7 +1042,8 @@ mod tests {
                 failure: BuildFailure::CheckFoundErrors,
                 message: "broke".to_owned(),
                 log: Some("/l".to_owned()),
-                diagnostics: Some(2)
+                diagnostics: Some(2),
+                report: None
             }))
         );
         assert_eq!(

@@ -887,7 +887,11 @@ fn wait_for_first_diagnostic(control: &mut Control, fixture: &mut Fixture, what:
 /// Each diagnostic `wmonad msg errors` lists, waiting for any to
 /// appear, once the compositor has run.
 #[track_caller]
-fn wait_for_all_diagnostics(control: &mut Control, fixture: &mut Fixture, what: &str) -> Vec<Value> {
+fn wait_for_all_diagnostics(
+    control: &mut Control,
+    fixture: &mut Fixture,
+    what: &str,
+) -> Vec<Value> {
     until_filled(what, &mut None, |got| {
         let reply = control.ask(&mut fixture.headless, ERRORS);
         *got = reply["diagnostics"]
@@ -938,9 +942,10 @@ fn waits_a_failed_check_on_mod_q_lists_each_diagnostic_of_the_new_wm() {
 const HUNDRED_ERRORS: &str =
     include_str!("../../../haskell/wmonad/test/golden/build-json-check-found-errors.txt");
 
-#[test]
-fn waits_a_check_that_finds_a_hundred_errors_lists_each_whole() {
-    let lines: Vec<Value> = HUNDRED_ERRORS
+/// The lines of [`HUNDRED_ERRORS`], each as JSON.
+#[track_caller]
+fn hundred_errors_lines() -> Vec<Value> {
+    HUNDRED_ERRORS
         .lines()
         .map(|line| {
             assert_ok!(
@@ -948,9 +953,36 @@ fn waits_a_check_that_finds_a_hundred_errors_lists_each_whole() {
                 serde_json::from_str(line)
             )
         })
-        .collect();
-    let build = FakeBuild::answering(&lines, Gate::Open);
-    let listed = all_listed_after_build(&Session::default(), build.program());
+        .collect()
+}
+
+#[test]
+fn waits_a_check_that_finds_a_hundred_errors_lists_each_whole() {
+    let build = FakeBuild::answering(&hundred_errors_lines(), Gate::Open);
+    assert_hundred_errors_listed(&all_listed_after_build(
+        &Session::default(),
+        build.program(),
+    ));
+}
+
+#[test]
+fn waits_a_check_at_the_sessions_start_that_finds_a_hundred_errors_lists_each_whole() {
+    let logged = hundred_errors_lines();
+    // A result that names no kept log still has its report read.
+    let mut unlogged = logged.clone();
+    if let Some(result) = unlogged.last_mut().and_then(Value::as_object_mut) {
+        result.remove("log");
+    }
+    for lines in [logged, unlogged] {
+        let (listed, _build) = all_listed_at_start(StartBuild::check_found_errors(&lines));
+        assert_hundred_errors_listed(&listed);
+    }
+}
+
+/// `listed` holds each of the hundred errors of [`HUNDRED_ERRORS`], in
+/// its order, each whole.
+#[track_caller]
+fn assert_hundred_errors_listed(listed: &[Value]) {
     assert_eq!(listed.len(), 100, "each error of the check is listed");
     for (entry, line) in listed.iter().zip(1..) {
         assert_eq!(entry["code"], "WMONAD-0015");
@@ -1207,15 +1239,25 @@ fn waits_a_failed_build_whose_restart_chord_cannot_be_shown_says_to_restart_the_
 /// event loop.
 #[track_caller]
 fn listed_at_start(failed: StartBuild) -> (Value, StartBuild) {
+    let (listed, failed) = all_listed_at_start(failed);
+    let [entry] = assert_exactly!("the diagnostics listed", listed);
+    (entry, failed)
+}
+
+/// Each diagnostic `wmonad msg errors` lists once a session started with
+/// `failed`, waiting for the start build's files to be read off the
+/// event loop.
+#[track_caller]
+fn all_listed_at_start(failed: StartBuild) -> (Vec<Value>, StartBuild) {
     let wm = FakeWmProgram::hello(vec![version(MAJOR, 0)]).command();
     let mut fixture = Fixture::with_clock(FakeClock::at(Timestamp::UNIX_EPOCH));
     fixture
         .headless
         .supervise_wm_with_failed_build(wm, None, Some(failed.line().to_owned()));
     let mut control = fixture.connect();
-    let entry =
-        wait_for_first_diagnostic(&mut control, &mut fixture, "the start build's diagnostic");
-    (entry, failed)
+    let listed =
+        wait_for_all_diagnostics(&mut control, &mut fixture, "the start build's diagnostics");
+    (listed, failed)
 }
 
 #[test]

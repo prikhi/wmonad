@@ -123,6 +123,11 @@ data Layout = Layout
     left no WM binary. It is @logs\/build-error.log@ in the state folder,
     beside the session logs. The next build that succeeds removes it.
     -}
+    , layoutFailedReport :: FilePath
+    {- ^ The report of the last check at the session's start that found
+    errors in the config, for the compositor to read: @logs\/check-report@
+    in the state folder, as the WM's check writes one.
+    -}
     }
     deriving stock (Eq, Show)
 
@@ -134,6 +139,7 @@ layoutFor config state =
         , layoutFresh = state </> "generations" </> "new"
         , layoutSlot = state </> "generations" </> "1"
         , layoutFailedLog = state </> "logs" </> "build-error.log"
+        , layoutFailedReport = state </> "logs" </> "check-report"
         }
 
 -- | The WM binary inside a slot or a fresh build folder.

@@ -126,6 +126,7 @@ tests =
                 , testCase "wmonad build --json reports a failed check with each diagnostic, and exits 1" buildJsonCheckFailed
                 , buildJsonHundredErrors
                 , testCase "a failed check at the session's start starts the last WM that built" startsLastGoodAfterCheck
+                , testCase "a check at the session's start that finds a hundred errors hands the compositor each" startHandsOverEachCheckError
                 , testCase "wmonad build --json with no config says so, names the stock WM, and exits 1" buildJsonNoConfig
                 , testCase "wmonad build --json writes each step as it happens" buildJsonStreams
                 , testCase "WMONAD_CONFIG_DIR names the config folder in place of XDG's" configDirNamesFolder
@@ -781,6 +782,28 @@ startsLastGoodAfterCheck = withScratch $ \scratch@(env, bin) -> do
     assertContains "the stderr" "the check says why" err
     assertContains "the stderr" "the config fails to load, with 2 errors" err
     assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
+
+{- | At the session's start, a new WM whose check finds a hundred errors
+hands the compositor each of them: the failed result names a report that
+lists each, as the WM's check writes it, in the order that
+@wmonad build --json@ lists them ('hundredErrorsGolden').
+-}
+startHandsOverEachCheckError :: Assertion
+startHandsOverEachCheckError = withScratch $ \scratch@(env, bin) -> do
+    standInConfigFile env
+    old <- earlierWm (standInEnv env)
+    exe <- getExecutablePath
+    _ <- writeFakeTool bin "ghc" (writesFakeAfterFlag "-o" (standInWm exe hundredErrorsRole))
+    compositor <- fakeCompositor bin
+    (code, _) <- runFrontDoor scratch
+    code @?= ExitSuccess
+    result <- startedAfterFailure compositor [old]
+    field "failure" result @?= textField "check-found-errors"
+    field "diagnostics" result @?= Just (Aeson.toJSON (100 :: Int))
+    report <- assertMatch "the report the result names" (matching "a path" (\case Just (Aeson.String path) -> Just (T.unpack path); _ -> Nothing)) (field "report" result)
+    golden <- assertJust "the golden lines" . parseJsonLines =<< readFile hundredErrorsGolden
+    reported <- lines <$> readFile report
+    reported @?= [T.unpack line | Just (Aeson.String line) <- map (field "diagnostic") golden]
 
 -- | Each stand-in role of these tests, and what it runs.
 standIns :: [(String, IO ())]

@@ -161,7 +161,9 @@ What each part holds:
    with the WM that built. A failed build starts the last WM that built,
    and no config starts the stock WM. When a failed build starts the
    last WM that built, the front door hands the compositor the failed
-   result, and the compositor raises its diagnostic from it.
+   result, and the compositor raises its diagnostic from it. A failed
+   check's result names the check's report, which lists each of its
+   errors (section 6.2).
 3. The compositor creates a `CLOEXEC` socketpair (a connected pair of
    sockets that programs it runs later do not inherit). It spawns the WM
    with one end as its standard input, and watches it via a pidfd. At the
@@ -400,7 +402,7 @@ packaged.
 | `wmonad init` | front door | M8 |
 | `<wm binary> --probe` | each built WM binary: prints the version list its `Hello` sends, and exits. The front door calls it | M2 |
 | `<wm binary> --check REPORT` | each built WM binary: loads the config's values and checks its keymap (section 5.5), writes each error as a diagnostic in the file REPORT without connecting, and exits 0 when the config loads and 1 when it does not. The report is a file of its own, so nothing the config prints spoils it. The rebuild runs it before switching (section 6.2) | M1 |
-| `wmonad-compositor --nested`, `--headless N`, each with `--build PROGRAM`, `--build-failed JSON` and `--wm PROGRAM [ARG...]` | compositor flags that the front door and tests pass; `--wm` names the WM the supervisor starts, `--build` the front door whose `build --json` mod+q runs, and `--build-failed` the failed result of a build that failed at the session's start. Users run `wmonad --nested` | M0 |
+| `wmonad-compositor --nested`, `--headless N`, each with `--build PROGRAM`, `--build-failed JSON` and `--wm PROGRAM [ARG...]` | compositor flags that the front door and tests pass; `--wm` names the WM the supervisor starts, `--build` the front door whose `build --json` mod+q runs, and `--build-failed` the failed result of a build that failed at the session's start, which may name a check's report. Users run `wmonad --nested` | M0 |
 | `wmonad-compositor --version` | the compositor: its version and the protocol version it speaks, as one line. `wmonad version` shows it | M0 |
 | `wmonad-compositor log [FLAGS]` | the compositor: renders the session file for `wmonad log`, with the renderer its stderr uses | M0 |
 | `wmonad-replay [--shrink]` | developer tool in the repository, not packaged | M1 |
@@ -2099,7 +2101,13 @@ each diagnostic on a line of its own before the result:
 `{"diagnostic":…}`, with its CBOR in hexadecimal. The result counts
 them. So a check with many errors stays under the compositor's cap on a
 line, the log hub's cap on a message of section 4.7. The compositor puts
-each in its ring as the WM made it. Lines that do not match the count,
+each in its ring as the WM made it. At the session's start the front
+door hands the compositor the result as one argument, which Linux caps
+at 128 KiB, so many errors do not fit in it. The result names a report
+instead: `logs/check-report` in the state folder, one diagnostic in
+hexadecimal a line, as the WM's check writes it. The compositor reads it
+on its reader thread, with the kept log, and puts each diagnostic in its
+ring, as on mod+q. Lines that do not match the count,
 or do not read, get the compositor's own diagnostic instead, which says
 it could not read them. The kind `check-unreadable` is a report that the
 front door cannot read, such as one from another wmonad version. The

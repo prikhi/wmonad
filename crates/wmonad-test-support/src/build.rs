@@ -253,6 +253,9 @@ pub struct StartBuild {
     line: String,
     /// The folder of the build log the result names, if it wrote one.
     log: Option<TempDir>,
+    /// The folder of the check's report the result names, if it wrote
+    /// one, kept for the test's life.
+    _report: Option<TempDir>,
 }
 
 impl StartBuild {
@@ -269,6 +272,7 @@ impl StartBuild {
         Self {
             line: result.to_string(),
             log: Some(folder),
+            _report: None,
         }
     }
 
@@ -283,7 +287,11 @@ impl StartBuild {
             "message": "ghc is not on PATH.",
         })
         .to_string();
-        Self { line, log: None }
+        Self {
+            line,
+            log: None,
+            _report: None,
+        }
     }
 
     /// A step that failed, naming a build log that does not exist.
@@ -298,6 +306,36 @@ impl StartBuild {
         Self {
             line: result.to_string(),
             log: Some(folder),
+            _report: None,
+        }
+    }
+
+    /// A new WM's check that found errors, from `lines`, what
+    /// `wmonad build --json` printed for it: the diagnostic lines, then
+    /// the result. The diagnostics go in a report, one line each as the
+    /// check writes it, and the result names that report.
+    ///
+    /// # Panics
+    ///
+    /// When `lines` end in no result, or the report cannot be written.
+    #[must_use]
+    #[track_caller]
+    pub fn check_found_errors(lines: &[Value]) -> Self {
+        let (result, listed) = lines.split_last().expect("the lines end in a result");
+        let folder = tempfile::tempdir().expect("a folder for the check's report");
+        let report = folder.path().join("check-report");
+        let mut written = String::new();
+        for diagnostic in listed.iter().filter_map(|line| line["diagnostic"].as_str()) {
+            written.push_str(diagnostic);
+            written.push('\n');
+        }
+        fs::write(&report, written).expect("write the check's report");
+        let mut result = result.clone();
+        result["report"] = json!(utf8(&report));
+        Self {
+            line: result.to_string(),
+            log: None,
+            _report: Some(folder),
         }
     }
 

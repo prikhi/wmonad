@@ -21,6 +21,7 @@ module WMonad.Cli.Start (
 import Control.Exception (IOException, throwIO, try)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BL
 import Data.Char (ord)
@@ -39,7 +40,7 @@ import WMonad.Cli.Build (
     BuildFailure (CheckFailed, MissingConfig),
     CheckFailure (CheckFound),
     Failed (Failed, failedLog, failedWhy),
-    Layout (layoutSlot),
+    Layout (layoutFailedReport, layoutSlot),
     Message (Message, messageSeverity, messageText),
     Severity (Failure, Notice, Success, Warning),
     describeCheckErrors,
@@ -53,6 +54,7 @@ import WMonad.Cli.Build.Run (Environment (envHome, envVariables), build, layoutO
 import WMonad.Cli.Console (showMessage, showOutput, showReply)
 import WMonad.Cli.SocketPath (filesystemByteChars)
 import WMonad.Protocol.Wire (toBytes)
+import WMonad.Runtime.Check (writeReport)
 import WMonad.Runtime.Hex (hex, paddedHex)
 
 -- | The compositor's program, found on @PATH@.
@@ -101,7 +103,8 @@ start backend = do
                 then do
                     say StartingLastGood
                     result <- buildResult [self, stockWmRole] (Left (failure, message))
-                    pure ([lastGood], Just (asciiLine result))
+                    report <- startReport layout failure
+                    pure ([lastGood], Just (asciiLine (withReport report result)))
                 else exitWith (ExitFailure 1)
     executeFile compositor False (compositorArgs backend self failed wm) (Just (envVariables env))
 
@@ -197,6 +200,32 @@ buildResult stock = \case
                     <> ["diagnostics" .= length found | CheckFailed _ (CheckFound found) <- [failedWhy]]
                 )
             )
+
+{- | The report of a check that found errors in the config, written at
+the session's start for the compositor: each diagnostic on a line of its
+own, as the WM's check writes it, at the layout's 'layoutFailedReport'.
+One argument cannot carry many errors, so the failed result names the
+report ('withReport'). Give its path as UTF-8, as 'buildResult' gives
+its paths. Any other failure has no report. A report that cannot be
+written is none, with a warning that says so.
+-}
+startReport :: Layout -> Failed -> IO (Maybe T.Text)
+startReport layout Failed{failedWhy} = case failedWhy of
+    CheckFailed _ (CheckFound found) -> do
+        let path = layoutFailedReport layout
+        written <- writeReport path (toList found)
+        case written of
+            Right () -> Just <$> utf8Text path
+            Left err -> do
+                showMessage (Message Warning ("could not write the check's report " <> path <> " for the compositor, because " <> show err <> ", so wmonad msg errors lists the check's errors as one. Run wmonad build in a terminal to see each."))
+                pure Nothing
+    _ -> pure Nothing
+
+-- | A failed result that names the check's report, when there is one.
+withReport :: Maybe T.Text -> Aeson.Value -> Aeson.Value
+withReport report result = case (report, result) of
+    (Just path, Aeson.Object fields) -> Aeson.Object (KeyMap.insert "report" (Aeson.String path) fields)
+    _ -> result
 
 {- | A JSON value as one ASCII string: each character past ASCII as a
 @\uXXXX@ escape, which JSON readers decode back. The string encodes
