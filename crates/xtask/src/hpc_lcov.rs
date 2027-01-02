@@ -458,15 +458,15 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Take a list of string literals.
-    fn string_list(&mut self) -> Option<Vec<String>> {
+    /// Take a list of items, each read by `item`.
+    fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
         self.expect('[').ok()?;
         let mut found = Vec::new();
         if self.take(']').is_some() {
             return Some(found);
         }
         loop {
-            found.push(self.string()?);
+            found.push(item(self)?);
             if self.take(',').is_some() {
                 continue;
             }
@@ -475,21 +475,35 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Take a list of numbers.
-    fn number_list(&mut self) -> Option<Vec<u64>> {
-        self.expect('[').ok()?;
+    /// Take a list of items, each read by `item`, or the first
+    /// item's error.
+    fn result_list<T>(
+        &mut self,
+        mut item: impl FnMut(&mut Self) -> Result<T, String>,
+    ) -> Result<Vec<T>, String> {
+        self.expect('[')?;
         let mut found = Vec::new();
         if self.take(']').is_some() {
-            return Some(found);
+            return Ok(found);
         }
         loop {
-            found.push(self.number()?);
+            found.push(item(self)?);
             if self.take(',').is_some() {
                 continue;
             }
-            self.expect(']').ok()?;
-            return Some(found);
+            self.expect(']')?;
+            return Ok(found);
         }
+    }
+
+    /// Take a list of string literals.
+    fn string_list(&mut self) -> Option<Vec<String>> {
+        self.list(Self::string)
+    }
+
+    /// Take a list of numbers.
+    fn number_list(&mut self) -> Option<Vec<u64>> {
+        self.list(Self::number)
     }
 
     /// Whether only whitespace is left.
@@ -506,18 +520,7 @@ impl<'a> Parser<'a> {
 fn parse_tix(text: &str) -> Result<Vec<TixModule>, String> {
     let mut parser = Parser::new(text);
     parser.expect_ident("Tix")?;
-    parser.expect('[')?;
-    let mut modules = Vec::new();
-    if parser.take(']').is_none() {
-        loop {
-            modules.push(parse_tix_module(&mut parser)?);
-            if parser.take(',').is_some() {
-                continue;
-            }
-            parser.expect(']')?;
-            break;
-        }
-    }
+    let modules = parser.result_list(parse_tix_module)?;
     if !parser.at_end() {
         return Err(format!("unexpected text at byte {}", parser.pos));
     }
@@ -600,18 +603,7 @@ fn parse_mix(text: &str) -> Result<Mix, String> {
     let tabstop = parser
         .number()
         .ok_or_else(|| format!("expected a tab stop at byte {}", parser.pos))?;
-    parser.expect('[')?;
-    let mut boxes = Vec::new();
-    if parser.take(']').is_none() {
-        loop {
-            boxes.push(parse_box(&mut parser)?);
-            if parser.take(',').is_some() {
-                continue;
-            }
-            parser.expect(']')?;
-            break;
-        }
-    }
+    let boxes = parser.result_list(parse_box)?;
     if !parser.at_end() {
         return Err(format!("unexpected text at byte {}", parser.pos));
     }
