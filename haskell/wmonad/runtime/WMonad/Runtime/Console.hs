@@ -24,7 +24,7 @@ import Data.Char (isControl)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import System.IO (BufferMode (LineBuffering), hPutChar, hPutStr, hSetBuffering, stderr, stdout)
-import System.IO.Error (ioeGetErrorString, isPermissionError)
+import System.IO.Error (ioeGetErrorString)
 import WMonad.Runtime.Hex (paddedHex)
 
 {- | Make stdout send each line as it ends. GHC buffers stdout into a pipe
@@ -89,6 +89,4 @@ escapeControl c = hPutStr stderr ("\\u{" <> paddedHex (fromEnum c) <> "}")
 
 -- | Why an IO action failed, in a person's words.
 ioReason :: IOException -> String
-ioReason err
-    | isPermissionError err = "permission denied"
-    | otherwise = ioeGetErrorString err
+ioReason = ioeGetErrorString
