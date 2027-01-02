@@ -29,7 +29,7 @@ import WMonad.Core (Event (Event), EventKind (OutputConnected), Time (Time), def
 import WMonad.Core.ChoiceName
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout
-import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug), LogRecord (recordMessage), Threshold (Through), Value (TextValue, WindowValue), runLogW)
+import WMonad.Core.Log (Field (Field), Level (Debug), Value (TextValue, WindowValue))
 import WMonad.Core.Model
 import WMonad.Core.Model.Base (modelWindows, putWindow)
 import WMonad.Core.Model.Spot
@@ -744,13 +744,13 @@ landingRecords = do
     -- On every viewed tag, the tags come in the pick's order, first first.
     debugFacts (openWindow defaultArrival landAllViewed byShownOrder (window 2) (plainProps "two") baseShowingWww)
         @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term, www")])]
-    map recordMessage (snd (runLogW (Filter (Through Debug) []) (openWindow defaultArrival landPointed byShownOrder (window 1) (plainProps "one") connected))) @?= ["a new window lands on an output"]
+    debugMessages (openWindow defaultArrival landPointed byShownOrder (window 1) (plainProps "one") connected) @?= ["a new window lands on an output"]
 
 waitingRecords :: IO ()
 waitingRecords = do
     debugFacts (openWindow defaultArrival landFirstViewed byShownOrder (window 2) (plainProps "two") emptyModel)
         @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2))])]
-    map recordMessage (snd (runLogW (Filter (Through Debug) []) (openWindow defaultArrival landFirstViewed byShownOrder (window 2) (plainProps "two") emptyModel))) @?= ["a new window waits for an output"]
+    debugMessages (openWindow defaultArrival landFirstViewed byShownOrder (window 2) (plainProps "two") emptyModel) @?= ["a new window waits for an output"]
     -- Positive control: a refused open makes none.
     debugFacts (openWindow defaultArrival landPointed byShownOrder (window 1) (plainProps "one") base) @?= []
 
@@ -854,8 +854,7 @@ updateRecords :: IO ()
 updateRecords = do
     let first = valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 1) (plainProps "one") emptyModel))
         waiting = valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 2) (plainProps "two") first))
-        (_, records) = runLogW (Filter (Through Debug) []) (update defaultConfig (Event (Time 99) (OutputConnected left screen)) waiting)
-    map recordFacts records
+    debugFacts (update defaultConfig (Event (Time 99) (OutputConnected left screen)) waiting)
         @?= [ (Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "1")])
             , (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "left"), Field "tags" (TextValue "1")])
             , (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "1")])
