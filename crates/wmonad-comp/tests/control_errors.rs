@@ -1251,21 +1251,21 @@ fn waits_a_wm_restart_after_a_failed_start_raises_the_start_diagnostic_once() {
     restart_joined_wm(&mut control, &mut fixture, &starts);
     starts_listed(&mut control, &mut fixture, &starts, 2);
     control.wait_joined(&mut fixture.headless);
-    let [entry] = assert_exactly!(
+    let [after] = assert_exactly!(
         "the diagnostics listed after the restart",
         control.ask(&mut fixture.headless, ERRORS)["diagnostics"]
             .as_array()
             .cloned()
             .unwrap_or_default()
     );
-    assert_eq!(entry["code"], "WMONAD-0008");
+    assert_eq!(after["code"], "WMONAD-0008");
     // The fake clock stands still, so a second raising would bump this
     // entry's count within the repeat window instead of adding another.
-    assert_eq!(entry["count"], 1);
+    assert_eq!(after["count"], 1);
     assert_contains!(
         "what the diagnostic says after the restart",
         "the last WM that built starts",
-        entry["what"].as_str().unwrap_or_default()
+        after["what"].as_str().unwrap_or_default()
     );
 }
 
