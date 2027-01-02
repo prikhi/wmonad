@@ -33,7 +33,7 @@ module WMonad.Core.Model.Saved (
     restoreSaved,
 ) where
 
-import Codec.CBOR.Decoding (Decoder, decodeInteger, decodeListLen, decodeListLenOf, decodeString, decodeWord, decodeWord64)
+import Codec.CBOR.Decoding (Decoder, decodeInt, decodeInteger, decodeListLen, decodeListLenOf, decodeString, decodeWord, decodeWord64)
 import Codec.CBOR.Encoding (Encoding, encodeInteger, encodeListLen, encodeString, encodeWord, encodeWord64)
 import Codec.CBOR.Read (deserialiseFromBytes)
 import Codec.CBOR.Write (toStrictByteString)
@@ -229,16 +229,14 @@ decodeSaved = do
         decodeListLenOf 5
         across <- part
         down <- part
-        width <- int
-        height <- int
+        width <- decodeInt
+        height <- decodeInt
         when (width < 0 || height < 0) (fail "a floating window's size is 0 or more")
         raisedAt <- decodeInteger
         pure FloatPlace{floatRect = FloatRect{floatCenter = Fractions{fractionAcross = across, fractionDown = down}, floatWidth = width, floatHeight = height}, floatRaisedAt = raisedAt}
     -- A part of an output's width or height, from 0 to 1.
     part :: Decoder s Rational
     part = rational >>= \r -> if r < 0 || r > 1 then fail "a part of an output is from 0 to 1" else pure r
-    int :: Decoder s Int
-    int = decodeInteger >>= \n -> if n < toInteger (minBound :: Int) || n > toInteger (maxBound :: Int) then fail "a number that fits an Int" else pure (fromInteger n)
     spot :: Decoder s (TagName, Spot)
     spot = do
         decodeListLenOf 3

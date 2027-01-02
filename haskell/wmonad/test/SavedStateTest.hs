@@ -49,6 +49,7 @@ tests =
         , testCase "a state of another version, or of no version, is refused" refused
         , testCase "version 1 points each output at its first shown tag, and version 2 where it pointed" pointedVersions
         , testCase "version 3 keeps where a window floats, and version 2 gives every window the tiled layer" floatVersions
+        , testCase "a float's size is read where it fits an Int, and refused where it does not" floatSizeBounds
         , testCase "a float whose output is gone floats on the output it lands on, its middle at the same part of it" floatLandsElsewhere
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
         , testCase "a tag's layout moves by its name to its place in the new list" layoutsByName
@@ -205,7 +206,11 @@ of the way across its output and a ninth of the way down, 300 wide and
 fourth value in version 3: none or one float.
 -}
 versionThreeFloating :: ByteString.ByteString
-versionThreeFloating = unhex ("8703" <> "8182018401646c6566748183647465726d0000" <> "818582010c82010919012c18c800" <> "8282646c656674647465726d82646c65667463777777" <> "8184646c656674008282647465726d01826377777700" <> "647465726d" <> afterOutputs)
+versionThreeFloating = versionThreeWidth "19012c"
+
+-- | The state of 'versionThreeFloating' with the float's width written as this CBOR value.
+versionThreeWidth :: String -> ByteString.ByteString
+versionThreeWidth widthHex = unhex ("8703" <> "8182018401646c6566748183647465726d0000" <> "818582010c820109" <> widthHex <> "18c800" <> "8282646c656674647465726d82646c65667463777777" <> "8184646c656674008282647465726d01826377777700" <> "647465726d" <> afterOutputs)
 
 floatVersions :: Assertion
 floatVersions = do
@@ -308,6 +313,13 @@ handedOnUnderLoad = do
   where
     placed answer = [W.setGeometryWindow geometry | S.CommandSetGeometry geometry <- answer]
     three = filter (`elem` [1, 2, 3]) . placed
+
+floatSizeBounds :: Assertion
+floatSizeBounds = do
+    -- In CBOR, 1b and eight bytes is a number of 64 bits: the largest Int, and one above it.
+    widest <- assertRight "the state with the largest width an Int holds" (readSaved (versionThreeWidth "1b7fffffffffffffff"))
+    fmap (floatWidth . floatRect) (floatPlaceOf (window 1) (unlogged $ restoreSaved defaultArrival landFirstViewed byShownOrder names widest (snapshotOf base))) @?= Just maxBound
+    assertLeft "the state with a width one above the largest Int" (readSaved (versionThreeWidth "1b8000000000000000")) >>= assertMatch_ "an unreadable state" unreadable
 
 floatLandsElsewhere :: Assertion
 floatLandsElsewhere = do
