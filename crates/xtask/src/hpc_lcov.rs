@@ -194,7 +194,10 @@ pub(crate) fn run(
 
 /// The mix file of `module`, from the first hpcdir folder that
 /// holds it, checked against the module's tix entry. Identical
-/// copies in several folders are one mix file.
+/// copies in several folders are one mix file. Copies are
+/// compared as file text, not as the parsed mix, so a copy
+/// that differs in a field the report does not count, such as
+/// a box's end position, its label or the time, still refuses.
 ///
 /// # Errors
 ///
@@ -202,7 +205,7 @@ pub(crate) fn run(
 /// cannot be read or does not parse, when the copies differ, or
 /// when the module's hash or counts disagree with the mix file.
 fn mix_for(module: &TixModule, root: &Path, hpcdirs: &[PathBuf]) -> Result<Mix, HpcLcovError> {
-    let mut copies: Vec<(PathBuf, Mix)> = Vec::new();
+    let mut copies: Vec<(PathBuf, String, Mix)> = Vec::new();
     for hpcdir in hpcdirs {
         let candidate = root.join(hpcdir).join(format!("{}.mix", module.name));
         let Some(text) = read_if_any(&candidate)? else {
@@ -212,8 +215,8 @@ fn mix_for(module: &TixModule, root: &Path, hpcdirs: &[PathBuf]) -> Result<Mix, 
             path: candidate.clone(),
             detail,
         })?;
-        if let Some((first_path, first)) = copies.first() {
-            if first != &mix {
+        if let Some((first_path, first_text, _first)) = copies.first() {
+            if first_text != &text {
                 return Err(HpcLcovError::DifferingMix {
                     module: module.name.clone(),
                     first: first_path.clone(),
@@ -221,10 +224,10 @@ fn mix_for(module: &TixModule, root: &Path, hpcdirs: &[PathBuf]) -> Result<Mix, 
                 });
             }
         } else {
-            copies.push((candidate, mix));
+            copies.push((candidate, text, mix));
         }
     }
-    let Some((_, mix)) = copies.into_iter().next() else {
+    let Some((_, _, mix)) = copies.into_iter().next() else {
         return Err(HpcLcovError::MissingMix {
             module: module.name.clone(),
         });
@@ -962,6 +965,39 @@ mod tests {
         assert_contains!("the error", "mix-a", &err.to_string());
         assert_contains!("the error", "mix-b", &err.to_string());
         assert_contains!("the error", "spike-0.1-inplace/Spike", &err.to_string());
+    }
+
+    #[test]
+    fn copies_that_differ_only_in_an_end_label_or_time_are_errors() {
+        // The parsed mix keeps only each box's start line, so
+        // these copies agree on everything the report counts
+        // yet are not the same mix file.
+        let cases = [
+            SPIKE_MIX.replace("(8:3-8:3", "(8:3-8:99"),
+            SPIKE_MIX.replace("[\"unused\"]", "[\"different\"]"),
+            SPIKE_MIX.replace("05:08:31", "05:08:32"),
+        ];
+        for second in cases {
+            let (dir, tix_path, hpcdirs) = tree_with(
+                SPIKE_TIX,
+                &[
+                    ("mix-a", "spike-0.1-inplace/Spike", SPIKE_MIX),
+                    ("mix-b", "spike-0.1-inplace/Spike", &second),
+                ],
+            );
+            let err = assert_err!(
+                "the run with a copy that differs in one field only",
+                run(
+                    dir.path(),
+                    &tix_path,
+                    &hpcdirs,
+                    &dir.path().join("coverage/haskell.lcov")
+                )
+            );
+            assert_contains!("the error", "mix-a", &err.to_string());
+            assert_contains!("the error", "mix-b", &err.to_string());
+            assert_contains!("the error", "spike-0.1-inplace/Spike", &err.to_string());
+        }
     }
 
     #[test]
