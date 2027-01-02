@@ -11,12 +11,14 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy.Char8 qualified as BLC
+import Data.Char (chr, ord)
 import Data.Foldable (for_)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import GHC.IO.Encoding (char8, getFileSystemEncoding, setFileSystemEncoding)
 import GHC.Stack (HasCallStack)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getPermissions, removeFile, setOwnerWritable, setPermissions)
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
@@ -34,7 +36,7 @@ import WMonad.Cli (Backend (Nested), Command (Start), parseCommand, stockWmRole)
 import WMonad.Cli.Build
 import WMonad.Cli.Build.Run (Environment (..), build, configDirVariable, layoutOf)
 import WMonad.Cli.Main qualified as Cli
-import WMonad.Cli.Start (compositorName, start)
+import WMonad.Cli.Start (asciiLine, buildResult, compositorName, start)
 import WMonad.Runtime.Hello (helloBytes)
 import WMonad.Test.Deadline (withinDeadline)
 import WMonad.Test.FakeTool (Call (Call, callArgs, callFolder), fakeToolCalls, writeFakeTool, writesAfterFlag, writesFirstArgument)
@@ -83,6 +85,9 @@ tests =
                 , testCase "bare wmonad on a bare terminal exits 1 before any build" bareRefusesTerminal
                 , testCase "a failed build starts the last WM that built" startsLastGood
                 , testCase "a failed build from a home past ASCII starts the last WM, with its log uncorrupted" startsLastGoodUtf8Home
+                , testCase "a failed build from a home past ASCII starts the last WM under the C locale, with its log uncorrupted" startsLastGoodCLocale
+                , testCase "a failed result under the char8 filesystem encoding names its log and message paths as written, as ASCII" buildResultUnderChar8
+                , testCase "an ASCII line escapes a character past the BMP as a surrogate pair" asciiLineEscapesAstral
                 , testCase "a missing config starts the stock WM, with no build" startsStock
                 , testCase "wmonad stock-wm runs the stock WM, which says its hello" runsStock
                 , testCase "a failed build with no WM before exits 1" exitsWithoutWm
@@ -804,6 +809,71 @@ startsLastGoodUtf8Home = withScratch $ \(env, bin) -> do
     code @?= ExitSuccess
     startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv homeEnv)))
     assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
+
+{- | A failed build from a home past ASCII under the C locale starts
+the last WM that built, with the failed result's log as written. Under
+the C locale the filesystem encoding is ASCII, so the home read from the
+environment holds surrogate escapes for its non-ASCII bytes. The
+@--build-failed@ line must still encode for @executeFile@, and its
+@log@ must decode to the real path.
+-}
+startsLastGoodCLocale :: Assertion
+startsLastGoodCLocale = withScratch $ \(env, bin) -> do
+    let home = envHome env </> "café"
+        homeEnv = env{envHome = home}
+    createDirectoryIfMissing True home
+    standInConfigFile homeEnv
+    old <- earlierWm (standInEnv homeEnv)
+    _ <- writeFakeTool bin "ghc" "echo 'wmonad.hs: parse error'\nexit 1"
+    compositor <- fakeCompositor bin
+    (code, err) <- runFrontDoorWith [("LC_ALL", "C"), ("LANG", "C")] (homeEnv, bin)
+    code @?= ExitSuccess
+    startedFailedWith compositor [old] (layoutFailedLog (layoutOf (standInEnv homeEnv)))
+    assertContains "the stderr" "wmonad: warning: starting the last WM that built" err
+
+{- | The failed result under the filesystem encoding the C locale
+gives, @char8@: its @log@ and the path in its @message@ are as written,
+and the line for @executeFile@ is ASCII.
+-}
+buildResultUnderChar8 :: Assertion
+buildResultUnderChar8 = do
+    previous <- getFileSystemEncoding
+    setFileSystemEncoding char8
+    finally check (setFileSystemEncoding previous)
+  where
+    realLog = "/home/café/logs/build-error.log"
+    realFolder = "/home/café/state"
+    check = do
+        result <-
+            buildResult
+                ["front-door", "stock-wm"]
+                ( Left
+                    ( Failed (NoBinary GhcRoute) (Just (cLocaleForm realLog))
+                    , Message Failure ("cannot write " <> cLocaleForm realFolder <> ": permission denied.")
+                    )
+                )
+        field "log" result @?= Just (Aeson.String (T.pack realLog))
+        field "message" result @?= Just (Aeson.String (T.pack ("cannot write " <> realFolder <> ": permission denied.")))
+        let line = asciiLine result
+        all (\c -> ord c < 128) line @?= True
+        decoded <- jsonLine line
+        field "log" decoded @?= Just (Aeson.String (T.pack realLog))
+        field "message" decoded @?= Just (Aeson.String (T.pack ("cannot write " <> realFolder <> ": permission denied.")))
+
+{- | A path as a read under an ASCII filesystem encoding gives it: each
+UTF-8 byte past ASCII as a surrogate escape.
+-}
+cLocaleForm :: String -> String
+cLocaleForm = map byte . BS.unpack . TE.encodeUtf8 . T.pack
+  where
+    byte b
+        | b < 128 = chr (fromIntegral b)
+        | otherwise = chr (0xDC00 + fromIntegral b)
+
+asciiLineEscapesAstral :: Assertion
+asciiLineEscapesAstral =
+    asciiLine (Aeson.String (T.pack ['a', chr 0x1F600, 'b']))
+        @?= "\"a\\ud83d\\ude00b\""
 
 startsStock :: Assertion
 startsStock = withScratch $ \scratch@(_, bin) -> do
