@@ -18,6 +18,7 @@ module WMonad.Core.Layout (
     rectMiddle,
     spanHolds,
     rectHolds,
+    Fractions (..),
 
     -- * Tiling parameters
     MasterRatio,
@@ -136,6 +137,18 @@ spanHolds lo size at = lo <= at && at <= lo + size
 -- | Whether a rectangle holds a point, its edges included.
 rectHolds :: Point -> Rect -> Bool
 rectHolds Point{pointX, pointY} Rect{rectX, rectY, rectWidth, rectHeight} = spanHolds rectX rectWidth pointX && spanHolds rectY rectHeight pointY
+
+{- | A part of a rectangle's width and a part of its height, each from 0
+to 1.
+-}
+type Fractions :: Type
+data Fractions = Fractions
+    { fractionAcross :: !Rational
+    -- ^ The part of the width.
+    , fractionDown :: !Rational
+    -- ^ The part of the height.
+    }
+    deriving stock (Eq, Show)
 
 -- | The share of the screen the master windows take, above 0 and below 1.
 type MasterRatio :: Type

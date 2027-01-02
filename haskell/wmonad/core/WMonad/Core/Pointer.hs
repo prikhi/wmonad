@@ -43,7 +43,7 @@ import GHC.Generics (Generic)
 import GHC.Stack (HasCallStack, callStack, withFrozenCallStack)
 import WMonad.Core.ChoiceName (ChoiceName, builtIn, choiceNameText)
 import WMonad.Core.ConfigCode (ChoiceKind (FocusStyleChoice, WarpChoice), ConfigCode, Subject (ChoiceSubject), call, configCode, forcedEach)
-import WMonad.Core.Layout (Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY), rectHolds)
+import WMonad.Core.Layout (Fractions (Fractions, fractionAcross, fractionDown), Point (Point, pointX, pointY), Rect (Rect, rectHeight, rectWidth, rectX, rectY), rectHolds)
 import WMonad.Core.Model.Tag (OutputId)
 import WMonad.Core.Model.Window (WindowProps)
 
@@ -166,18 +166,6 @@ warp name pick = Warp{warpName = name, warpCode = configCode callStack pick}
 -- | Where the pointer goes, if anywhere, as the warp says.
 warpPick :: Warp -> Warping -> Maybe Point
 warpPick choice warping = call (ChoiceSubject WarpChoice (warpName choice)) (warpCode choice) (\pick -> forcedEach (pick warping))
-
-{- | A part of a rectangle's width and a part of its height, each from 0
-to 1.
--}
-type Fractions :: Type
-data Fractions = Fractions
-    { fractionAcross :: !Rational
-    -- ^ The part of the width.
-    , fractionDown :: !Rational
-    -- ^ The part of the height.
-    }
-    deriving stock (Eq, Show)
 
 -- | The pointer never moves: xmonad's and awesome's default.
 noWarp :: Warp
