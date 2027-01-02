@@ -27,7 +27,7 @@ data Window = Window
     }
 data Placement
     = Placed !Home
-    | Waiting !Integer -- no output yet; the lowest opened first
+    | Waiting !Integer !(Maybe FloatPlace) -- no output yet; the lowest opened first
 data Home = Home
     { homeOutput :: !OutputId -- the home output of all its tags
     , homeSpots :: !Spots -- a Spot per TagName, never empty

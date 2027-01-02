@@ -16,6 +16,7 @@ module WMonad.Core.Model.Windows (
     OpenError (..),
     openWindow,
     placeWaiting,
+    floatLanded,
     waitingWindows,
     ChangePropsError (..),
     changeProps,
@@ -39,7 +40,7 @@ module WMonad.Core.Model.Windows (
     previousTag,
 ) where
 
-import Control.Monad (when)
+import Control.Monad (foldM, when)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Foldable (toList)
 import Data.Kind (Type)
@@ -68,6 +69,7 @@ import WMonad.Core.Model.Outputs (ViewOrder, focusShownOn, focusedOutput, holdFo
 import WMonad.Core.Model.Spot (Spot (Spot, spotFocusedAt, spotRank))
 import WMonad.Core.Model.Step (Direction, Stepping, steppingPick, stepsFrom)
 import WMonad.Core.Model.Stored (
+    FloatPlace,
     Home (Home, homeFloat, homeOutput, homeSpots),
     Placement (Placed, Waiting),
     Window (Window, windowPlacement, windowProps),
@@ -132,23 +134,53 @@ openWindow arrival landing order window props model
     | isJust (IndexedMap.lookup window (modelWindows model)) = Left (OpenWindowExists window)
     | otherwise = Right (fromMaybe waiting (land arrival landing order window props model))
   where
-    waiting = putWindow window Window{windowProps = props, windowPlacement = Waiting (aboveAll (map fst (waitingInOrder model)))} model
+    waiting = putWindow window Window{windowProps = props, windowPlacement = Waiting (aboveAll (map waitOrder (waitingInOrder model))) Nothing} model
 
 {- | Land the waiting windows, the one that opened first first, as
-'openWindow' lands a new window. With no output connected they wait on.
+'openWindow' lands a new window. A window that floated before a restart
+floats on the output it lands on, as 'floatLanded' places it. With no
+output connected they wait on.
 -}
-placeWaiting :: Arrival -> Landing -> ViewOrder -> Model -> Model
-placeWaiting arrival landing order model = foldl' landOne model (waitingInOrder model)
+placeWaiting :: Arrival -> Landing -> ViewOrder -> Model -> LogW Model
+placeWaiting arrival landing order model = foldM landOne model (waitingInOrder model)
   where
-    landOne made (_, (window, props)) = fromMaybe made (land arrival landing order window props made)
+    landOne made Waits{waitWindow, waitProps, waitFloat} = case land arrival landing order waitWindow waitProps made of
+        Nothing -> pure made
+        Just landed -> maybe (pure landed) (\place -> floatLanded waitWindow place landed) waitFloat
+
+{- | Make a window that landed on an output after a restart float there, as
+it floated before. It keeps its middle at the same part of the output it
+landed on, as a float moved to another output does, and its size. Each
+makes one debug record under @wm.core@. A window that is not placed stays
+as it is.
+-}
+floatLanded :: WindowId -> FloatPlace -> Model -> LogW Model
+floatLanded window place model = case IndexedMap.lookup window (modelWindows model) of
+    Just known@Window{windowPlacement = Placed landed} -> do
+        logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (homeOutput landed)))] "a floating window whose output is gone lands on another output and keeps its middle at the same part of it"
+        pure (putWindow window known{windowPlacement = Placed landed{homeFloat = Just place}} model)
+    _ -> pure model
 
 -- | The windows that wait for an output, the one that opened first first.
 waitingWindows :: Model -> [WindowId]
-waitingWindows = map (fst . snd) . waitingInOrder
+waitingWindows = map waitWindow . waitingInOrder
 
--- | The waiting windows with their numbers and props, lowest number first.
-waitingInOrder :: Model -> [(Integer, (WindowId, WindowProps))]
-waitingInOrder model = sortOn fst [(n, (window, windowProps known)) | (window, known@Window{windowPlacement = Waiting n}) <- Map.toList (IndexedMap.toMap (modelWindows model))]
+-- | What the model holds for a waiting window.
+type Waits :: Type
+data Waits = Waits
+    { waitOrder :: !Integer
+    -- ^ Its number among the waiting windows: the lowest opened first.
+    , waitWindow :: !WindowId
+    -- ^ The window.
+    , waitProps :: !WindowProps
+    -- ^ What its program reports.
+    , waitFloat :: !(Maybe FloatPlace)
+    -- ^ Where it floats, if it floated before a restart.
+    }
+
+-- | The waiting windows, lowest number first.
+waitingInOrder :: Model -> [Waits]
+waitingInOrder model = sortOn waitOrder [Waits{waitOrder = n, waitWindow = window, waitProps = windowProps known, waitFloat = floated} | (window, known@Window{windowPlacement = Waiting n floated}) <- Map.toList (IndexedMap.toMap (modelWindows model))]
 
 {- | Put a window on the tags of the focused output that the 'Landing'
 picks, whatever the model held for it. Nothing when no output shows a
@@ -322,7 +354,7 @@ still shows the window. A window that comes to a shown tag and whose
 window takes the focus where it lands, whatever its 'Arrival' says: the
 tag's, and the output's if the output shows the tag. The tag may be on another connected output, and
 the window then changes its home output. A floating window keeps
-floating, and keeps its middle at the same part of its home output, so it shows
+floating, and so does a waiting window that floated before a restart. It keeps its middle at the same part of its home output, so it shows
 on the new output as 'WMonad.Core.Stacking.fitFloat' places it; that
 move makes one debug record under @wm.core@. A tag of an output that is
 not connected is refused. A window that is on the tag already keeps its
@@ -342,7 +374,7 @@ moveToTag arrival departure order tag window model = case IndexedMap.lookup wind
                 (spot, made) = maybe (arrive landing (windowProps known) tag passed) (,passed) (spotOn tag known)
                 (floated, from) = case windowPlacement known of
                     Placed home -> (homeFloat home, Just (homeOutput home))
-                    Waiting _ -> (Nothing, Nothing)
+                    Waiting _ waited -> (waited, Nothing)
                 moved = passOutputFocus departure order window model (putWindow window known{windowPlacement = Placed Home{homeOutput = tagOutput tag, homeSpots = NonEmptyMap.singleton (tagName tag) spot, homeFloat = floated}} made)
             when (isJust floated && from /= Just (tagOutput tag)) $
                 logWith Debug (target "wm.core") [Field "window" (WindowValue window), Field "output" (TextValue (outputIdText (tagOutput tag)))] "a floating window moves to another output and keeps its middle at the same part of it; each answer works out where it shows there from that part and the output's size"
@@ -378,7 +410,7 @@ tag stays.
 toggleTag :: Arrival -> Departure -> ViewOrder -> TagId -> WindowId -> Model -> Either ToggleTagError Model
 toggleTag arrival departure order tag window model = case IndexedMap.lookup window (modelWindows model) of
     Nothing -> Left (ToggleTagUnknownWindow window)
-    Just Window{windowPlacement = Waiting _} -> Left (ToggleTagWaiting window)
+    Just Window{windowPlacement = Waiting _ _} -> Left (ToggleTagWaiting window)
     Just known@Window{windowPlacement = Placed home}
         | homeOutput home /= tagOutput tag -> Left (ToggleTagOtherOutput window (homeOutput home))
         | otherwise -> case spotOn tag known of
@@ -503,4 +535,4 @@ previousTag output model = fmap snd (Set.lookupMax (Set.fromList viewedBefore))
 windowTagIds :: Window -> [TagId]
 windowTagIds known = case windowPlacement known of
     Placed home -> map (TagId (homeOutput home) . fst) (toList (NonEmptyMap.toList (homeSpots home)))
-    Waiting _ -> []
+    Waiting _ _ -> []

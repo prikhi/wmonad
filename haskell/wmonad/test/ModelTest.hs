@@ -294,7 +294,7 @@ onSpots change known = do
   where
     placed = \case
         Placed home -> Just home
-        Waiting _ -> Nothing
+        Waiting _ _ -> Nothing
 
 -- | No operation moves a tag's focus yet, so the test gives window 1 a higher number by hand.
 focusNotMaster :: IO ()
@@ -705,10 +705,10 @@ waitingWindow = do
     let connected = connectOutput defaultConnection (term :| [www]) left screen waiting
     waitingWindows waiting @?= [window 1, window 2]
     -- With no output still, placing changes nothing.
-    observe (placeWaiting defaultArrival landFirstViewed byShownOrder waiting) @?= observe waiting
-    waitingWindows (placeWaiting defaultArrival landFirstViewed byShownOrder waiting) @?= [window 1, window 2]
+    observe (unlogged (placeWaiting defaultArrival landFirstViewed byShownOrder waiting)) @?= observe waiting
+    waitingWindows (unlogged (placeWaiting defaultArrival landFirstViewed byShownOrder waiting)) @?= [window 1, window 2]
     -- Once the output shows a tag, both land there in the order they opened, so the later one is the master.
-    let placed = placeWaiting defaultArrival landFirstViewed byShownOrder connected
+    let placed = unlogged (placeWaiting defaultArrival landFirstViewed byShownOrder connected)
     waitingWindows placed @?= []
     windowsOn termTag placed @?= Just [window 2, window 1]
     -- A waiting window is on no tag: it cannot take another or be closed on one, and a move gives it a place.

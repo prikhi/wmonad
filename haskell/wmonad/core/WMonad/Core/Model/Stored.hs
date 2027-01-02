@@ -52,11 +52,12 @@ type Placement :: Type
 data Placement
     = -- | The window is on tags of one output.
       Placed !Home
-    | {- | The window opened while no output showed a tag. It waits for
-      one, with a sequence number that orders it among the waiting
-      windows: the lowest opened first.
+    | {- | The window opened while no output showed a tag, or a restart
+      found no output for it. It waits for one, with a sequence number
+      that orders it among the waiting windows, the lowest opened first,
+      and where it floats if it floated before the restart.
       -}
-      Waiting !Integer
+      Waiting !Integer !(Maybe FloatPlace)
     deriving stock (Eq, Show)
 
 {- | Where a placed window is. A window's tags share one home output, so
@@ -117,7 +118,7 @@ instance Indexed Window where
     type Group Window = WindowGroup
     type Sort Window = Integer
     entries known = case windowPlacement known of
-        Waiting _ -> []
+        Waiting _ _ -> []
         Placed home ->
             concat
                 [ [(ByRank tag, spotRank spot), (ByFocus tag, spotFocusedAt spot)] <> [(ByTile tag, spotRank spot) | isNothing (homeFloat home)]

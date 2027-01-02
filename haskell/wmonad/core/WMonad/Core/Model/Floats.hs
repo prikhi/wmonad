@@ -104,7 +104,7 @@ focus. Each float makes one debug record under @wm.core@.
 floatWindow :: ViewOrder -> FloatRect -> WindowId -> Model -> LogW (Either FloatError Model)
 floatWindow order rect window model = case IndexedMap.lookup window (modelWindows model) of
     Nothing -> pure (Left (FloatUnknownWindow window))
-    Just Window{windowPlacement = Waiting _} -> pure (Left (FloatWaiting window))
+    Just Window{windowPlacement = Waiting _ _} -> pure (Left (FloatWaiting window))
     Just known@Window{windowPlacement = Placed home} -> case homeFloat home of
         Just _ -> pure (Left (FloatFloats window))
         Nothing -> do

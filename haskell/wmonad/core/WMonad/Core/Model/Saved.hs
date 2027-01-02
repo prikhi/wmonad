@@ -17,7 +17,7 @@ version 3 and reads versions 1 to 3. Version 1 has no pointed tag, so
 each output points at the first of the tags it shows, the one with the
 lowest rank. Versions 1 and 2 hold no floating window, so every window
 of theirs is tiled: version 3 adds where each floating window floats
-and when it was last raised.
+and when it was last raised, a waiting window's included.
 -}
 module WMonad.Core.Model.Saved (
     -- * The state
@@ -58,7 +58,7 @@ import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Layout (Fractions (Fractions, fractionAcross, fractionDown), LayoutName, MasterRatio, countValue, layoutNameText, masterCount, masterRatio, mkLayoutName, ratioValue)
-import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue, WindowValue), logWith, target)
+import WMonad.Core.Log (LogW)
 import WMonad.Core.Model.Base (Model (modelLayouts, modelTags, modelViewedAt), deleteWindow, modelOutputs, modelWindows, putOutput, putWindow, windowsOn)
 import WMonad.Core.Model.Choice (Arrival, Landing)
 import WMonad.Core.Model.Outputs (ViewOrder)
@@ -75,7 +75,7 @@ import WMonad.Core.Model.Stored (
  )
 import WMonad.Core.Model.Tag (OutputId, TagId (TagId, tagName, tagOutput), TagName, mkOutputId, mkTagName, outputIdText, tagNameText)
 import WMonad.Core.Model.Window (WindowId, windowIdFromWire, windowIdToWire)
-import WMonad.Core.Model.Windows (openWindow, propsOf, windowIds)
+import WMonad.Core.Model.Windows (floatLanded, openWindow, propsOf, windowIds)
 import WMonad.Core.NonEmptyMap (NonEmptyMap)
 import WMonad.Core.NonEmptyMap qualified as NonEmptyMap
 import WMonad.Core.PointedMap (PointedMap)
@@ -140,7 +140,7 @@ saveModel names model =
   where
     window (w, known) = encodeListLen 2 <> encodeWord64 (windowIdToWire w) <> placement (windowPlacement known)
     placement = \case
-        Waiting n -> encodeListLen 2 <> encodeWord 0 <> encodeInteger n
+        Waiting n floated -> encodeListLen 3 <> encodeWord 0 <> encodeInteger n <> optional floatPlace floated
         Placed home -> encodeListLen 4 <> encodeWord 1 <> encodeString (outputIdText (homeOutput home)) <> list spot (toList (NonEmptyMap.toList (homeSpots home))) <> optional floatPlace (homeFloat home)
     floatPlace FloatPlace{floatRect = FloatRect{floatCenter = Fractions{fractionAcross, fractionDown}, floatWidth, floatHeight}, floatRaisedAt} =
         encodeListLen 5 <> rational fractionAcross <> rational fractionDown <> foldMap (encodeInteger . toInteger) [floatWidth, floatHeight] <> encodeInteger floatRaisedAt
@@ -208,13 +208,15 @@ decodeSaved = do
         decodeListLenOf 2
         w <- windowIdFromWire <$> decodeWord64
         (w,) <$> placement version
-    -- Versions 1 and 2 hold no floating window: a placed window there has 3 values, and in version 3 it has 4.
+    {- Versions 1 and 2 hold no floating window: a waiting window there has
+    2 values and a placed one 3, and in version 3 each has one more. -}
     placement :: Word -> Decoder s Placement
     placement version = do
         size <- decodeListLen
         kind <- decodeWord
         case (size, kind) of
-            (2, 0) -> Waiting <$> decodeInteger
+            (2, 0) | version < 3 -> (`Waiting` Nothing) <$> decodeInteger
+            (3, 0) | version >= 3 -> Waiting <$> decodeInteger <*> option floatPlace
             (3, 1) | version < 3 -> placed (pure Nothing)
             (4, 1) | version >= 3 -> placed (option floatPlace)
             _ -> fail "a placement is waiting or placed"
@@ -338,9 +340,10 @@ same, takes the first place of that name otherwise, and the first layout
 when the list no longer has the name.
 
 A window that floated on an output that is no longer connected floats on
-the output it lands on, as a float moved to another output does: its
-middle at the same part of that output, and its size. Each makes one
-debug record under @wm.core@.
+the output it lands on, as 'WMonad.Core.Model.Windows.floatLanded'
+places it, with its record. With no output connected, it waits with
+where it floats, and 'WMonad.Core.Model.Windows.placeWaiting' makes it
+float where it lands later.
 -}
 restoreSaved :: Arrival -> Landing -> ViewOrder -> [NonEmpty LayoutName] -> Saved -> Model -> LogW Model
 restoreSaved arrival landing order names saved model = withLayouts <$> foldM reland placed others
@@ -373,7 +376,7 @@ restoreSaved arrival landing order names saved model = withLayouts <$> foldM rel
     restored = Map.filterWithKey (\w placement -> isJust (propsOf w model) && placedOnConnected placement) (savedWindows saved)
     placedOnConnected = \case
         Placed home -> connected (homeOutput home)
-        Waiting _ -> False
+        Waiting _ _ -> False
     -- The others, which land again after the restored ones.
     others = [(w, props) | w <- windowIds model, Map.notMember w restored, Just props <- [propsOf w model]]
     placed =
@@ -382,12 +385,15 @@ restoreSaved arrival landing order names saved model = withLayouts <$> foldM rel
             (foldl (flip deleteWindow) withOutputs (map fst others))
             (Map.toList restored)
     reland built (w, props) = floatAgain w (fromRight built (openWindow arrival landing order w props built))
-    -- A window that floated on an output that is gone floats again where it landed.
-    floatAgain w built = case (Map.lookup w (savedWindows saved), IndexedMap.lookup w (modelWindows built)) of
-        (Just (Placed Home{homeFloat = Just place}), Just known@Window{windowPlacement = Placed landed}) -> do
-            logWith Debug (target "wm.core") [Field "window" (WindowValue w), Field "output" (TextValue (outputIdText (homeOutput landed)))] "a floating window whose output is gone lands on another output and keeps its middle at the same part of it"
-            pure (putWindow w known{windowPlacement = Placed landed{homeFloat = Just place}} built)
+    {- A window that floated, on an output that is gone or while it waited,
+    floats again where it landed, or waits on with its float. -}
+    floatAgain w built = case (savedFloat =<< Map.lookup w (savedWindows saved), IndexedMap.lookup w (modelWindows built)) of
+        (Just place, Just known@Window{windowPlacement = Waiting n _}) -> pure (putWindow w known{windowPlacement = Waiting n (Just place)} built)
+        (Just place, Just _) -> floatLanded w place built
         _ -> pure built
+    savedFloat = \case
+        Placed Home{homeFloat} -> homeFloat
+        Waiting _ floated -> floated
     withLayouts built =
         built
             { modelLayouts =

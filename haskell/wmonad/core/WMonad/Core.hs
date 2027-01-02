@@ -445,7 +445,7 @@ update config (Event now kind) model = do
 apply :: Config -> EventKind -> Model -> LogW Model
 apply config kind model = case kind of
     Started seed -> pure (reseed seed model)
-    OutputConnected output rect -> pure (placeWaiting (configArrival config) (configLanding config) (configViewOrder config) (connectOutput (primaryTakes output (configConnection config)) (configTags config) output rect model))
+    OutputConnected output rect -> placeWaiting (configArrival config) (configLanding config) (configViewOrder config) (connectOutput (primaryTakes output (configConnection config)) (configTags config) output rect model)
     WindowOpened window props -> case openWindow (configArrival config) (configLanding config) (configViewOrder config) window props model of
         Right opened -> pure opened
         Left (OpenWindowExists known) -> do

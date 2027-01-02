@@ -27,12 +27,14 @@ the owner answered "b, make the illegal state irrepresentable".
 
 A stored window is placed or waiting, and never both. A placed window
 holds what ADR 0027 decided: its home output and its spots there. A
-waiting window holds only a sequence number, as ADR 0028 defines one: the
-waiting window with the lowest opened first.
+waiting window holds a sequence number, as ADR 0028 defines one: the
+waiting window with the lowest opened first. A window that floated
+before a restart that found no output for it also holds where it floats,
+so it floats again where it lands (`docs/architecture.md` section 4.4).
 
 The stored shape is in `docs/architecture.md` section 5.2: a `Window`
 holds its props and a `Placement`, which is `Placed` with a `Home` (the
-output and the spots) or `Waiting` with its number.
+output and the spots) or `Waiting` with its number and its float.
 
 A window that opens while no output shows a tag waits. When an output
 connects, each waiting window lands as a new window does, by the config's
@@ -88,3 +90,8 @@ because the compositor promises no order of ids (Evidence).
   goes.
 - A log record of a window that cannot be placed, and of a duplicate
   window id, waits for the core's log records (issue #33).
+
+## Amendments
+
+- 2027-01-01: a waiting window keeps where it floats, so a float that a
+  restart finds no output for floats again where it lands (#PR-NUMBER).

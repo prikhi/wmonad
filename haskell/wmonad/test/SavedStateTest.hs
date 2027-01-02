@@ -51,6 +51,7 @@ tests =
         , testCase "version 3 keeps where a window floats, and version 2 gives every window the tiled layer" floatVersions
         , testCase "a float's size is read where it fits an Int, and refused where it does not" floatSizeBounds
         , testCase "a float whose output is gone floats on the output it lands on, its middle at the same part of it" floatLandsElsewhere
+        , testCase "a float restored while no output is connected waits as a float, and floats on the output it lands on" floatWaitsToLand
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
         , testCase "a tag's layout moves by its name to its place in the new list" layoutsByName
         , testCase "the output the state focused keeps the focus over one that connected during the restart" focusKept
@@ -321,20 +322,53 @@ floatSizeBounds = do
     fmap (floatWidth . floatRect) (floatPlaceOf (window 1) (unlogged $ restoreSaved defaultArrival landFirstViewed byShownOrder names widest (snapshotOf base))) @?= Just maxBound
     assertLeft "the state with a width one above the largest Int" (readSaved (versionThreeWidth "1b8000000000000000")) >>= assertMatch_ "an unreadable state" unreadable
 
+{- | Where window 2 floats in 'floatingOnRight': its middle three quarters
+across its output and a third down, and 300 by 200.
+-}
+rightFloat :: FloatRect
+rightFloat = FloatRect{floatCenter = Fractions{fractionAcross = 3 % 4, fractionDown = 1 % 3}, floatWidth = 300, floatHeight = 200}
+
+-- | The fixed model with a right output beside it, and window 2 on that output's @term@, floating at 'rightFloat'.
+floatingOnRight :: Model
+floatingOnRight = valid (unlogged (floatWindow byShownOrder rightFloat (window 2) withRight))
+  where
+    withRight = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) (connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 800 600) base))
+
 floatLandsElsewhere :: Assertion
 floatLandsElsewhere = do
-    let kept' = FloatRect{floatCenter = Fractions{fractionAcross = 3 % 4, fractionDown = 1 % 3}, floatWidth = 300, floatHeight = 200}
-        withRight = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) (connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 800 600) base))
-        floated = valid (unlogged (floatWindow byShownOrder kept' (window 2) withRight))
+    let
         -- The right output is gone after the restart: the snapshot holds the left output and both windows.
-        snapshot = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floated)) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [window 1, window 2]
-        restoringOnto = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names floated)))
+        snapshot = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floatingOnRight)) (connectOutput defaultConnection (term :| [www]) left screen emptyModel) [window 1, window 2]
+        restoringOnto = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names floatingOnRight)))
         debugFacts :: LogW Model -> [(Level, Text, [Field])]
         debugFacts = map recordFacts . snd . runLogW (Filter (Through Debug) [])
     tagsOf (window 2) (unlogged (restoringOnto snapshot)) @?= Just (termTag :| [])
     -- It floats there, its middle at the same part of the left output, with one debug record.
-    fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto snapshot))) @?= Just kept'
+    fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto snapshot))) @?= Just rightFloat
     debugFacts (restoringOnto snapshot) @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])]
     -- Positive control: a float whose output is still connected comes back where it was, with no record.
-    fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto (snapshotOf floated)))) @?= Just kept'
-    debugFacts (restoringOnto (snapshotOf floated)) @?= []
+    fmap floatRect (floatPlaceOf (window 2) (unlogged (restoringOnto (snapshotOf floatingOnRight)))) @?= Just rightFloat
+    debugFacts (restoringOnto (snapshotOf floatingOnRight)) @?= []
+
+{- | Window 2 floats on the right output, and no output is connected after
+two restarts in a row, so both windows wait. Window 2 floats on the
+output that connects then, its middle at the same part of it, with one
+debug record, as a float moved there does.
+-}
+floatWaitsToLand :: Assertion
+floatWaitsToLand = do
+    let noOutput = foldl (\m w -> maybe m (\props -> valid (openWindow defaultArrival landFirstViewed byShownOrder w props m)) (propsOf w floatingOnRight)) emptyModel [window 1, window 2]
+        restart from = unlogged (restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names from))) noOutput)
+        -- The second restart saves the state of the model whose windows wait.
+        waiting = restart (restart floatingOnRight)
+        connecting = update defaultConfig{configLayouts = testLayouts, configTags = term :| [www]} (Event (Time 1) (OutputConnected left screen)) waiting
+        landed = fst (unlogged connecting)
+        aboutTwo = [facts | facts@(_, _, fields) <- map recordFacts (snd (runLogW (Filter (Through Debug) []) connecting)), Field "window" (WindowValue (window 2)) `elem` fields]
+    waitingWindows waiting @?= [window 1, window 2]
+    tagsOf (window 2) landed @?= Just (termTag :| [])
+    fmap floatRect (floatPlaceOf (window 2) landed) @?= Just rightFloat
+    aboutTwo @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left")])]
+    -- Positive control: window 1, which never floated, lands tiled.
+    layerOf (window 1) landed @?= Just TiledLayer
+    -- A move to a tag of a connected output places it too, and it floats there.
+    fmap (fmap floatRect . floatPlaceOf (window 2)) (unlogged (moveToTag defaultArrival focusNeighbor byShownOrder termTag (window 2) (connectOutput defaultConnection (term :| [www]) left screen waiting))) @?= Right (Just rightFloat)

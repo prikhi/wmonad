@@ -1232,10 +1232,12 @@ is read with no pass over every window. The index is the only second
 copy of a stored fact, and one module alone builds it.
 
 A window that opens while no output shows a tag is not placed but waits
-(ADR 0033). It stores only the order it opened in, and it lands as a new
+(ADR 0033). It stores the order it opened in, and it lands as a new
 window does once an output connects. So no window is lost, and once the
 unplug policy (#91) handles outputs going away, a KVM switch that takes
-every output away loses none either.
+every output away loses none either. A window that a restart finds no
+output for waits too. One that floated also stores where it floats, so
+it floats again on the output it lands on (section 4.4).
 
 ```haskell
 -- The stored shape, private to the core.
@@ -1246,7 +1248,7 @@ data Window = Window
     }
 data Placement
     = Placed !Home
-    | Waiting !Integer -- no output yet; the lowest opened first
+    | Waiting !Integer !(Maybe FloatPlace) -- no output yet; the lowest opened first
 data Home = Home
     { homeOutput :: !OutputId -- the home output of all its tags
     , homeSpots :: !Spots -- a Spot per TagName, never empty
