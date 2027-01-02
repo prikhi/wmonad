@@ -165,7 +165,7 @@ pub(crate) fn failed_from_line(line: &str) -> Option<(BuildFailure, String, Opti
 
 /// The log path of a line that says the build failed in a step, or left
 /// no WM.
-pub(crate) fn failed_log(line: &str) -> Option<String> {
+fn failed_log(line: &str) -> Option<String> {
     match read_said(line) {
         Some(Said::Result(Outcome::Failed { log, .. })) => log,
         _ => None,
