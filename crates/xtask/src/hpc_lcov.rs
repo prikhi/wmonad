@@ -932,8 +932,10 @@ mod tests {
         );
         assert_err!("an unknown escape", tokenize(r#""\q""#));
         // A decimal escape takes ASCII digits only. A Unicode
-        // digit is an unknown escape, not a number.
-        assert_err!("a unicode digit escape", tokenize("\"\\\u{665}\""));
+        // digit is an unknown escape, not a number, so the
+        // error says so rather than naming a digit.
+        let unicode_digit = assert_err!("a unicode digit escape", tokenize("\"\\\u{665}\""));
+        assert_contains!("the error", "unknown escape", &unicode_digit);
         assert_err!("an unterminated string", tokenize("\"abc"));
         assert_err!("a hex escape with no digits", tokenize(r#""\x""#));
         assert_err!("a character the format does not use", tokenize("@"));
