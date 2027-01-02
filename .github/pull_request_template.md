@@ -12,8 +12,9 @@ Closes #
 window lands, a default, a policy), one list item each: what decides it
 (an ADR, a line of docs/architecture.md or a rule file, an issue that
 states it outright, or the owner's ruling), what xmonad or awesome does
-today, and the config value that changes it or why it is fixed. Write "None" and why when the change fixes no behavior
-(docs/agents/planning.md, "While you work"). -->
+today, and the config value that changes it or why it is fixed. Write
+"None" and why when the change fixes no behavior (docs/agents/planning.md,
+"While you work"). -->
 
 ## Commands run
 
