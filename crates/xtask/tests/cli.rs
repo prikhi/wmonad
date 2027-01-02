@@ -1193,6 +1193,16 @@ fn waits_branch_only_without_a_base_is_refused() {
 }
 
 #[test]
+fn waits_coverage_diff_help_names_both_languages() {
+    let help = xtask(&["coverage-diff", "--help"]);
+    assert_exit!("the coverage-diff help", 0, &help);
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert_contains!("the help", "Rust", &text);
+    assert_contains!("the help", "Haskell", &text);
+    assert_not_contains!("the help", "Print the Rust lines", &text);
+}
+
+#[test]
 fn waits_hpc_lcov_writes_the_report_under_the_root() {
     let dir = tree(&[
         (

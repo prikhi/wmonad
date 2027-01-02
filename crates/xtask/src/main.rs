@@ -74,9 +74,10 @@ enum Task {
         /// The branch this one merges into, such as origin/master.
         base: String,
     },
-    /// Print the Rust lines whose coverage differs between BASE and
-    /// this branch, inside and outside the diff. BASE's side was
-    /// measured in `base_dir`, such as `just _base-tree` prints.
+    /// Print the Rust and Haskell lines whose coverage differs
+    /// between BASE and this branch, inside and outside the diff.
+    /// BASE's side was measured in `base_dir`, such as `just
+    /// _base-tree` prints.
     CoverageDiff {
         /// The checkout measured for BASE.
         base_dir: PathBuf,
@@ -214,7 +215,7 @@ const STRESS_RULES: Rules = Rules {
     file: "docs/agents/testing.md",
     section: Some("Stress runs"),
 };
-/// The rules of `coverage-diff`.
+/// The rules of `coverage-diff` and `hpc-lcov`.
 const COVERAGE_RULES: Rules = Rules {
     file: "docs/agents/benchmarks.md",
     section: None,
