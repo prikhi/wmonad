@@ -53,6 +53,7 @@ tests =
         , testCase "after a restart, the records end on the tag a window returns to" restartRecords
         , testCase "after a restart, a window returns to every tag it held" restartReturnsSeveralTags
         , testCase "a window that waits again after a restart says so" waitsAgainAfterRestart
+        , testCase "a window that opened during the restart lands as a new window, not again" landsAsNewAfterRestart
         , testCase "a float restored while no output is connected waits as a float, and floats on the output it lands on" floatWaitsToLand
         , testCase "a waiting float lands with only the float's record, after the connect and the tiled landing" waitingFloatRecords
         , testCase "a state the WM cannot read leaves the model the snapshot built, with a warning" unreadableRebuilds
@@ -394,15 +395,32 @@ restartReturnsSeveralTags = do
     last [fields | (_, _, fields) <- map recordFacts records, Field "window" (WindowValue (window 1)) `elem` fields] @?= [Field "window" (WindowValue (window 1)), Field "output" (TextValue "DP-1"), Field "tags" (TextValue "1, 2")]
 
 {- | A window whose output is gone after a restart waits again, and its
-record says it waits again, not that it is a new window.
+record says it waits again, not that it is a new window. Window 99
+opened while no WM ran, so the saved state does not hold it, and its
+record says it is new.
 -}
 waitsAgainAfterRestart :: Assertion
 waitsAgainAfterRestart = do
-    let noOutput = maybe emptyModel (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 1) props emptyModel))) (propsOf (window 1) base)
+    let openingOne = maybe emptyModel (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 1) props emptyModel))) (propsOf (window 1) base)
+        noOutput = valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 99) (plainProps "new") openingOne))
         restoring = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names base))) noOutput
-    waitingWindows (unlogged restoring) @?= [window 1]
-    map recordFacts (snd (runLogW (Filter (Through Debug) []) restoring)) @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 1))])]
-    map recordMessage (snd (runLogW (Filter (Through Debug) []) restoring)) @?= ["a window waits again after the restart"]
+    waitingWindows (unlogged restoring) @?= [window 1, window 99]
+    map recordFacts (snd (runLogW (Filter (Through Debug) []) restoring)) @?= [(Debug, "wm.core", [Field "window" (WindowValue (window 1))]), (Debug, "wm.core", [Field "window" (WindowValue (window 99))])]
+    map recordMessage (snd (runLogW (Filter (Through Debug) []) restoring)) @?= ["a window waits again after the restart", "a new window waits for an output"]
+
+{- | Window 2 was on the right output before the restart, so the restore
+lands it again on the left. Window 99 opened while no WM ran, so the
+saved state does not hold it, and the restore lands it as a new window.
+-}
+landsAsNewAfterRestart :: Assertion
+landsAsNewAfterRestart = do
+    let held = valid (insertWindow defaultArrival (window 2) (plainProps "two") (TagId right term) (unlogged (connectOutput defaultConnection (term :| [www]) right (Rect 1920 0 800 600) base)))
+        snapshot = valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder (window 99) (plainProps "new") (foldl (\m w -> maybe m (\props -> valid (unlogged (openWindow defaultArrival landFirstViewed byShownOrder w props m))) (propsOf w held)) (unlogged (connectOutput defaultConnection (term :| [www]) left screen emptyModel)) [window 1, window 2])))
+        restoring = restoreSaved defaultArrival landFirstViewed byShownOrder names (valid (readSaved (saveModel names held))) snapshot
+    tagsOf (window 2) (unlogged restoring) @?= Just (termTag :| [])
+    tagsOf (window 99) (unlogged restoring) @?= Just (termTag :| [])
+    map recordFacts (snd (runLogW (Filter (Through Debug) []) restoring)) @?= [(Debug, "wm.core", [Field "output" (TextValue "left"), Field "tag" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 2)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")]), (Debug, "wm.core", [Field "window" (WindowValue (window 99)), Field "output" (TextValue "left"), Field "tags" (TextValue "term")])]
+    map recordMessage (snd (runLogW (Filter (Through Debug) []) restoring)) @?= ["an output shows its tag from before the restart", "a window returns to its place from before the restart", "a window lands again after the restart", "a new window lands on an output"]
 
 {- | Window 2 floats on the right output, and no output is connected after
 two restarts in a row, so both windows wait. Window 2 floats on the
