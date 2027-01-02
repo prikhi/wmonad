@@ -836,7 +836,7 @@ fn waits_coverage_diff_says_so_when_a_report_is_malformed() {
     assert_exit!("the run with a malformed branch report", 0, &out);
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "The per-line comparison cannot run: this branch's coverage/rust.lcov does not parse.\nThe per-line comparison cannot run: the base side has no coverage/haskell.lcov.\n"
+        "The per-line comparison cannot run: this branch's coverage/rust.lcov does not parse: line 1: DA: outside a file record.\nThe per-line comparison cannot run: the base side has no coverage/haskell.lcov.\n"
     );
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
 }

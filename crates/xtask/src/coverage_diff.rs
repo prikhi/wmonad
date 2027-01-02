@@ -251,11 +251,13 @@ fn compare_language(
     let branch_root = git_stdout(branch, &["rev-parse", "--show-toplevel"])?
         .trim()
         .to_owned();
-    let Ok(base_cov) = parse_lcov(&base_text, &base_root) else {
-        return Ok(unparsable(language, "the base side"));
+    let base_cov = match parse_lcov(&base_text, &base_root) {
+        Ok(cov) => cov,
+        Err(err) => return Ok(unparsable(language, "the base side", &err)),
     };
-    let Ok(branch_cov) = parse_lcov(&branch_text, &branch_root) else {
-        return Ok(unparsable(language, "this branch"));
+    let branch_cov = match parse_lcov(&branch_text, &branch_root) {
+        Ok(cov) => cov,
+        Err(err) => return Ok(unparsable(language, "this branch", &err)),
     };
     let diff = git_stdout(
         branch,
@@ -280,10 +282,11 @@ fn no_report(language: Language, side: &str) -> String {
 }
 
 /// The one line a language with a report that does not parse on
-/// one side gives.
-fn unparsable(language: Language, side: &str) -> String {
+/// one side gives. The line carries the error, so a broken report
+/// reads apart from a missing one.
+fn unparsable(language: Language, side: &str, err: &LcovError) -> String {
     format!(
-        "The per-line comparison cannot run: {side}'s coverage/{} does not parse.\n",
+        "The per-line comparison cannot run: {side}'s coverage/{} does not parse: {err}.\n",
         language.file()
     )
 }
@@ -1200,7 +1203,7 @@ mod tests {
         );
         assert_contains!(
             "the run's report",
-            "The per-line comparison cannot run: the base side's coverage/rust.lcov does not parse.\n",
+            "The per-line comparison cannot run: the base side's coverage/rust.lcov does not parse: line 1: DA: outside a file record.\n",
             &found
         );
         assert_contains!(
