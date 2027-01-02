@@ -4,10 +4,11 @@
 //! The in-process tests of `wmonad-comp` reach the same diagnostic
 //! through `Headless::supervise_wm_with_failed_build`, which skips both.
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use test_assert::{assert_contains, assert_exactly, assert_ok, assert_some};
+use test_assert::{assert_contains, assert_exactly, assert_ok, assert_some, assert_that, hint};
 use wmonad_comp::diag::shown_path;
 use wmonad_test_support::binary::{Binary, START_DEADLINE};
 use wmonad_test_support::build::StartBuild;
@@ -66,7 +67,7 @@ fn waits_a_failed_build_flag_raises_its_diagnostic_in_the_binary() {
     });
     let path = compositor.socket(budget.up_to(START_DEADLINE));
     let mut control = Control::connect(&path);
-    let reply = errors_until_listed(&mut compositor, &mut control, &budget);
+    let reply = errors_after_diagnostic(&mut compositor, &path, &mut control, &budget);
     let [entry] = assert_exactly!(
         "the diagnostics listed",
         reply["diagnostics"].as_array().cloned().unwrap_or_default()
@@ -107,32 +108,58 @@ fn waits_a_failed_build_flag_raises_its_diagnostic_in_the_binary() {
     );
 }
 
-/// The `errors` reply, once a diagnostic is listed, asking until one is
-/// within the diagnostic wait: the start build's log is read off the
-/// event loop, so the first replies may still list none.
+/// The `errors` reply, once the start build's diagnostic is logged:
+/// wait for its record, then ask `errors` once. A raised diagnostic
+/// logs a record with the message "a diagnostic", so a log follower on
+/// the control socket sees it as soon as it is raised, and the reply
+/// then lists it. The wait takes the test's own deadline.
 #[track_caller]
-fn errors_until_listed(compositor: &mut Binary, control: &mut Control, budget: &Budget) -> Value {
+fn errors_after_diagnostic(
+    compositor: &mut Binary,
+    path: &Path,
+    control: &mut Control,
+    budget: &Budget,
+) -> Value {
     let deadline = RealDeadline::after(budget.up_to(DIAGNOSTIC_WAIT));
+    let mut follower = Control::connect_sending(path, "{\"request\":\"log\",\"follow\":true}\n");
     loop {
-        let reply = compositor.ask_waiting(
-            control,
-            ERRORS,
-            budget.up_to(DIAGNOSTIC_WAIT),
-            Budget::exit(EXIT_WAIT),
-            String::new,
-        );
-        if reply["diagnostics"]
-            .as_array()
-            .is_some_and(|listed| !listed.is_empty())
-        {
-            return reply;
-        }
+        let left = deadline.left();
         assert!(
-            !deadline.passed(),
-            "no diagnostic listed after {DIAGNOSTIC_WAIT:?}; last reply: {reply:?}; \
-             its stderr:\n{}",
+            !left.is_zero(),
+            "no diagnostic logged after {DIAGNOSTIC_WAIT:?}; its stderr:\n{}",
             compositor.stderr()
         );
-        readable(control.stream(), Duration::from_millis(50));
+        if readable(follower.stream(), left) {
+            follower.read_ready();
+        }
+        if follower
+            .take_replies()
+            .into_iter()
+            .any(|line| line["msg"] == "a diagnostic")
+        {
+            break;
+        }
+        assert!(
+            !follower.closed(),
+            "the log follower closed before the diagnostic; its stderr:\n{}",
+            compositor.stderr()
+        );
     }
+    drop(follower);
+    let reply = compositor.ask_waiting(
+        control,
+        ERRORS,
+        budget.up_to(DIAGNOSTIC_WAIT),
+        Budget::exit(EXIT_WAIT),
+        String::new,
+    );
+    assert_that(
+        &hint!("the diagnostics listed")
+            .with(format!("reply: {reply:?}"))
+            .with(compositor.stderr()),
+        &hint!("a non-empty list"),
+        &reply["diagnostics"],
+        |listed| listed.as_array().is_some_and(|entries| !entries.is_empty()),
+    );
+    reply
 }

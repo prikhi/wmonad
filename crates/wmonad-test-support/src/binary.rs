@@ -17,7 +17,7 @@ use crate::clock::{Budget, RealDeadline};
 use rustix::fs::inotify;
 
 use serde_json::Value;
-use test_assert::{assert_exactly, assert_exit, assert_ok, hint};
+use test_assert::{Hint, assert_exactly, assert_exit, assert_ok, assert_some, assert_that, hint};
 
 use crate::client::Client;
 use crate::control::{Control, WatchedRuntime};
@@ -240,6 +240,54 @@ impl Binary {
     /// it; none while it still runs then.
     pub fn exited_within(&mut self, wait: Duration) -> Option<ExitStatus> {
         self.running.exited_within(wait)
+    }
+
+    /// Wait up to `wait` for the compositor to exit, and check its
+    /// status with `check`. `context` adds words such as "after two
+    /// SIGINTs" to each failure's message. `expected` is the caller's
+    /// words for the status `check` takes.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, or when the status fails `check`, with
+    /// `context`, `expected` and the compositor's stderr.
+    #[track_caller]
+    pub fn assert_exit_with(
+        &mut self,
+        wait: Duration,
+        context: &str,
+        expected: &Hint,
+        check: impl FnOnce(&ExitStatus) -> bool,
+    ) {
+        let exited = self.exited_within(wait);
+        let status = assert_some(
+            &hint!("the compositor's exit within the wait")
+                .with(context)
+                .with(expected)
+                .with(self.stderr()),
+            exited,
+        );
+        assert_that(
+            &hint!("the compositor's exit status")
+                .with(context)
+                .with(self.stderr()),
+            expected,
+            &status,
+            check,
+        );
+    }
+
+    /// Wait up to `wait` for the compositor to exit, and check that it
+    /// exits successfully. `context` adds words such as "after quit" to
+    /// each failure's message.
+    ///
+    /// # Panics
+    ///
+    /// At the deadline, or when it exits other than successfully, with
+    /// `context` and its stderr.
+    #[track_caller]
+    pub fn assert_clean_exit(&mut self, wait: Duration, context: &str) {
+        self.assert_exit_with(wait, context, &hint!("success"), ExitStatus::success);
     }
 
     /// Wait for the compositor to exit.

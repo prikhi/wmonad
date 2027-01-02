@@ -61,13 +61,32 @@ pub fn capturing<T>(filter: &str, body: impl FnOnce(&Hub) -> T) -> T {
     tracing::subscriber::with_default(subscriber, || body(&hub))
 }
 
+/// A source of a draft: a ring record, or a draft read from a session
+/// log file.
+pub trait DraftSource {
+    /// The draft this source holds.
+    fn draft_of(&self) -> &Draft;
+}
+
+impl DraftSource for Arc<LogRecord> {
+    fn draft_of(&self) -> &Draft {
+        self.draft()
+    }
+}
+
+impl DraftSource for Draft {
+    fn draft_of(&self) -> &Draft {
+        self
+    }
+}
+
 /// The drafts of the records among `records` whose target is `target`,
 /// oldest first.
 #[must_use]
-pub fn of_target<'a>(records: &'a [Arc<LogRecord>], target: &str) -> Vec<&'a Draft> {
+pub fn of_target<'a, R: DraftSource>(records: &'a [R], target: &str) -> Vec<&'a Draft> {
     records
         .iter()
-        .map(|record| record.draft())
+        .map(DraftSource::draft_of)
         .filter(|draft| draft.target.as_str() == target)
         .collect()
 }
@@ -94,20 +113,20 @@ pub fn text<'a>(draft: &'a Draft, name: &str) -> Option<&'a str> {
 /// The drafts of the records among `records` whose message is
 /// `message`, oldest first.
 #[must_use]
-pub fn with_message<'a>(records: &'a [Arc<LogRecord>], message: &str) -> Vec<&'a Draft> {
+pub fn with_message<'a, R: DraftSource>(records: &'a [R], message: &str) -> Vec<&'a Draft> {
     records
         .iter()
-        .map(|record| record.draft())
+        .map(DraftSource::draft_of)
         .filter(|draft| draft.message == message)
         .collect()
 }
 
 /// The drafts of the records among `records` at `level`, oldest first.
 #[must_use]
-pub fn at_level(records: &[Arc<LogRecord>], level: Level) -> Vec<&Draft> {
+pub fn at_level<R: DraftSource>(records: &[R], level: Level) -> Vec<&Draft> {
     records
         .iter()
-        .map(|record| record.draft())
+        .map(DraftSource::draft_of)
         .filter(|draft| draft.level == level)
         .collect()
 }
@@ -115,8 +134,8 @@ pub fn at_level(records: &[Arc<LogRecord>], level: Level) -> Vec<&Draft> {
 /// The drafts of the records among `records` at `level` whose message
 /// is `message`, oldest first.
 #[must_use]
-pub fn at_level_with<'a>(
-    records: &'a [Arc<LogRecord>],
+pub fn at_level_with<'a, R: DraftSource>(
+    records: &'a [R],
     level: Level,
     message: &str,
 ) -> Vec<&'a Draft> {

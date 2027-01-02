@@ -29,7 +29,7 @@ import WMonad.Core
 import WMonad.Core.Act (getModel, putModel)
 import WMonad.Core.Focus (Heading (Rightward), byLine, focusBeside, focusBesideIn, focusToward, focusTowardIn)
 import WMonad.Core.Layout
-import WMonad.Core.Log (Field (Field), Filter (Filter), Level (Debug), LogW, Threshold (Through), Value (TextValue, WindowValue), runLogW)
+import WMonad.Core.Log (Field (Field), Level (Debug), Value (TextValue, WindowValue))
 import WMonad.Core.Model
 import WMonad.Core.Model.Tag
 import WMonad.Core.Model.Window (WindowId)
@@ -486,10 +486,6 @@ towardFloat = do
     focusOf' (acting config startStacked (focusToward byLine Rightward)) @?= (Just right, Just (window 2))
     focusOf' (acting config startStacked (focusTowardIn TiledLayer byLine Rightward)) @?= (Just right, Just (window 3))
 
--- | The records pure code makes at the debug level, each as its level, target and fields.
-records :: LogW a -> [(Level, Text, [Field])]
-records logged = map recordFacts (snd (runLogW (Filter (Through Debug) []) logged))
-
 -- | The one record of a decision about window 1 on the output of this name.
 about :: Text -> [(Level, Text, [Field])]
 about output = [(Debug, "wm.core", [Field "window" (WindowValue (window 1)), Field "output" (TextValue output)])]
@@ -497,12 +493,12 @@ about output = [(Debug, "wm.core", [Field "window" (WindowValue (window 1)), Fie
 floatRecords :: Assertion
 floatRecords = do
     floated <- assertRight "the floating window" (unlogged (floatWindow byShownOrder (onOutput screen (Rect 0 0 10 10)) (window 1) twoSizes))
-    records (floatWindow byShownOrder (onOutput screen (Rect 0 0 10 10)) (window 1) twoSizes) @?= about "left"
-    records (sinkWindow (window 1) floated) @?= about "left"
-    records (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) floated) @?= about "right"
+    debugFacts (floatWindow byShownOrder (onOutput screen (Rect 0 0 10 10)) (window 1) twoSizes) @?= about "left"
+    debugFacts (sinkWindow (window 1) floated) @?= about "left"
+    debugFacts (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) floated) @?= about "right"
     -- Positive controls: a tiled window's move, and a float's move on its own output, make none.
-    records (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) twoSizes) @?= []
-    records (moveToTag defaultArrival focusNeighbor byShownOrder wwwTag (window 1) floated) @?= []
+    debugFacts (moveToTag defaultArrival focusNeighbor byShownOrder (TagId right term) (window 1) twoSizes) @?= []
+    debugFacts (moveToTag defaultArrival focusNeighbor byShownOrder wwwTag (window 1) floated) @?= []
 
 refusals :: Assertion
 refusals = do

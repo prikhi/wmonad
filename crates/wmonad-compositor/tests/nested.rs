@@ -23,7 +23,7 @@ use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
 use wmonad_test_support::client::{Client, DrawnWindow};
 use wmonad_test_support::clock::Budget;
 use wmonad_test_support::control::Control;
-use wmonad_test_support::log::{field, read_session_log, session_log_file};
+use wmonad_test_support::log::{at_level, field, read_session_log, session_log_file, with_message};
 use wmonad_test_support::wm::FakeWmProgram;
 use wmonad_test_support::wm::modes::serve_as_wm;
 use wmonad_test_support::xvfb::{Xvfb, is_clipboard_error};
@@ -94,9 +94,8 @@ fn host_note(host: &Host) -> String {
 /// The `took_us` of each record among `records` that says `message`, in
 /// microseconds, sorted.
 fn took_us(records: &[Draft], message: &str) -> Vec<u64> {
-    let mut times: Vec<u64> = records
-        .iter()
-        .filter(|draft| draft.message == message)
+    let mut times: Vec<u64> = with_message(records, message)
+        .into_iter()
         .filter_map(|draft| match field(draft, "took_us") {
             Some(Value::Uint(took)) => Some(*took),
             _ => None,
@@ -323,18 +322,7 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
         )["reply"],
         "quit"
     );
-    let exited = compositor.exited_within(budget.up_to(WAIT));
-    let status = assert_some(
-        &hint!("the compositor's exit after quit, within the budget, with its stderr")
-            .with(compositor.stderr()),
-        exited,
-    );
-    assert_that(
-        &hint!("the compositor's exit, with its stderr").with(compositor.stderr()),
-        &hint!("success"),
-        &status,
-        std::process::ExitStatus::success,
-    );
+    compositor.assert_clean_exit(budget.up_to(WAIT), "after quit");
 
     assert_that(
         &hint!("the frame callbacks the windows got"),
@@ -345,9 +333,9 @@ fn reads_the_wm_answer_between_frames(mut host: Host, budget: &Budget) {
     let records = read_session_log(&session_log_file(&state));
     // winit's clipboard errors on Xvfb are no fault of the compositor's.
     // Its other errors still count.
-    let errors: Vec<(&str, &str)> = records
-        .iter()
-        .filter(|draft| draft.level == Level::Error && !is_clipboard_error(draft))
+    let errors: Vec<(&str, &str)> = at_level(&records, Level::Error)
+        .into_iter()
+        .filter(|draft| !is_clipboard_error(draft))
         .map(|draft| (draft.target.as_str(), draft.message.as_str()))
         .collect();
     assert_eq!(errors, Vec::new(), "the session's error records");

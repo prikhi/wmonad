@@ -626,6 +626,154 @@ fn waits_binary_ask_waiting_names_a_compositor_that_went_away_and_its_stderr() {
     assert_contains!("the failure's message", "went-away-stderr", &message);
 }
 
+/// What `binary.assert_exit_with` failed with when it waited `wait`
+/// under `context`, checking for exit code 7.
+#[track_caller]
+fn assert_exit_with_failure(binary: &mut Binary, wait: Duration, context: &str) -> String {
+    panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.assert_exit_with(wait, context, &hint!("exit code 7"), |status| {
+            status.code() == Some(7)
+        });
+    })))
+}
+
+/// What `binary.assert_clean_exit` failed with when it waited `wait`
+/// under `context`.
+#[track_caller]
+fn assert_clean_exit_failure(binary: &mut Binary, wait: Duration, context: &str) -> String {
+    panic_text(panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        binary.assert_clean_exit(wait, context);
+    })))
+}
+
+/// A `/bin/sh` child running `script`, returned once it makes
+/// the ready file at `$1` in a folder the test owns. The script
+/// makes the file itself, before its main work. The wait is
+/// bounded and watched, so no pause is needed.
+#[track_caller]
+fn ready_binary(script: &str) -> (Binary, TempDir) {
+    let scratch = assert_ok!("a folder for the ready file", tempfile::tempdir());
+    let ready = scratch.path().join("ready");
+    let watch = watch_folder(scratch.path(), WatchFlags::CREATE);
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", script, "sh"]).arg(&ready);
+    });
+    binary.wait_on_watch(Duration::from_secs(10), &watch, || {
+        if ready.exists() {
+            Ok(())
+        } else {
+            Err("the child made no ready file yet".to_owned())
+        }
+    });
+    (binary, scratch)
+}
+
+/// A `/bin/sh` child that writes `text` to stderr, makes a ready
+/// file in a folder the test owns, then sleeps. The ready file
+/// comes after the write, so waiting for it means the stderr is
+/// in the file `Binary` keeps, with no pause.
+#[track_caller]
+fn still_running(text: &str) -> (Binary, TempDir) {
+    ready_binary(&format!("echo {text} >&2; : > \"$1\"; exec sleep 60"))
+}
+
+#[test]
+fn waits_binary_assert_exit_with_passes_when_the_child_exits_with_the_checked_status() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo checked-ok >&2; exit 7"]);
+    });
+    binary.assert_exit_with(
+        Duration::from_secs(10),
+        "after the script ends",
+        &hint!("exit code 7"),
+        |status| status.code() == Some(7),
+    );
+}
+
+#[test]
+fn waits_binary_assert_exit_with_names_the_expected_status_context_and_stderr_on_a_wrong_status() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo wrong-status-stderr >&2; exit 3"]);
+    });
+    let message = assert_exit_with_failure(
+        &mut binary,
+        Duration::from_secs(10),
+        "after the script ends",
+    );
+    assert_contains!(
+        "the failure's message",
+        "the compositor's exit status",
+        &message
+    );
+    assert_contains!("the failure's message", "exit code 7", &message);
+    assert_contains!("the failure's message", "after the script ends", &message);
+    assert_contains!("the failure's message", "wrong-status-stderr", &message);
+}
+
+#[test]
+fn waits_binary_assert_exit_with_names_the_expected_status_context_and_stderr_at_its_deadline() {
+    let (mut binary, _scratch) = still_running("still-running");
+    let message = assert_exit_with_failure(
+        &mut binary,
+        Duration::from_millis(200),
+        "after the script ends",
+    );
+    assert_contains!(
+        "the failure's message",
+        "the compositor's exit within the wait",
+        &message
+    );
+    assert_contains!("the failure's message", "exit code 7", &message);
+    assert_contains!("the failure's message", "after the script ends", &message);
+    assert_contains!("the failure's message", "still-running", &message);
+}
+
+#[test]
+fn waits_binary_assert_clean_exit_passes_when_the_child_exits_successfully() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo clean-ok >&2; exit 0"]);
+    });
+    binary.assert_clean_exit(Duration::from_secs(10), "after the script ends");
+}
+
+#[test]
+fn waits_binary_assert_clean_exit_names_success_context_and_stderr_on_a_wrong_status() {
+    let mut binary = Binary::spawn("/bin/sh", |command| {
+        command.args(["-c", "echo clean-wrong-stderr >&2; exit 3"]);
+    });
+    let message = assert_clean_exit_failure(
+        &mut binary,
+        Duration::from_secs(10),
+        "after the script ends",
+    );
+    assert_contains!(
+        "the failure's message",
+        "the compositor's exit status",
+        &message
+    );
+    assert_contains!("the failure's message", "success", &message);
+    assert_contains!("the failure's message", "after the script ends", &message);
+    assert_contains!("the failure's message", "clean-wrong-stderr", &message);
+}
+
+#[test]
+fn waits_binary_assert_clean_exit_names_success_context_and_stderr_at_its_deadline() {
+    let (mut binary, _scratch) = still_running("clean-still-running");
+    let message = assert_clean_exit_failure(
+        &mut binary,
+        Duration::from_millis(200),
+        "after the script ends",
+    );
+    assert_contains!(
+        "the failure's message",
+        "the compositor's exit within the wait",
+        &message
+    );
+    assert_contains!("the failure's message", "success", &message);
+    assert_contains!("the failure's message", "after the script ends", &message);
+    assert_contains!("the failure's message", "clean-still-running", &message);
+}
+
 /// What `binary.connect_waiting` failed with against a socket that
 /// never answers, waiting `wait` for the connect and `exit_wait` for
 /// the binary to exit.
@@ -1993,22 +2141,7 @@ fn waits_a_handled_signal_returns_once_the_child_has_exited() {
 /// file that the shell makes then.
 #[track_caller]
 fn ignoring_term(script: &str) -> (Binary, TempDir) {
-    let scratch = assert_ok!("a scratch folder", tempfile::tempdir());
-    let file = scratch.path().join("ignoring");
-    let watch = watch_folder(scratch.path(), WatchFlags::CREATE);
-    let mut binary = Binary::spawn("/bin/sh", |command| {
-        command
-            .args(["-c", &format!("trap '' TERM; : > \"$1\"; {script}"), "sh"])
-            .arg(&file);
-    });
-    binary.wait_on_watch(Duration::from_secs(10), &watch, || {
-        if file.exists() {
-            Ok(())
-        } else {
-            Err("the shell made no file yet".to_owned())
-        }
-    });
-    (binary, scratch)
+    ready_binary(&format!("trap '' TERM; : > \"$1\"; {script}"))
 }
 
 #[test]

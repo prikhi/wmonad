@@ -12,7 +12,6 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::PathBuf;
-use std::process::ExitStatus;
 use std::time::Duration;
 
 use rustix::fs::inotify::WatchFlags;
@@ -24,7 +23,7 @@ use wmonad_test_support::binary::{Binary, START_DEADLINE, wayland_socket};
 use wmonad_test_support::clock::Budget;
 use wmonad_test_support::control::Control;
 use wmonad_test_support::fs::watch_folder;
-use wmonad_test_support::log::{field, read_session_log, session_log_file};
+use wmonad_test_support::log::{field, read_session_log, session_log_file, with_message};
 use wmonad_test_support::process::status_mask;
 use wmonad_test_support::socket::{listen_at, short_temp_dir};
 use wmonad_test_support::xvfb::{Xvfb, is_clipboard_error};
@@ -235,15 +234,10 @@ fn waits_two_sigints_end_a_hung_session_with_130() {
     compositor
         .signal(Signal::INT)
         .unwrap_or_else(|err| panic!("sending the second SIGINT to the hung compositor: {err}"));
-    let status = assert_some(
-        &hint!("the hung compositor's exit, within the deadline, after two SIGINTs")
-            .with(compositor.stderr()),
-        compositor.exited_within(WAIT),
-    );
-    assert_that(
-        &hint!("the hung compositor's exit status after two SIGINTs"),
+    compositor.assert_exit_with(
+        WAIT,
+        "after two SIGINTs",
         &hint!("130, which is 128 plus SIGINT's 2"),
-        &status,
         |status| status.code() == Some(130),
     );
 }
@@ -306,15 +300,10 @@ fn kill_a_hung_compositor(compositor: &mut Binary) {
     compositor
         .signal(Signal::KILL)
         .unwrap_or_else(|err| panic!("sending SIGKILL to the hung compositor: {err}"));
-    let status = assert_some(
-        &hint!("the hung compositor's exit, within the deadline, after SIGKILL")
-            .with(compositor.stderr()),
-        compositor.exited_within(WAIT),
-    );
-    assert_that(
-        &hint!("the hung compositor's exit after SIGKILL"),
+    compositor.assert_exit_with(
+        WAIT,
+        "after SIGKILL",
         &hint!("death by signal 9"),
-        &status,
         |status| status.signal() == Some(9),
     );
 }
@@ -417,17 +406,19 @@ fn waits_on_x11_sigterm_ends_a_running_nested_session_with_its_records_last() {
 
     let records = read_session_log(&session_log_file(&state));
     let ending = "ending the session on a signal";
+    let ending_records = with_message(&records, ending);
     assert_eq!(
-        records
-            .iter()
-            .filter(|draft| draft.message == ending)
-            .count(),
+        ending_records.len(),
         1,
         "the records that the session ends on a signal, of {records:?}"
     );
+    let first = assert_some!(
+        "the record that the session ends on a signal",
+        ending_records.first()
+    );
     let from = assert_some!(
         "the record that the session ends on a signal",
-        records.iter().position(|draft| draft.message == ending)
+        records.iter().position(|draft| std::ptr::eq(draft, *first))
     );
     let tail = &records[from..];
     let signal = Value::Text("SIGTERM".to_owned());
@@ -474,19 +465,7 @@ fn signal_ends_the_session(name: &str, signal: Signal) {
 /// `wait` and leaves no socket at `path`.
 #[track_caller]
 fn check_ended(name: &str, compositor: &mut Binary, path: &std::path::Path, wait: Duration) {
-    let exited = compositor.exited_within(wait);
-    let status = assert_some(
-        &hint!("the compositor's exit, within the deadline, after")
-            .with(name)
-            .with(compositor.stderr()),
-        exited,
-    );
-    assert_that(
-        &hint!("the compositor's exit status after").with(name),
-        &hint!("a success"),
-        &status,
-        ExitStatus::success,
-    );
+    compositor.assert_clean_exit(wait, &format!("after {name}"));
     assert_that(
         &hint!("the socket's path after").with(name),
         &hint!("a path that does not exist"),
