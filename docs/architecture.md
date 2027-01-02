@@ -1368,6 +1368,11 @@ tags, for scratchpads and sticky windows (#112).
   the other layer's windows. This is fixed, because a cycling step goes
   through the windows as the output shows them (#47 comment 8240214175).
   Directional focus reaches a float by the rectangle it shows in.
+- A move or a swap trades places across a tag's whole order, floats
+  included, because a window list shows that order. The owner ruled so
+  on #48: "doesn't a move or swap change the position in window list,
+  which users can see?" (comment 8294229668). So a tiled window can
+  trade places with a float beside it.
 - Floating a window gives it the focus and puts it above every other
   float, as the owner ruled on #48: "yes, new floats appearing behind
   existing floats can be problematic UX, esp stuff like dialogs for a

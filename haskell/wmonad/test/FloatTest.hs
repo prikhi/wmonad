@@ -66,6 +66,7 @@ tests =
         , testCase "a float spilling onto a stacked output lies above its top, and floats of two outputs lie by raise number" raisesAcrossOutputs
         , testCase "the pointer going from a float of one output to a float that spills from another output raises it" pointerRaisesSpilled
         , testCase "under a focused float, the tiled window on top of a stacked output is the one focused last on any tag it shows" stackedTopAcrossTags
+        , testCase "a move or a swap trades places with a float beside it in the tag's order" movesCrossFloats
         ]
 
 -- | The config of the generated models: 'testLayouts', in the default view order.
@@ -580,3 +581,16 @@ stackedTopAcrossTags = do
     let floatOnTerm = valid (unlogged (floatWindow byShownOrder (onOutput screen (Rect 0 0 300 200)) (window 1) (valid (insertWindow defaultArrival (window 2) (plainProps "w") wwwTag baseShowingWww))))
         unfocused = valid (insertWindow defaultArrival{arrivalFocus = False} (window 4) (plainProps "w") termTag (foldl (\m n -> valid (focusShown byShownOrder (window n) m)) floatOnTerm [2, 1]))
     (outputFocus byShownOrder left unfocused, top unfocused) @?= (Just (window 1), Just (window 2))
+
+movesCrossFloats :: Assertion
+movesCrossFloats = do
+    -- The order on term is 3, 2, 1, and window 2 floats between the tiled windows 3 and 1.
+    let floated = valid (unlogged (floatTiled config (window 2) threeOnTerm))
+        moved :: Word64 -> (TagId -> Model -> Either MoveFocusedError Model) -> Model
+        moved from change = valid (change termTag (valid (focusShown byShownOrder (window from) floated)))
+    windowsOn termTag floated @?= Just [window 3, window 2, window 1]
+    windowsOn termTag (moved 3 swapDown) @?= Just [window 2, window 3, window 1]
+    windowsOn termTag (moved 1 swapUp) @?= Just [window 3, window 1, window 2]
+    windowsOn termTag (moved 3 pushDown) @?= Just [window 2, window 3, window 1]
+    -- The float trades places and still floats.
+    layerOf (window 2) (moved 3 swapDown) @?= Just FloatLayer
