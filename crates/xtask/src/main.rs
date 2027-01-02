@@ -15,6 +15,7 @@ mod console;
 mod coverage_diff;
 mod diff;
 mod files;
+mod hpc_lcov;
 mod regexes;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
@@ -81,6 +82,21 @@ enum Task {
         base_dir: PathBuf,
         /// The exact commit measured for BASE.
         base: String,
+    },
+    /// Write the Haskell per-line report from hpc's summed tix
+    /// file and the mix files in each `--hpcdir` folder, as `just
+    /// coverage` runs it.
+    HpcLcov {
+        /// The checkout root.
+        root: PathBuf,
+        /// The summed tix file.
+        tix: PathBuf,
+        /// The lcov report to write.
+        output: PathBuf,
+        /// A folder holding mix files, one per build way. Repeat
+        /// it for each `--hpcdir` folder.
+        #[arg(long, required = true)]
+        hpcdir: Vec<PathBuf>,
     },
     /// Generate the protocol codecs from the schema under protocol/, and
     /// the keysym modules from the header that `WMONAD_XKB_KEYSYMS` names.
@@ -159,6 +175,15 @@ fn run(task: Task) -> ExitCode {
                 Err(err) => fail("coverage-diff", COVERAGE_RULES, err),
             }
         }
+        Task::HpcLcov {
+            root,
+            tix,
+            output,
+            hpcdir,
+        } => match hpc_lcov::run(&root, &tix, &hpcdir, &output) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => fail("hpc-lcov", COVERAGE_RULES, err),
+        },
         Task::Gen { root } => match codegen::run(
             &root,
             std::env::var_os(codegen::keysyms::HEADER_VAR)

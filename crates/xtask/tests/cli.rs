@@ -1119,6 +1119,67 @@ fn waits_branch_only_without_a_base_is_refused() {
 }
 
 #[test]
+fn waits_hpc_lcov_writes_the_report_under_the_root() {
+    let dir = tree(&[
+        (
+            "tix.tix",
+            "Tix [TixModule \"spike-0.1-inplace/Spike\" 1591522553 8 [0,0,0,0,1,1,1,1]]",
+        ),
+        (
+            "mix/spike-0.1-inplace/Spike.mix",
+            "Mix \"src/Spike.hs\" 2027-01-02 05:08:31.052372045 UTC 1591522553 8 [(8:3-8:3,ExpBox False),(8:7-8:7,ExpBox False),(8:3-8:7,ExpBox False),(7:1-8:7,TopLevelBox [\"unused\"]),(4:10-4:10,ExpBox False),(4:14-4:14,ExpBox False),(4:10-4:14,ExpBox False),(4:1-4:14,TopLevelBox [\"used\"])]",
+        ),
+    ]);
+    let out = xtask_in(
+        Some(dir.path()),
+        &[
+            "hpc-lcov",
+            dir.path().to_str().expect("utf-8"),
+            "tix.tix",
+            "coverage/haskell.lcov",
+            "--hpcdir",
+            "mix",
+        ],
+    );
+    assert_exit!("the hpc-lcov run", 0, &out);
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("coverage/haskell.lcov")).expect("the report"),
+        format!(
+            "SF:{}/haskell/wmonad/src/Spike.hs\nDA:4,1\nDA:7,0\nDA:8,0\nLF:3\nLH:1\nend_of_record\n",
+            dir.path().display()
+        )
+    );
+}
+
+#[test]
+fn waits_hpc_lcov_fails_on_a_missing_mix_and_writes_nothing() {
+    let dir = tree(&[(
+        "tix.tix",
+        "Tix [TixModule \"spike-0.1-inplace/Spike\" 1591522553 1 [1]]",
+    )]);
+    let out = xtask_in(
+        Some(dir.path()),
+        &[
+            "hpc-lcov",
+            dir.path().to_str().expect("utf-8"),
+            "tix.tix",
+            "coverage/haskell.lcov",
+            "--hpcdir",
+            "mix",
+        ],
+    );
+    assert_exit!("the hpc-lcov run with no mix", 2, &out);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    assert_contains!(
+        "what the run printed as errors",
+        "hpc-lcov: could not run: module spike-0.1-inplace/Spike has no mix file",
+        &String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!dir.path().join("coverage/haskell.lcov").exists());
+}
+
+#[test]
 fn waits_check_gives_a_message_check_its_file() {
     let repo = Repo::init();
     write_file(&repo.path().join("good.txt"), "Fix The Crash\n\nWhy.\n");
