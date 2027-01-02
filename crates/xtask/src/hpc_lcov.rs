@@ -411,14 +411,14 @@ fn read_string(chars: &[char], pos: &mut usize) -> Result<String, String> {
                         let rest: String = chars[*pos..].iter().take(2).collect();
                         let mut letters = rest.chars();
                         let second = letters.next();
-                        let (code, take) = if second.is_some()
-                            && letters.next().is_some()
+                        let third = letters.next();
+                        let (code, take) = if third.is_some()
                             && let Some(code) = named_escape(&format!("{esc}{rest}"))
                         {
                             (code, 2)
-                        } else if second.is_some_and(|second| second.is_ascii_uppercase())
-                            && let Some(code) =
-                                named_escape(&format!("{esc}{}", second.expect("checked above")))
+                        } else if let Some(second) = second
+                            && second.is_ascii_uppercase()
+                            && let Some(code) = named_escape(&format!("{esc}{second}"))
                         {
                             (code, 1)
                         } else {
