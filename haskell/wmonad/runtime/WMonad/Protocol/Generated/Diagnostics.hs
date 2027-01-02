@@ -102,26 +102,29 @@ data Code
       record\'s place in the source as its location, if it has one.
       -}
       CodeLogRecordThrew
-    | {- | A step of the config\'s build on mod+q exited with a failure, such as
-      GHC on an error in the config. The old WM keeps running. The
-      compositor raises it, with an excerpt of the build\'s output from its
-      first GHC error, and the place of that error as its location when
-      GHC named one. Its next step names the kept build log.
+    | {- | A step of the config\'s build exited with a failure, such as GHC on
+      an error in the config. At the session\'s start the last WM that
+      built starts; on mod+q the old WM keeps running. The compositor
+      raises it, with an excerpt of the build\'s output from its first GHC
+      error, and the place of that error as its location when GHC named
+      one. Its next step names the kept build log.
       -}
       CodeBuildStepFailed
-    | {- | Every step of the config\'s build on mod+q succeeded, but no WM binary
-      is where the build should leave it, as when a build script writes it
-      elsewhere. The old WM keeps running. The compositor raises it.
+    | {- | Every step of the config\'s build succeeded, but no WM binary is
+      where the build should leave it, as when a build script writes it
+      elsewhere. At the session\'s start the last WM that built starts; on
+      mod+q the old WM keeps running. The compositor raises it.
       -}
       CodeBuildLeftNoWm
     | {- | The tool that the config\'s build route needs, such as ghc or stack, is
-      not on PATH, so the build on mod+q could not run. The old WM keeps
-      running. The compositor raises it.
+      not on PATH, so the build could not run. At the session\'s start the
+      last WM that built starts; on mod+q the old WM keeps running. The
+      compositor raises it.
       -}
       CodeBuildToolMissing
-    | {- | The config\'s build on mod+q could not write a folder it builds in, as
-      when the disk is full. The old WM keeps running. The compositor raises
-      it.
+    | {- | The config\'s build could not write a folder it builds in, as when
+      the disk is full. At the session\'s start the last WM that built
+      starts; on mod+q the old WM keeps running. The compositor raises it.
       -}
       CodeBuildCannotWrite
     | {- | The front door\'s build on mod+q ended without a result line, as when
