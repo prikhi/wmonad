@@ -443,7 +443,8 @@ wmonad/
     wmonad-test-support/    the compositor tests' shared support (dev only)
     test-assert/            test assertions that depend on nothing of
                             wmonad's (dev only)
-    xtask/                  schema code generator, repo checks
+    xtask/                  code generators, repo checks, CI helper
+                            tasks that are no checks
     check-engine/           runs xtask's registry of checks: lists their
                             files, reports, writes the hooks file; depends
                             on nothing of wmonad's (dev only, ADR 0037)
