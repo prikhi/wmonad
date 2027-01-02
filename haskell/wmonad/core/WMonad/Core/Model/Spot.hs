@@ -21,7 +21,9 @@ data Spot = Spot
     -- ^ Where the window sorts on the tag: the lowest rank is the master.
     , spotFocusedAt :: !Integer
     {- ^ When the window last got the tag's focus, as a sequence number
-    and not a time: the window with the highest has the focus.
+    and not a time: the window with the highest on the tag has the focus.
+    The numbers of one output's tags compare, so the highest of them had
+    the focus last on any of them.
     -}
     }
     deriving stock (Eq, Show)

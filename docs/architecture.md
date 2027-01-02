@@ -1606,7 +1606,9 @@ raise command for it after it places the output's windows. This is
 fixed. With any other window on top, the focus would be on a window that
 cannot be seen. An output that shows a window always has a focused
 window, so a stacked output always has one on top. While a float has
-the focus, the tiled window on top is the one that had the focus last.
+the focus, the tiled window on top is the one that had the focus last
+on any tag the output shows. So the focus numbers of one output's tags
+compare.
 
 A layout places only the tiled windows. The floats always lie above
 them, as the owner ruled on #48: "yes floats always display above the

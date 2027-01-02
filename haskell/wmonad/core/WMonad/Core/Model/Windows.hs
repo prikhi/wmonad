@@ -32,6 +32,7 @@ module WMonad.Core.Model.Windows (
     tagsOf,
     tagIds,
     focusHistoryOn,
+    focusHistoryAcross,
     numberedTags,
     tagBeside,
     windowBeside,
@@ -39,6 +40,7 @@ module WMonad.Core.Model.Windows (
 ) where
 
 import Control.Monad (when)
+import Data.Containers.ListUtils (nubOrd)
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (sortOn)
@@ -46,10 +48,11 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
+import Data.Ord (Down (Down))
 import Data.Set qualified as Set
 import WMonad.Core.IndexedMap qualified as IndexedMap
 import WMonad.Core.Log (Field (Field), Level (Debug), LogW, Value (TextValue, WindowValue), logWith, target)
-import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, deleteWindow, focusOn, focusSpot, modelOutputs, modelWindows, nextFocus, onSpot, pointedOn, putWindow, tagWindows, viewedOn, windowsOn)
+import WMonad.Core.Model.Base (Model (modelTags, modelViewedAt), aboveAll, deleteWindow, focusOn, focusSpot, modelOutputs, modelWindows, nextFocus, onSpot, pointedOn, putWindow, tagWindows, unfocusedAt, viewedOn, windowsOn)
 import WMonad.Core.Model.Choice (
     Arrival (arrivalFocus, arrivalPlace),
     Arriving (Arriving, arrivingAfter, arrivingBefore, arrivingFocus, arrivingProps, arrivingWindow),
@@ -281,7 +284,7 @@ arrive arrival props tag model = (Spot{spotRank = rank, spotFocusedAt = focusedA
     renumber changed (place, (_, other)) = onSpot other tag (\spot -> spot{spotRank = if place < index then toInteger place else toInteger place + 1}) changed
     focusedAt
         | arrivalFocus arrival = nextFocus tag model
-        | otherwise = maybe 0 (subtract 1 . fst) (IndexedMap.groupMin (ByFocus tag) (modelWindows model))
+        | otherwise = unfocusedAt tag model
 
 -- | A window's spot on a tag, if the window is on the tag.
 spotOn :: TagId -> Window -> Maybe Spot
@@ -438,6 +441,12 @@ last had the focus, most recent first. Nothing if the tag does not exist.
 -}
 focusHistoryOn :: TagId -> Model -> Maybe [WindowId]
 focusHistoryOn tag model = reverse (map snd (IndexedMap.group (ByFocus tag) (modelWindows model))) <$ windowsOn tag model
+
+{- | The windows of these tags of one output, each once, by when each last
+had the focus on any of them, most recent first.
+-}
+focusHistoryAcross :: [TagId] -> Model -> [WindowId]
+focusHistoryAcross tags model = nubOrd (map snd (sortOn (Down . fst) [entry | tag <- tags, entry <- IndexedMap.group (ByFocus tag) (modelWindows model)]))
 
 {- | An output's tags in the order of their numbers, so that tag 1 is the
 first. The names of the config's spec come first, in the spec's order.

@@ -40,12 +40,11 @@ module WMonad.Core (
 
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
-import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (listToMaybe)
 import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -95,7 +94,6 @@ import WMonad.Core.Model (
     defaultConnection,
     floatWindow,
     floatsIn,
-    focusHistoryOn,
     focusNeighbor,
     focusOutput,
     focusShown,
@@ -119,11 +117,11 @@ import WMonad.Core.Model (
     viewedIn,
     visibleIn,
  )
-import WMonad.Core.Model.Outputs (focusSource)
 import WMonad.Core.Model.Saved (SavedError (UnknownVersion, Unreadable), readSaved, restoreSaved, saveModel)
 import WMonad.Core.Model.Stored (FloatPlace (floatRaisedAt, floatRect))
 import WMonad.Core.Model.Tag (OutputId, TagName, defaultTagNames, outputIdText)
 import WMonad.Core.Model.Window (WindowId, WindowProps)
+import WMonad.Core.Model.Windows (focusHistoryAcross)
 import WMonad.Core.NoRawFunctions (noRawFunctions)
 import WMonad.Core.Pointer (
     FocusClick (ClickPasses),
@@ -453,7 +451,8 @@ data Shown = Shown
     , shownLayers :: Layers WindowId
     {- ^ Its windows by layer. In a layout that stacks, the tiled window on
     top is the output's focused window, or, while a floating window has
-    the focus, the tiled window that had it last.
+    the focus, the tiled window that had it last on any tag the output
+    shows.
     -}
     }
     deriving stock (Eq, Show)
@@ -489,7 +488,7 @@ shownOn config model output rect =
         | activeShape rect layout /= Stacks = Nothing
         | otherwise = case outputFocus order output model of
             Just focused | focused `elem` tiled -> Just focused
-            _ -> listToMaybe ([window | tag <- toList (focusSource order output model), window <- fromMaybe [] (focusHistoryOn tag model), window `elem` tiled] <> tiled)
+            _ -> listToMaybe (filter (`elem` tiled) (focusHistoryAcross (viewedIn order output model) model) <> tiled)
 
 {- | After a change from the model before to the model after, raise each
 floating window that took the focus above every other floating window,

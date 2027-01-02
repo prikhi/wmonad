@@ -16,6 +16,7 @@ import Data.List (nub, sort, sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
+import Data.Word (Word64)
 import GHC.Stack (HasCallStack)
 import Hedgehog (Gen, Property, PropertyT, assert, cover, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
@@ -64,6 +65,7 @@ tests =
         , testCase "a window opened on a stacked output under a float stays below it" stackedUnderFloat
         , testCase "a float spilling onto a stacked output lies above its top, and floats of two outputs lie by raise number" raisesAcrossOutputs
         , testCase "the pointer going from a float of one output to a float that spills from another output raises it" pointerRaisesSpilled
+        , testCase "under a focused float, the tiled window on top of a stacked output is the one focused last on any tag it shows" stackedTopAcrossTags
         ]
 
 -- | The config of the generated models: 'testLayouts', in the default view order.
@@ -558,3 +560,23 @@ pointerRaisesSpilled = do
     floatsLying (entered config) @?= [window 2, window 1]
     -- A config that keeps the stacking leaves window 2 on top.
     floatsLying (entered config{configFocusRaise = KeepStacking}) @?= [window 1, window 2]
+
+stackedTopAcrossTags :: Assertion
+stackedTopAcrossTags = do
+    let stacking = config{configLayouts = full :| []}
+        -- The left output shows term and www: window 1 on term, and on www window 2 tiled and window 3 floating.
+        opened = foldl (\m n -> valid (insertWindow defaultArrival (window n) (plainProps "w") wwwTag m)) baseShowingWww [2, 3]
+        floated = valid (unlogged (floatWindow byShownOrder (onOutput screen (Rect 0 0 300 200)) (window 3) opened))
+        focusedInTurn :: [Word64] -> Model
+        focusedInTurn = foldl (\m n -> valid (focusShown byShownOrder (window n) m)) floated
+        top m = layersTop (shownLayers (shownOn stacking m left screen))
+    -- Window 1 on term had the focus last of the tiled windows before the float on www took it.
+    (outputFocus byShownOrder left (focusedInTurn [2, 1, 3]), pointedOn left (focusedInTurn [2, 1, 3])) @?= (Just (window 3), Just wwwTag)
+    top (focusedInTurn [2, 1, 3]) @?= Just (window 1)
+    -- Positive control: with window 2 focused last, window 2 is on top.
+    top (focusedInTurn [1, 2, 3]) @?= Just (window 2)
+    -- Window 2 on www had the focus last before the float on term took it. Window 4 opens on term
+    -- without the focus, below every focus number of the output's tags, so it does not go on top.
+    let floatOnTerm = valid (unlogged (floatWindow byShownOrder (onOutput screen (Rect 0 0 300 200)) (window 1) (valid (insertWindow defaultArrival (window 2) (plainProps "w") wwwTag baseShowingWww))))
+        unfocused = valid (insertWindow defaultArrival{arrivalFocus = False} (window 4) (plainProps "w") termTag (foldl (\m n -> valid (focusShown byShownOrder (window n) m)) floatOnTerm [2, 1]))
+    (outputFocus byShownOrder left unfocused, top unfocused) @?= (Just (window 1), Just (window 2))
